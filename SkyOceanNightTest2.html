@@ -3707,13 +3707,37 @@
         let routeBuoyNodes = [];
         let routeBuoyLine = null;
 
+        // 🧹 メモリ解放（2026-11-29）：作り直し時に古いジオメトリ/マテリアルを破棄する。
+        // ブイ共通の共有ジオメトリ/マテリアルは壊さないようスキップする。
+        let _sharedGeoSet = null;
+        function disposeObjectDeep(root) {
+            if (!_sharedGeoSet) {
+                _sharedGeoSet = new Set();
+                [spireTopConeGeo, spireBotConeGeo, spireDiamondRingGeo, buoyBaseRingGeo, buoyBeamGeo].forEach(g => { if (g) _sharedGeoSet.add(g); });
+            }
+            if (!root || typeof root.traverse !== 'function') return;
+            root.traverse(o => {
+                if (o.geometry && !_sharedGeoSet.has(o.geometry)) { try { o.geometry.dispose(); } catch (e) {} }
+                const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+                mats.forEach(m => { if (m && m !== spireFinialMat) { try { m.dispose(); } catch (e) {} } });
+            });
+        }
+        function clearGroupWithDispose(group) {
+            if (!group) return;
+            while (group.children.length > 0) {
+                const child = group.children[0];
+                group.remove(child);
+                disposeObjectDeep(child);
+            }
+        }
+
         function rebuildRouteBuoyMeshes() {
             if (typeof THREE === 'undefined' || typeof scene === 'undefined') return;
             if (!routeBuoyGroup) {
                 routeBuoyGroup = new THREE.Group();
                 scene.add(routeBuoyGroup);
             }
-            while (routeBuoyGroup.children.length > 0) routeBuoyGroup.remove(routeBuoyGroup.children[0]);
+            clearGroupWithDispose(routeBuoyGroup);
             routeBuoyNodes = [];
             const list = Array.isArray(state.routeBuoys) ? state.routeBuoys : [];
             list.forEach((b, idx) => {
@@ -4614,6 +4638,17 @@
                     entry.dummyTex.encoding = THREE.sRGBEncoding;
                 } catch (e) {}
                 puzzleArtTexCache.set(key, entry);
+                // 🧹 キャッシュ上限（2026-11-29）：古い絵のテクスチャから破棄する
+                while (puzzleArtTexCache.size > 4) {
+                    const oldestKey = puzzleArtTexCache.keys().next().value;
+                    if (oldestKey === key) break;
+                    const oldEntry = puzzleArtTexCache.get(oldestKey);
+                    if (oldEntry) {
+                        try { if (oldEntry.tex) oldEntry.tex.dispose(); } catch (e) {}
+                        try { if (oldEntry.dummyTex) oldEntry.dummyTex.dispose(); } catch (e) {}
+                    }
+                    puzzleArtTexCache.delete(oldestKey);
+                }
                 cb(entry);
             };
             if (url) {
@@ -7479,6 +7514,17 @@
                 ? 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + z + '/' + tx + '/' + ty + '.png'
                 : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx;
             tileCache.set(key, rec);
+            // 🧹 キャッシュ上限（2026-11-29）：古いタイルから破棄して際限なく増やさない
+            if (tileCache.size > 900) {
+                let trim = tileCache.size - 800;
+                for (const [k, r] of tileCache) {
+                    if (trim <= 0) break;
+                    if (k === key) continue;
+                    try { r.img.onload = null; r.img.onerror = null; r.img.src = ''; } catch (e) {}
+                    tileCache.delete(k);
+                    trim--;
+                }
+            }
             return rec;
         }
         let tileDrawTimer = null;
@@ -7569,6 +7615,31 @@
         // 軽量版：簡易モード中／データセーバー／低速回線では自動OFF（標高タイル自体も読み込まない）。
         const tileTerr = makeTileLayer(8, 1024, 512, -3, 0.33, 1.1, 'terrarium', 1);
         tileTerr.mesh.visible = false;
+        // 🧹 ワープ時リフレッシュ（2026-11-29）：新しい現在地の表示圏（+余白）の外にあるタイル画像を破棄する
+        function purgeTileCacheOutside(cx, cz) {
+            const keep = new Set();
+            for (const L of [tileWide, tileNight, tileTerr]) {
+                const cl = worldXZToLonLat(cx, cz);
+                const halfDeg = ((L.units / 2) + 256) / GAME_ASSETS.worldUnitsPerDegree;
+                const xMin = (cl[0] - halfDeg + 180) / 360 * L.max, xMax = (cl[0] + halfDeg + 180) / 360 * L.max;
+                const yT = tileFloatY(cl[1] + halfDeg, L.max), yB = tileFloatY(cl[1] - halfDeg, L.max);
+                for (let tx = Math.floor(xMin); tx <= Math.floor(xMax); tx++) {
+                    if (tx < 0 || tx >= L.max) continue;
+                    for (let ty = Math.floor(yT); ty <= Math.floor(yB); ty++) {
+                        if (ty < 0 || ty >= L.max) continue;
+                        keep.add(L.kind + '/' + L.z + '/' + tx + '/' + ty);
+                    }
+                }
+            }
+            let removed = 0;
+            for (const [k, r] of Array.from(tileCache.entries())) {
+                if (keep.has(k)) continue;
+                try { r.img.onload = null; r.img.onerror = null; r.img.src = ''; } catch (e) {}
+                tileCache.delete(k);
+                removed++;
+            }
+            return removed;
+        }
         const TERRAIN_EXAG = 2.5;
         const TERRAIN_GRID_N = 256;
         let terrainGrid = null;
@@ -15268,9 +15339,7 @@ function buildSantaSleigh() {
 
         // 🎨 自分の空域は「他の自分の空域の内側に入った境界線・ブイ」を描かず、外側の輪郭だけを繋いで綺麗に見せる描画関数
         function rebuildTerritoryLines() {
-            while (territoryVisualGroup.children.length > 0) {
-                territoryVisualGroup.remove(territoryVisualGroup.children[0]);
-            }
+            clearGroupWithDispose(territoryVisualGroup);
             animatedAstrolabeBuoys.length = 0;
 
             const baseAlt = GAME_ASSETS.shipCruiseAltitude - 2.5;
@@ -15415,9 +15484,7 @@ function buildSantaSleigh() {
         }
 
         function rebuildSurveyAnchorMeshes() {
-            while (surveyVisualGroup.children.length > 0) {
-                surveyVisualGroup.remove(surveyVisualGroup.children[0]);
-            }
+            clearGroupWithDispose(surveyVisualGroup);
             if (!state.surveyMode || state.surveyAnchors.length === 0) return;
 
             const baseAlt = GAME_ASSETS.shipCruiseAltitude - 1.5;
@@ -17690,6 +17757,7 @@ function buildSantaSleigh() {
                 wasInsideSanctuaryOrOwn = true;
                 rebuildTerritoryLines();
                 updateFooterButtonStates();
+                try { purgeTileCacheOutside(state.shipX, state.shipZ); } catch (e) {}
 
                 document.getElementById('gps-coord-text').textContent =
                     `母港: ${lat.toFixed(2)}°N, ${lon.toFixed(2)}°E`;

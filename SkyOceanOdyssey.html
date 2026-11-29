@@ -7850,6 +7850,56 @@
             }
             openPromoModal();
         });
+        // 🔗 リンク方式（2026-11-29）：記事リンクの ?ID=合言葉 を読み、出航後に自動で受け取る。手入力と併用可・受け取り記録は共通。
+        let pendingUrlPromo = null;
+        try {
+            const q = new URLSearchParams(location.search);
+            const raw = (q.get('ID') || q.get('promo') || '').trim().toUpperCase();
+            if (raw && PROMO_CODES[raw]) pendingUrlPromo = raw;
+        } catch (e) {}
+        if (pendingUrlPromo) {
+            try { history.replaceState(null, '', location.pathname); } catch (e) {}
+            let urlPromoWaits = 0;
+            const urlPromoTimer = setInterval(async () => {
+                if (!pendingUrlPromo) { clearInterval(urlPromoTimer); return; }
+                if (!state.gameStarted) return; // 出航後に受け取る（通知がタイトル画面の裏に隠れないように）
+                urlPromoWaits++;
+                if (urlPromoWaits > 150) { clearInterval(urlPromoTimer); pendingUrlPromo = null; return; }
+                if (state.gameMode === 'test') { clearInterval(urlPromoTimer); pendingUrlPromo = null; return; }
+                if (promoClaimBusy) return;
+                if (typeof window.claimPromoCode !== 'function') return;
+                promoClaimBusy = true;
+                try {
+                    const res = await window.claimPromoCode(pendingUrlPromo);
+                    if (res === 'claimed') {
+                        const def = PROMO_CODES[pendingUrlPromo];
+                        awardCoinsChunked(def.coins, '合言葉の特典');
+                        if (def.seeds) {
+                            state.territorySeeds += def.seeds;
+                            updateSeedUI();
+                            if (typeof updateFooterButtonStates === 'function') updateFooterButtonStates();
+                            saveGameToLocal();
+                        }
+                        showToast(`🎁 リンク特典を受け取りました！ ${def.coins}G ＋ 🌱種${def.seeds}個`);
+                        pendingUrlPromo = null;
+                        clearInterval(urlPromoTimer);
+                    } else if (res === 'already') {
+                        showToast('🎁 そのリンク特典は受け取り済みです');
+                        pendingUrlPromo = null;
+                        clearInterval(urlPromoTimer);
+                    } else if (res === 'sync') {
+                        // 同期待ち：次の試行で再挑戦する
+                    } else {
+                        pendingUrlPromo = null;
+                        clearInterval(urlPromoTimer);
+                    }
+                } catch (e) {
+                    pendingUrlPromo = null;
+                    clearInterval(urlPromoTimer);
+                }
+                promoClaimBusy = false;
+            }, 2000);
+        }
         const promoCloseEl = document.getElementById('btn-promo-close');
         if (promoCloseEl) promoCloseEl.addEventListener('click', closePromoModal);
         const promoClaimEl = document.getElementById('btn-promo-claim');

@@ -8,6 +8,7 @@
 <style>
   body { font-family: sans-serif; }
   .slot-img { width: 84px; height: 84px; object-fit: cover; }
+  .face-img { width: 64px; height: 64px; object-fit: cover; }
 </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -15,7 +16,7 @@
   <h1 class="text-xl font-extrabold mb-1">🎬 アニメキャラ工房</h1>
   <p class="text-xs text-slate-400 leading-relaxed mb-4">
     アニメ『HAPPY!どら焼きSTEP!』の登場人物（旅の仲間）を登録するページです。気球フェイス（依頼人）とは別の登録です。<br>
-    キャラごとに <b class="text-rose-300">アイコン1枚＋名前＋名札色＋一言プロフィール</b> を登録すると、ゲームの会話窓や仲間図鑑で使われます。<br>
+    キャラごとに <b class="text-rose-300">アイコン＋名前＋名札色＋一言プロフィール＋表情（喜・怒・哀・楽）</b> を登録すると、ゲームの会話窓や仲間図鑑で使われます。表情は会話の感情表現に使われます（未登録の表情は通常アイコンで代用されます）。<br>
     アイコン画像は自動で正方形（256×256）に切り抜かれて保存されます。登録のときは<b>ズームと位置の調整</b>ができます（顔アップ推奨）。
   </p>
 
@@ -75,6 +76,13 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const globalCol = collection(db, 'artifacts', APP_ID, 'public', 'data', 'global');
 const charDocRef = (id) => doc(db, 'artifacts', APP_ID, 'public', 'data', 'global', 'char_icon_' + id);
+const exprDocRef = (id, emo) => doc(db, 'artifacts', APP_ID, 'public', 'data', 'global', 'char_icon_' + id + '_' + emo);
+const EMOS = [
+  { key: 'joy',   label: '喜', color: 'text-amber-300' },
+  { key: 'anger', label: '怒', color: 'text-red-400' },
+  { key: 'sad',   label: '哀', color: 'text-sky-300' },
+  { key: 'fun',   label: '楽', color: 'text-emerald-300' },
+];
 
 const statusEl = document.getElementById('status');
 function setStatus(msg) { statusEl.textContent = msg || ''; }
@@ -95,19 +103,28 @@ document.getElementById('btn-logout').addEventListener('click', () => signOut(au
 async function loadChars() {
   const q = query(globalCol, where(documentId(), '>=', 'char_icon_'), where(documentId(), '<', 'char_icon_\uf8ff'));
   const snap = await getDocs(q);
-  const list = [];
+  const byId = {};
+  const blank = (id) => ({ id, name: '', icon: '', color: '#f59e0b', profile: '', order: 999, faces: {} });
   snap.forEach(d => {
+    const rest = d.id.replace('char_icon_', '');
     const data = d.data() || {};
-    list.push({
-      id: d.id.replace('char_icon_', ''),
-      name: typeof data.name === 'string' ? data.name : '',
-      icon: typeof data.icon === 'string' ? data.icon : '',
-      color: typeof data.color === 'string' && data.color ? data.color : '#f59e0b',
-      profile: typeof data.profile === 'string' ? data.profile : '',
-      order: typeof data.order === 'number' ? data.order : 999,
-    });
+    const idx = rest.lastIndexOf('_');
+    const emo = idx > 0 ? rest.slice(idx + 1) : '';
+    if (idx > 0 && EMOS.some(e => e.key === emo)) {
+      const id = rest.slice(0, idx);
+      byId[id] = byId[id] || blank(id);
+      if (typeof data.image === 'string' && data.image) byId[id].faces[emo] = data.image;
+      return;
+    }
+    byId[rest] = byId[rest] || blank(rest);
+    const ch = byId[rest];
+    ch.name = typeof data.name === 'string' ? data.name : '';
+    ch.icon = typeof data.icon === 'string' ? data.icon : '';
+    ch.color = typeof data.color === 'string' && data.color ? data.color : '#f59e0b';
+    ch.profile = typeof data.profile === 'string' ? data.profile : '';
+    ch.order = typeof data.order === 'number' ? data.order : 999;
   });
-  return list.sort((a, b) => (a.order - b.order) || a.id.localeCompare(b.id));
+  return Object.values(byId).sort((a, b) => (a.order - b.order) || a.id.localeCompare(b.id));
 }
 
 // ---------- icon cropper (zoom & pan) ----------
@@ -212,6 +229,55 @@ function render(chars) {
           </div>
         </div>
       </div>`;
+    const facesBox = document.createElement('div');
+    facesBox.className = 'mt-3 border-t border-white/10 pt-3';
+    facesBox.innerHTML = `<div class="text-[11px] text-slate-300 mb-2">🎭 <b>表情</b>（会話窓の感情表現に使います）</div>`;
+    const facesGrid = document.createElement('div');
+    facesGrid.className = 'grid grid-cols-4 gap-2';
+    EMOS.forEach(e => {
+      const slot = document.createElement('div');
+      slot.className = 'flex flex-col items-center gap-1.5 bg-black/25 rounded-xl py-2.5 px-1';
+      const url = ch.faces[e.key];
+      slot.innerHTML = `<div class="text-xs font-extrabold ${e.color}">${e.label}</div>` +
+        (url ? `<img src="${url}" class="face-img rounded-lg border-2 border-white/70">` : `<div class="face-img rounded-lg border-2 border-dashed border-white/25 flex items-center justify-center text-[10px] text-slate-500">未登録</div>`);
+      const label = document.createElement('label');
+      label.className = 'px-2.5 py-1 rounded-lg bg-sky-500/80 hover:bg-sky-400 text-[11px] font-bold cursor-pointer';
+      label.textContent = url ? '差し替え' : '登録';
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.className = 'hidden';
+      input.addEventListener('change', () => {
+        if (!input.files || !input.files[0]) return;
+        if (!currentUser) { setStatus('先にログインしてください'); return; }
+        const objUrl = URL.createObjectURL(input.files[0]);
+        openIconCropper(objUrl, async (cropped) => {
+          URL.revokeObjectURL(objUrl);
+          try {
+            setStatus('保存中…');
+            await setDoc(exprDocRef(ch.id, e.key), { image: cropped, updatedAt: Date.now() });
+            setStatus(`「${ch.name}」の表情「${e.label}」を登録しました`);
+            refresh();
+          } catch (err) { setStatus('保存できませんでした（管理者ログインが必要かも）'); }
+        });
+        input.value = '';
+      });
+      label.appendChild(input);
+      slot.appendChild(label);
+      if (url) {
+        const d = document.createElement('button');
+        d.className = 'text-[10px] text-slate-400 underline';
+        d.textContent = '消す';
+        d.addEventListener('click', async () => {
+          try { await deleteDoc(exprDocRef(ch.id, e.key)); setStatus('消しました'); refresh(); }
+          catch (err) { setStatus('消せませんでした（管理者ログインが必要かも）'); }
+        });
+        slot.appendChild(d);
+      }
+      facesGrid.appendChild(slot);
+    });
+    facesBox.appendChild(facesGrid);
+    card.appendChild(facesBox);
     const fileInput = card.querySelector('.js-icon-file');
     fileInput.addEventListener('change', () => {
       if (!fileInput.files || !fileInput.files[0]) return;
@@ -246,6 +312,7 @@ function render(chars) {
       if (!confirm(`「${ch.name}」を削除しますか？`)) return;
       try {
         await deleteDoc(charDocRef(ch.id));
+        for (const e of EMOS) if (ch.faces[e.key]) await deleteDoc(exprDocRef(ch.id, e.key));
         setStatus('削除しました');
         refresh();
       } catch (err) { setStatus('削除できませんでした（管理者ログインが必要かも）'); }

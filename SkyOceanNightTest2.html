@@ -3982,27 +3982,39 @@
         }
         window.applyBalloonFaces = applyBalloonFaces;
 
-        // 🎬 アニメ連動キャラ（CharacterStudioで登録：アイコン＋名前＋名札色＋一言プロフィール）
+        // 🎬 アニメ連動キャラ（CharacterStudioで登録：アイコン＋名前＋名札色＋一言プロフィール＋表情 喜怒哀楽）
         let characterIcons = [];
         let storyUnlockedChars = {};
+        const CHAR_EMOS = ['joy', 'anger', 'sad', 'fun'];
         function applyCharacterIcons(raw) {
-            const list = [];
+            const byId = {};
             Object.keys(raw || {}).forEach(docId => {
                 if (!docId.startsWith('char_icon_')) return;
+                const rest = docId.replace('char_icon_', '');
                 const data = raw[docId] || {};
-                if (typeof data.icon !== 'string' || !data.icon) return;
-                list.push({
-                    id: docId.replace('char_icon_', ''),
-                    name: typeof data.name === 'string' ? data.name : '',
-                    icon: data.icon,
-                    color: typeof data.color === 'string' && data.color ? data.color : '#f59e0b',
-                    profile: typeof data.profile === 'string' ? data.profile : '',
-                    order: typeof data.order === 'number' ? data.order : 999
-                });
+                const idx = rest.lastIndexOf('_');
+                const emo = idx > 0 ? rest.slice(idx + 1) : '';
+                if (idx > 0 && CHAR_EMOS.includes(emo)) {
+                    const id = rest.slice(0, idx);
+                    byId[id] = byId[id] || { id, name: '', icon: '', color: '#f59e0b', profile: '', order: 999, faces: {} };
+                    if (typeof data.image === 'string' && data.image) byId[id].faces[emo] = data.image;
+                    return;
+                }
+                byId[rest] = byId[rest] || { id: rest, name: '', icon: '', color: '#f59e0b', profile: '', order: 999, faces: {} };
+                const c = byId[rest];
+                if (typeof data.name === 'string') c.name = data.name;
+                if (typeof data.icon === 'string') c.icon = data.icon;
+                if (typeof data.color === 'string' && data.color) c.color = data.color;
+                if (typeof data.profile === 'string') c.profile = data.profile;
+                if (typeof data.order === 'number') c.order = data.order;
             });
+            const list = Object.values(byId).filter(c => c.icon);
             list.sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name));
             characterIcons = list;
-            characterIcons.forEach(c => preloadBalloonFace(c.icon));
+            characterIcons.forEach(c => {
+                preloadBalloonFace(c.icon);
+                Object.values(c.faces).forEach(preloadBalloonFace);
+            });
             try {
                 const modal = document.getElementById('dex-modal');
                 if (modal && !modal.classList.contains('hidden') && state.stargazing && state.stargazing.dexTab === 'chars') renderCharDex();
@@ -4010,6 +4022,11 @@
         }
         window.applyCharacterIcons = applyCharacterIcons;
         function getCharacterIcon(id) { return characterIcons.find(c => c.id === id) || null; }
+        function getCharacterFace(id, emo) {
+            const c = getCharacterIcon(id);
+            if (!c) return null;
+            return (emo && c.faces && c.faces[emo]) ? c.faces[emo] : c.icon;
+        }
         function applyStoryProgress(raw) {
             const ep = (raw && raw['ep18']) || {};
             const arr = Array.isArray(ep.unlockedChars) ? ep.unlockedChars : [];

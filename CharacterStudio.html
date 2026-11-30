@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎬 アニメキャラ工房 | 大空海</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: sans-serif; }
+  .slot-img { width: 84px; height: 84px; object-fit: cover; }
+</style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+<div class="max-w-3xl mx-auto px-4 py-6">
+  <h1 class="text-xl font-extrabold mb-1">🎬 アニメキャラ工房</h1>
+  <p class="text-xs text-slate-400 leading-relaxed mb-4">
+    アニメ『HAPPY!どら焼きSTEP!』の登場人物（旅の仲間）を登録するページです。気球フェイス（依頼人）とは別の登録です。<br>
+    キャラごとに <b class="text-rose-300">アイコン1枚＋名前＋名札色＋一言プロフィール</b> を登録すると、ゲームの会話窓や仲間図鑑で使われます。<br>
+    アイコン画像は自動で正方形（256×256）に切り抜かれて保存されます。登録のときは<b>ズームと位置の調整</b>ができます（顔アップ推奨）。
+  </p>
+
+  <div class="flex items-center gap-3 mb-5 bg-white/5 border border-white/10 rounded-2xl px-4 py-3">
+    <div class="flex-1 min-w-0">
+      <div id="auth-status" class="text-sm font-bold truncate">未ログイン</div>
+      <div class="text-[10px] text-slate-400">登録・削除には管理者アカウントでのログインが必要です（見るだけなら不要）</div>
+    </div>
+    <button id="btn-login" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-extrabold shrink-0">Googleでログイン</button>
+    <button id="btn-logout" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 text-xs font-bold shrink-0 hidden">ログアウト</button>
+  </div>
+
+  <div class="flex gap-2 mb-5">
+    <input id="new-char-name" type="text" placeholder="新しいキャラの名前（例：たかまろ）" class="flex-1 bg-white/5 border border-white/15 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400">
+    <button id="btn-add-char" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-400 to-rose-400 text-slate-950 text-sm font-extrabold shrink-0">＋ キャラ追加</button>
+  </div>
+
+  <div id="status" class="text-xs text-amber-300 h-4 mb-2"></div>
+  <div id="char-list" class="flex flex-col gap-4"></div>
+  <p id="empty-note" class="text-xs text-slate-500 hidden">まだキャラが登録されていません。</p>
+</div>
+
+<div id="cropper" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-white/15 rounded-2xl p-4 w-[320px] max-w-full">
+    <div class="font-extrabold text-sm mb-1">✂️ 範囲の調整</div>
+    <div class="text-[11px] text-slate-400 mb-2">ドラッグで移動、下のスライダーでズームできます</div>
+    <canvas id="crop-canvas" width="260" height="260" class="block w-[260px] h-[260px] mx-auto rounded-lg border border-white/25 touch-none cursor-grab bg-white"></canvas>
+    <div class="flex items-center gap-2 mt-3">
+      <span class="text-[11px] text-slate-400">縮小</span>
+      <input id="crop-zoom" type="range" min="1" max="3" step="0.01" value="1" class="flex-1">
+      <span class="text-[11px] text-slate-400">拡大</span>
+    </div>
+    <div class="flex gap-2 mt-3">
+      <button id="crop-cancel" class="flex-1 py-2 rounded-lg bg-white/10 text-xs font-bold">キャンセル</button>
+      <button id="crop-ok" class="flex-1 py-2 rounded-lg bg-gradient-to-r from-indigo-400 to-rose-400 text-slate-950 text-xs font-extrabold">この範囲で決定</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, setDoc, deleteDoc, collection, query, where, documentId, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+const firebaseConfig = {
+            apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac",
+            authDomain: "voice-chat-streamer.firebaseapp.com",
+            projectId: "voice-chat-streamer",
+            storageBucket: "voice-chat-streamer.firebasestorage.app",
+            messagingSenderId: "403894004803",
+            appId: "1:403894004803:web:c75b2d63b57f5f4ab978f6"
+        };
+const APP_ID = 'streamer-card-game';
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const globalCol = collection(db, 'artifacts', APP_ID, 'public', 'data', 'global');
+const charDocRef = (id) => doc(db, 'artifacts', APP_ID, 'public', 'data', 'global', 'char_icon_' + id);
+
+const statusEl = document.getElementById('status');
+function setStatus(msg) { statusEl.textContent = msg || ''; }
+
+let currentUser = null;
+onAuthStateChanged(auth, (u) => {
+  currentUser = u;
+  document.getElementById('auth-status').textContent = u ? `ログイン中：${u.displayName || u.email}` : '未ログイン';
+  document.getElementById('btn-login').classList.toggle('hidden', !!u);
+  document.getElementById('btn-logout').classList.toggle('hidden', !u);
+});
+document.getElementById('btn-login').addEventListener('click', async () => {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { setStatus('ログインに失敗しました'); }
+});
+document.getElementById('btn-logout').addEventListener('click', () => signOut(auth));
+
+async function loadChars() {
+  const q = query(globalCol, where(documentId(), '>=', 'char_icon_'), where(documentId(), '<', 'char_icon_\uf8ff'));
+  const snap = await getDocs(q);
+  const list = [];
+  snap.forEach(d => {
+    const data = d.data() || {};
+    list.push({
+      id: d.id.replace('char_icon_', ''),
+      name: typeof data.name === 'string' ? data.name : '',
+      icon: typeof data.icon === 'string' ? data.icon : '',
+      color: typeof data.color === 'string' && data.color ? data.color : '#f59e0b',
+      profile: typeof data.profile === 'string' ? data.profile : '',
+      order: typeof data.order === 'number' ? data.order : 999,
+    });
+  });
+  return list.sort((a, b) => (a.order - b.order) || a.id.localeCompare(b.id));
+}
+
+// ---------- icon cropper (zoom & pan) ----------
+const cropperEl = document.getElementById('cropper');
+const cropCanvas = document.getElementById('crop-canvas');
+const cropZoomEl = document.getElementById('crop-zoom');
+let cropState = null;
+let cropDone = null;
+
+function cropDraw(target, V) {
+  const st = cropState;
+  const g = target.getContext('2d');
+  const k = Math.max(V / st.iw, V / st.ih) * st.zoom;
+  const dw = st.iw * k, dh = st.ih * k;
+  const maxOx = Math.max(0, (dw - V) / 2), maxOy = Math.max(0, (dh - V) / 2);
+  st.ox = Math.min(maxOx, Math.max(-maxOx, st.ox));
+  st.oy = Math.min(maxOy, Math.max(-maxOy, st.oy));
+  const dx = (V - dw) / 2 + st.ox, dy = (V - dh) / 2 + st.oy;
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, V, V);
+  g.drawImage(st.img, dx, dy, dw, dh);
+}
+function openIconCropper(url, onDone) {
+  const img = new Image();
+  img.onload = () => {
+    cropState = { img, iw: img.naturalWidth, ih: img.naturalHeight, zoom: 1, ox: 0, oy: 0 };
+    cropDone = onDone;
+    cropZoomEl.value = '1';
+    cropperEl.classList.remove('hidden');
+    cropDraw(cropCanvas, 260);
+  };
+  img.onerror = () => setStatus('画像を読み込めませんでした');
+  img.src = url;
+}
+let cropDrag = null;
+cropCanvas.addEventListener('pointerdown', (ev) => {
+  cropDrag = { x: ev.clientX, y: ev.clientY };
+  try { cropCanvas.setPointerCapture(ev.pointerId); } catch (e) {}
+});
+cropCanvas.addEventListener('pointermove', (ev) => {
+  if (!cropDrag || !cropState) return;
+  cropState.ox += ev.clientX - cropDrag.x;
+  cropState.oy += ev.clientY - cropDrag.y;
+  cropDrag = { x: ev.clientX, y: ev.clientY };
+  cropDraw(cropCanvas, 260);
+});
+cropCanvas.addEventListener('pointerup', () => { cropDrag = null; });
+cropCanvas.addEventListener('pointercancel', () => { cropDrag = null; });
+cropZoomEl.addEventListener('input', () => {
+  if (!cropState) return;
+  cropState.zoom = parseFloat(cropZoomEl.value) || 1;
+  cropDraw(cropCanvas, 260);
+});
+document.getElementById('crop-cancel').addEventListener('click', () => {
+  cropperEl.classList.add('hidden');
+  cropState = null; cropDone = null;
+});
+document.getElementById('crop-ok').addEventListener('click', () => {
+  if (!cropState || !cropDone) return;
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 256;
+  cropDraw(cv, 256);
+  const url = cv.toDataURL('image/jpeg', 0.87);
+  const done = cropDone;
+  cropperEl.classList.add('hidden');
+  cropState = null; cropDone = null;
+  done(url);
+});
+
+function esc(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function render(chars) {
+  const list = document.getElementById('char-list');
+  list.innerHTML = '';
+  document.getElementById('empty-note').classList.toggle('hidden', chars.length > 0);
+  chars.forEach(ch => {
+    const card = document.createElement('div');
+    card.className = 'bg-white/5 border border-white/10 rounded-2xl p-4';
+    card.innerHTML = `
+      <div class="flex gap-3">
+        <div class="flex flex-col items-center gap-1.5 shrink-0">
+          ${ch.icon ? `<img src="${ch.icon}" class="slot-img rounded-full border-2" style="border-color:${esc(ch.color)}">` : `<div class="slot-img rounded-full border-2 border-dashed border-white/25 flex items-center justify-center text-[10px] text-slate-500">未登録</div>`}
+          <label class="px-2.5 py-1 rounded-lg bg-sky-500/80 hover:bg-sky-400 text-[11px] font-bold cursor-pointer">
+            ${ch.icon ? '差し替え' : '登録'}
+            <input type="file" accept="image/*" class="hidden js-icon-file">
+          </label>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-2">
+          <input type="text" class="js-name bg-white/5 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm font-bold outline-none focus:border-sky-400" value="${esc(ch.name)}" placeholder="名前">
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] text-slate-400 shrink-0">名札色</span>
+            <input type="color" class="js-color w-9 h-7 bg-transparent cursor-pointer" value="${esc(ch.color)}">
+            <span class="text-[11px] text-slate-400 shrink-0 ml-2">並び順</span>
+            <input type="number" class="js-order w-16 bg-white/5 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none" value="${ch.order === 999 ? '' : ch.order}" placeholder="自動">
+          </div>
+          <input type="text" class="js-profile bg-white/5 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-sky-400" value="${esc(ch.profile)}" placeholder="一言プロフィール（例：空賊団の副船長で舵取り）">
+          <div class="flex gap-2 mt-0.5">
+            <button class="js-save flex-1 py-1.5 rounded-lg bg-gradient-to-r from-indigo-400 to-rose-400 text-slate-950 text-xs font-extrabold">保存</button>
+            <button class="js-del px-3 py-1.5 rounded-lg bg-white/10 hover:bg-red-500/40 text-xs font-bold">キャラ削除</button>
+          </div>
+        </div>
+      </div>`;
+    const fileInput = card.querySelector('.js-icon-file');
+    fileInput.addEventListener('change', () => {
+      if (!fileInput.files || !fileInput.files[0]) return;
+      if (!currentUser) { setStatus('先にログインしてください'); return; }
+      const objUrl = URL.createObjectURL(fileInput.files[0]);
+      openIconCropper(objUrl, async (url) => {
+        URL.revokeObjectURL(objUrl);
+        try {
+          setStatus('保存中…');
+          await setDoc(charDocRef(ch.id), { icon: url, updatedAt: Date.now() }, { merge: true });
+          setStatus(`「${ch.name}」のアイコンを登録しました`);
+          refresh();
+        } catch (err) { setStatus('保存できませんでした（管理者ログインが必要かも）'); }
+      });
+      fileInput.value = '';
+    });
+    card.querySelector('.js-save').addEventListener('click', async () => {
+      if (!currentUser) { setStatus('先にログインしてください'); return; }
+      const name = card.querySelector('.js-name').value.trim();
+      const color = card.querySelector('.js-color').value || '#f59e0b';
+      const profile = card.querySelector('.js-profile').value.trim();
+      const orderRaw = card.querySelector('.js-order').value;
+      const order = orderRaw === '' ? 999 : parseInt(orderRaw, 10);
+      try {
+        setStatus('保存中…');
+        await setDoc(charDocRef(ch.id), { name, color, profile, order: isNaN(order) ? 999 : order, updatedAt: Date.now() }, { merge: true });
+        setStatus(`「${name || ch.name}」を保存しました`);
+        refresh();
+      } catch (err) { setStatus('保存できませんでした（管理者ログインが必要かも）'); }
+    });
+    card.querySelector('.js-del').addEventListener('click', async () => {
+      if (!confirm(`「${ch.name}」を削除しますか？`)) return;
+      try {
+        await deleteDoc(charDocRef(ch.id));
+        setStatus('削除しました');
+        refresh();
+      } catch (err) { setStatus('削除できませんでした（管理者ログインが必要かも）'); }
+    });
+    list.appendChild(card);
+  });
+}
+
+async function refresh() {
+  try { render(await loadChars()); }
+  catch (e) { setStatus('読み込みに失敗しました'); }
+}
+
+document.getElementById('btn-add-char').addEventListener('click', async () => {
+  if (!currentUser) { setStatus('先にログインしてください'); return; }
+  const nameInput = document.getElementById('new-char-name');
+  const name = nameInput.value.trim() || 'ななし';
+  const id = 'c' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  try {
+    const chars = await loadChars();
+    await setDoc(charDocRef(id), { name, icon: '', color: '#f59e0b', profile: '', order: chars.length + 1, createdAt: Date.now(), updatedAt: Date.now() });
+    nameInput.value = '';
+    setStatus(`キャラ「${name}」を追加しました。アイコンを登録してね`);
+    refresh();
+  } catch (e) { setStatus('追加できませんでした（管理者ログインが必要かも）'); }
+});
+
+refresh();
+</script>
+</body>
+</html>

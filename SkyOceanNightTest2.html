@@ -1080,11 +1080,13 @@
                 </div>
             </div>
 
-            <div class="flex gap-1 bg-slate-950/60 p-1 rounded-xl border border-white/10 text-xs shrink-0">
-                <button id="tab-dex-map" class="flex-1 py-2 rounded-lg bg-amber-500/30 text-amber-200 font-bold transition">🗺 海図</button>
-                <button id="tab-dex-dex" class="flex-1 py-2 rounded-lg text-slate-400 hover:text-white transition">📖 博物誌</button>
-                <button id="tab-dex-cards" class="flex-1 py-2 rounded-lg text-slate-400 hover:text-white transition">🃏 カード(<span id="dex-card-num">0/36</span>)</button>
-                <button id="tab-dex-gallery" class="flex-1 py-2 rounded-lg text-slate-400 hover:text-white transition">🖼 画廊</button>
+            <div class="grid grid-cols-3 gap-1 bg-slate-950/60 p-1 rounded-xl border border-white/10 text-[11px] shrink-0">
+                <button id="tab-dex-map" class="py-1.5 rounded-lg bg-amber-500/30 text-amber-200 font-bold transition">🗺 海図</button>
+                <button id="tab-dex-dex" class="py-1.5 rounded-lg text-slate-400 hover:text-white transition">📖 博物誌</button>
+                <button id="tab-dex-cards" class="py-1.5 rounded-lg text-slate-400 hover:text-white transition">🃏 カード(<span id="dex-card-num">0/36</span>)</button>
+                <button id="tab-dex-gallery" class="py-1.5 rounded-lg text-slate-400 hover:text-white transition">🖼 画廊</button>
+                <button id="tab-dex-chars" class="py-1.5 rounded-lg text-slate-400 hover:text-white transition">👥 仲間</button>
+                <div class="py-1.5 rounded-lg border border-dashed border-white/10 text-slate-600 flex items-center justify-center text-[10px]">🎬 劇場（準備中）</div>
             </div>
 
             <div class="overflow-y-auto pr-0.5 pb-4 flex flex-col gap-2 min-h-0 flex-1">
@@ -1163,6 +1165,16 @@
                         <div id="gallery-detail-meta" class="text-[10px] text-slate-300 mt-1 leading-relaxed"></div>
                     </div>
                 </div>
+            </div>
+
+            <div id="dex-chars-wrap" class="hidden flex-col gap-2">
+                <div class="flex items-center justify-between px-1">
+                    <span class="text-[11px] text-rose-200 font-bold">👥 仲間図鑑</span>
+                    <span id="chars-count" class="text-[10px] text-slate-400"></span>
+                </div>
+                <div id="chars-grid" class="grid grid-cols-3 gap-2"></div>
+                <p id="chars-empty" class="hidden text-center text-[11px] text-slate-400 py-6 leading-relaxed">まだ仲間が登録されていません。</p>
+                <p class="text-[10px] text-slate-500 leading-relaxed px-1">物語を進めると、旅の仲間がここに集まってきます。</p>
             </div>
 
             <div class="h-10 shrink-0"></div>
@@ -3969,6 +3981,50 @@
             balloonFaceChars.forEach(c => Object.values(c.faces).forEach(preloadBalloonFace));
         }
         window.applyBalloonFaces = applyBalloonFaces;
+
+        // 🎬 アニメ連動キャラ（CharacterStudioで登録：アイコン＋名前＋名札色＋一言プロフィール）
+        let characterIcons = [];
+        let storyUnlockedChars = {};
+        function applyCharacterIcons(raw) {
+            const list = [];
+            Object.keys(raw || {}).forEach(docId => {
+                if (!docId.startsWith('char_icon_')) return;
+                const data = raw[docId] || {};
+                if (typeof data.icon !== 'string' || !data.icon) return;
+                list.push({
+                    id: docId.replace('char_icon_', ''),
+                    name: typeof data.name === 'string' ? data.name : '',
+                    icon: data.icon,
+                    color: typeof data.color === 'string' && data.color ? data.color : '#f59e0b',
+                    profile: typeof data.profile === 'string' ? data.profile : '',
+                    order: typeof data.order === 'number' ? data.order : 999
+                });
+            });
+            list.sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name));
+            characterIcons = list;
+            characterIcons.forEach(c => preloadBalloonFace(c.icon));
+            try {
+                const modal = document.getElementById('dex-modal');
+                if (modal && !modal.classList.contains('hidden') && state.stargazing && state.stargazing.dexTab === 'chars') renderCharDex();
+            } catch (e) {}
+        }
+        window.applyCharacterIcons = applyCharacterIcons;
+        function getCharacterIcon(id) { return characterIcons.find(c => c.id === id) || null; }
+        function applyStoryProgress(raw) {
+            const ep = (raw && raw['ep18']) || {};
+            const arr = Array.isArray(ep.unlockedChars) ? ep.unlockedChars : [];
+            storyUnlockedChars = {};
+            arr.forEach(id => { storyUnlockedChars[id] = true; });
+            try {
+                const modal = document.getElementById('dex-modal');
+                if (modal && !modal.classList.contains('hidden') && state.stargazing && state.stargazing.dexTab === 'chars') renderCharDex();
+            } catch (e) {}
+        }
+        window.applyStoryProgress = applyStoryProgress;
+        function isCharUnlocked(c) {
+            if (state.testMode) return true;
+            return !!storyUnlockedChars[c.id];
+        }
         function pickBalloonFaceChar() {
             if (!balloonFaceChars.length) return null;
             return balloonFaceChars[Math.floor(Math.random() * balloonFaceChars.length)];
@@ -16017,8 +16073,8 @@ function buildSantaSleigh() {
 
                 if (devSec) {
                     const studioLinksRow = document.createElement('div');
-                    studioLinksRow.className = 'flex gap-1.5';
-                    [['https://dorayakiwalk.github.io/-/BalloonFaceStudio.html', '🎈 気球フェイス登録', 'flex-1 text-center py-1.5 rounded-lg bg-pink-500/20 hover:bg-pink-500/35 border border-pink-400/40 text-pink-100 font-bold text-[10px] transition'], ['https://dorayakiwalk.github.io/-/PuzzleArtStudio.html', '🖼 ジグソー絵の登録', 'flex-1 text-center py-1.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/35 border border-teal-400/40 text-teal-100 font-bold text-[10px] transition']].forEach(([href, label, cls]) => {
+                    studioLinksRow.className = 'flex flex-wrap gap-1.5';
+                    [['https://dorayakiwalk.github.io/-/CharacterStudio.html', '🎬 アニメキャラ登録', 'flex-1 min-w-[45%] text-center py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-100 font-bold text-[10px] transition'], ['https://dorayakiwalk.github.io/-/BalloonFaceStudio.html', '🎈 気球フェイス登録', 'flex-1 min-w-[45%] text-center py-1.5 rounded-lg bg-pink-500/20 hover:bg-pink-500/35 border border-pink-400/40 text-pink-100 font-bold text-[10px] transition'], ['https://dorayakiwalk.github.io/-/PuzzleArtStudio.html', '🖼 ジグソー絵の登録', 'flex-1 min-w-[45%] text-center py-1.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/35 border border-teal-400/40 text-teal-100 font-bold text-[10px] transition'], ['https://dorayakiwalk.github.io/-/SkyOceanNightTest2.html', '🧪 テストページ', 'flex-1 min-w-[45%] text-center py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-100 font-bold text-[10px] transition']].forEach(([href, label, cls]) => {
                         const a = document.createElement('a');
                         a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = label; a.className = cls;
                         studioLinksRow.appendChild(a);
@@ -16782,6 +16838,31 @@ function buildSantaSleigh() {
         }
         window.applyJigsawGallery = applyJigsawGallery;
 
+        function renderCharDex() {
+            const grid = document.getElementById('chars-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            const list = characterIcons || [];
+            const emptyEl = document.getElementById('chars-empty');
+            if (emptyEl) emptyEl.classList.toggle('hidden', list.length > 0);
+            const unlockedCount = list.filter(c => isCharUnlocked(c)).length;
+            const cnt = document.getElementById('chars-count');
+            if (cnt) cnt.textContent = list.length ? `${unlockedCount}/${list.length} 人` : '';
+            list.forEach(c => {
+                const unlocked = isCharUnlocked(c);
+                const tile = document.createElement('div');
+                tile.className = `flex flex-col items-center gap-1 p-2 rounded-xl border ${unlocked ? 'bg-slate-900/75' : 'bg-slate-950/60 border-white/5'}`;
+                if (unlocked) tile.style.borderColor = (c.color || '#f59e0b') + '66';
+                tile.innerHTML = `
+                    <div class="w-14 h-14 rounded-full overflow-hidden border-2 shrink-0" style="border-color:${unlocked ? (c.color || '#f59e0b') : '#334155'}">
+                        <img src="${c.icon}" class="w-full h-full object-cover ${unlocked ? '' : 'brightness-0 opacity-60'}" alt="">
+                    </div>
+                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full truncate max-w-full" style="background:${unlocked ? (c.color || '#f59e0b') + '33' : 'rgba(255,255,255,0.06)'};color:${unlocked ? '#ffffff' : '#64748b'}">${unlocked ? c.name : '？？？'}</span>
+                    <p class="text-[9px] text-slate-400 leading-snug text-center">${unlocked ? (c.profile || '') : '物語を進めると解放されます'}</p>`;
+                grid.appendChild(tile);
+            });
+        }
+
         function gallerySeamsSVG() {
             return [0, 1, 2, 3].map(s => `<path d="${jigsawPiecePath(s)}" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.4"/>`).join('');
         }
@@ -16852,22 +16933,25 @@ function buildSantaSleigh() {
                 totalEl.textContent = `${fC + sC}/${SKY_SEA_CATALOG.length + CONSTELLATION_CATALOG.length}`;
             }
 
-            const off = 'flex-1 py-2 rounded-lg text-slate-400 hover:text-white transition';
-            document.getElementById('tab-dex-map').className = tab === 'map' ? 'flex-1 py-2 rounded-lg bg-amber-500/30 text-amber-200 font-bold transition' : off;
-            document.getElementById('tab-dex-dex').className = tab === 'dex' ? 'flex-1 py-2 rounded-lg bg-teal-500/30 text-teal-200 font-bold transition' : off;
-            document.getElementById('tab-dex-cards').className = tab === 'cards' ? 'flex-1 py-2 rounded-lg bg-purple-500/30 text-purple-200 font-bold transition' : off;
-            document.getElementById('tab-dex-gallery').className = tab === 'gallery' ? 'flex-1 py-2 rounded-lg bg-amber-500/30 text-amber-200 font-bold transition' : off;
+            const off = 'py-1.5 rounded-lg text-slate-400 hover:text-white transition';
+            document.getElementById('tab-dex-map').className = tab === 'map' ? 'py-1.5 rounded-lg bg-amber-500/30 text-amber-200 font-bold transition' : off;
+            document.getElementById('tab-dex-dex').className = tab === 'dex' ? 'py-1.5 rounded-lg bg-teal-500/30 text-teal-200 font-bold transition' : off;
+            document.getElementById('tab-dex-cards').className = tab === 'cards' ? 'py-1.5 rounded-lg bg-purple-500/30 text-purple-200 font-bold transition' : off;
+            document.getElementById('tab-dex-gallery').className = tab === 'gallery' ? 'py-1.5 rounded-lg bg-amber-500/30 text-amber-200 font-bold transition' : off;
+            document.getElementById('tab-dex-chars').className = tab === 'chars' ? 'py-1.5 rounded-lg bg-rose-500/30 text-rose-200 font-bold transition' : off;
 
             const show = (el, isOn) => { el.classList.toggle('hidden', !isOn); el.classList.toggle('flex', isOn); };
             show(document.getElementById('treasure-map-wrap'), tab === 'map');
             show(document.getElementById('dex-dex-wrap'), tab === 'dex');
             show(document.getElementById('dex-cards-wrap'), tab === 'cards');
             show(document.getElementById('dex-gallery-wrap'), tab === 'gallery');
+            show(document.getElementById('dex-chars-wrap'), tab === 'chars');
 
             if (tab === 'map') { drawTreasureMapCanvas(); return; }
             if (tab === 'dex') { renderDexGrid(); return; }
             if (tab === 'cards') { renderDexCardGrid(); return; }
             if (tab === 'gallery') { renderJigsawGallery(); return; }
+            if (tab === 'chars') { renderCharDex(); return; }
         }
 
         function renderDexGrid() {
@@ -19799,6 +19883,10 @@ function buildSantaSleigh() {
             state.stargazing.dexTab = 'gallery';
             renderDexModal();
         });
+        document.getElementById('tab-dex-chars').addEventListener('click', () => {
+            state.stargazing.dexTab = 'chars';
+            renderDexModal();
+        });
         function openDexAt(tab) {
             state.stargazing.dexTab = tab;
             renderDexModal();
@@ -22338,6 +22426,14 @@ function buildSantaSleigh() {
             } catch (e) {}
 
             try {
+                onSnapshot(collection(accRef, 'story_progress'), (qsnap) => {
+                    const m = {};
+                    qsnap.forEach(d => { m[d.id] = d.data() || {}; });
+                    if (typeof applyStoryProgress === 'function') applyStoryProgress(m);
+                }, () => {});
+            } catch (e) {}
+
+            try {
                 onSnapshot(collection(accRef, 'promo_redeems'), (qsnap) => {
                     const m = {};
                     qsnap.forEach(d => { m[d.id] = d.data() || {}; });
@@ -22439,6 +22535,15 @@ function buildSantaSleigh() {
                     const m = {};
                     qsnap.forEach(d => { m[d.id] = d.data() || {}; });
                     if (typeof applyBalloonFaces === 'function') applyBalloonFaces(m);
+                }, () => {});
+            } catch (e) {}
+
+            try {
+                const charQ = query(collection(db, 'artifacts', DORA_CORE_APP_ID, 'public', 'data', 'global'), where(documentId(), '>=', 'char_icon_'), where(documentId(), '<', 'char_icon_\uf8ff'));
+                onSnapshot(charQ, (qsnap) => {
+                    const m = {};
+                    qsnap.forEach(d => { m[d.id] = d.data() || {}; });
+                    if (typeof applyCharacterIcons === 'function') applyCharacterIcons(m);
                 }, () => {});
             } catch (e) {}
 

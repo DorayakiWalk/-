@@ -1542,7 +1542,7 @@ clock = new THREE.Clock();
          * ============================================================================
          * 大空海（SkyOcean）連携ブリッジ — Muse が追加（2026-12-02 試作）
          * ============================================================================
-         * 単体で開いた場合は何もしない。iframe で埋め込まれた場合のみ動作する。
+         * 単体で開いた場合は何もしない。iframe 埋め込み、または ?from=skyocean の画面遷移で動作する。
          * 親（大空海）→ 子: { type:'skydive-start', charImage, charName } でキャラ画像を適用
          * 子 → 親: { type:'skydive-ready' } 起動完了
          *          { type:'skydive-result', score, items, rings, maxCombo, rank } 結果
@@ -1552,14 +1552,20 @@ clock = new THREE.Clock();
         (function () {
             var embedded = false;
             try { embedded = window.parent !== window; } catch (e) { embedded = true; }
+            // 画面遷移方式（?from=skyocean で大空海から来た場合）も連携対象にする
+            var skyQuery = null, fromSky = false;
+            try {
+                skyQuery = new URLSearchParams(location.search);
+                fromSky = skyQuery.get('from') === 'skyocean';
+            } catch (e) {}
+            var skyMode = embedded || fromSky;
             function post(msg) {
                 if (!embedded) return;
                 try { window.parent.postMessage(msg, '*'); } catch (e) {}
             }
             // URLパラメータ ?char=
             try {
-                var q = new URLSearchParams(location.search);
-                var c = q.get('char');
+                var c = skyQuery ? skyQuery.get('char') : null;
                 if (c) {
                     window.addEventListener('load', function () {
                         setTimeout(function () {
@@ -1568,9 +1574,9 @@ clock = new THREE.Clock();
                     });
                 }
             } catch (e) {}
-            if (!embedded) return;
+            if (!skyMode) return;
 
-            // 埋め込み時はキャラ登録UIを見せない（画像は親＝大空海側で裏設定する）
+            // 連携時はキャラ登録UIを見せない（画像は親＝大空海側で裏設定する）
             ['char-setting-box', 'char-change-label'].forEach(function (id) {
                 var el = document.getElementById(id);
                 if (el) el.style.display = 'none';
@@ -1594,8 +1600,32 @@ clock = new THREE.Clock();
                 btn.id = 'btn-skydive-return';
                 btn.className = 'game-btn w-full mt-3 bg-gradient-to-r from-emerald-500 to-teal-600 border-2 border-white text-white font-black py-3.5 rounded-2xl text-base';
                 btn.textContent = '🚢 大空海に戻る';
-                btn.addEventListener('click', function () { post({ type: 'skydive-exit' }); });
+                btn.addEventListener('click', function () {
+                    if (embedded) { post({ type: 'skydive-exit' }); }
+                    else { saveResult(); location.href = 'SkyOceanNightTest2.html'; }
+                });
                 card.appendChild(btn);
+            }
+
+            // リザルト数値をDOMから読む
+            function readResult() {
+                var num = function (id) {
+                    var el = document.getElementById(id);
+                    var t = el ? (el.textContent || '0') : '0';
+                    return parseInt(t.replace(/[^0-9]/g, ''), 10) || 0;
+                };
+                var rankEl = document.getElementById('result-rank');
+                return {
+                    score: num('res-score'),
+                    items: num('res-items'),
+                    rings: num('res-rings'),
+                    maxCombo: num('res-max-combo'),
+                    rank: rankEl ? (rankEl.textContent || '').trim() : ''
+                };
+            }
+            // 画面遷移方式：結果を localStorage に保存して大空海側に受け渡す
+            function saveResult() {
+                try { localStorage.setItem('skydive_last_result', JSON.stringify(readResult())); } catch (e) {}
             }
 
             // finishGame をラップして結果を親へ送る（数値はリザルトDOMから読む）
@@ -1603,20 +1633,10 @@ clock = new THREE.Clock();
             if (typeof origFinish === 'function') {
                 window.finishGame = function () {
                     origFinish();
-                    var num = function (id) {
-                        var el = document.getElementById(id);
-                        var t = el ? (el.textContent || '0') : '0';
-                        return parseInt(t.replace(/[^0-9]/g, ''), 10) || 0;
-                    };
-                    var rankEl = document.getElementById('result-rank');
-                    post({
-                        type: 'skydive-result',
-                        score: num('res-score'),
-                        items: num('res-items'),
-                        rings: num('res-rings'),
-                        maxCombo: num('res-max-combo'),
-                        rank: rankEl ? (rankEl.textContent || '').trim() : ''
-                    });
+                    var r = readResult();
+                    r.type = 'skydive-result';
+                    post(r);
+                    if (!embedded && fromSky) saveResult();
                     addReturnButton();
                 };
             }

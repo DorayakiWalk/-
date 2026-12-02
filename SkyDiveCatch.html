@@ -205,7 +205,7 @@
                 </p>
 
                 <!-- キャラクター画像差し替えエリア（2.5頭身想定） -->
-                <div class="bg-sky-50 border-2 border-dashed border-sky-300 rounded-2xl p-3.5 mb-5">
+                <div id="char-setting-box" class="bg-sky-50 border-2 border-dashed border-sky-300 rounded-2xl p-3.5 mb-5">
                     <div class="flex items-center justify-between gap-3">
                         <div class="flex items-center gap-3 text-left">
                             <div id="char-preview-box" class="w-14 h-16 rounded-xl bg-gradient-to-b from-sky-200 to-indigo-200 border-2 border-white shadow-inner flex items-center justify-center overflow-hidden shrink-0">
@@ -273,7 +273,7 @@
                     <button id="btn-resume" class="game-btn bg-gradient-to-r from-sky-500 to-blue-600 text-white font-black py-3 rounded-2xl">
                         ダイブを再開
                     </button>
-                    <label for="char-upload-input" class="cursor-pointer bg-sky-50 hover:bg-sky-100 text-sky-700 border-2 border-sky-200 font-extrabold text-sm py-2.5 rounded-2xl transition">
+                    <label id="char-change-label" for="char-upload-input" class="cursor-pointer bg-sky-50 hover:bg-sky-100 text-sky-700 border-2 border-sky-200 font-extrabold text-sm py-2.5 rounded-2xl transition">
                         キャラ画像を変更する
                     </label>
                     <button id="btn-back-title" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-2xl transition text-sm">
@@ -1001,7 +1001,18 @@ clock = new THREE.Clock();
          * ゲーム開始処理
          */
         async function startGame() {
-            await initAudio();
+            // 🔊 音声初期化で開始を止めない（埋め込み環境で AudioContext が応答しない
+            // 場合でもボタンが無反応に見えないよう、最大1.5秒で見切って先へ進む）
+            if (!window._audioInitPromise) window._audioInitPromise = initAudio();
+            try {
+                await Promise.race([
+                    window._audioInitPromise,
+                    new Promise(resolve => setTimeout(resolve, 1500))
+                ]);
+            } catch (e) {}
+            window._audioInitPromise.then(() => {
+                if (gameState === 'PLAYING' && soundEnabled) setWindSound(true);
+            });
 
             // 既存アイテムクリア
             items.forEach(item => scene.remove(item.mesh));
@@ -1558,6 +1569,12 @@ clock = new THREE.Clock();
                 }
             } catch (e) {}
             if (!embedded) return;
+
+            // 埋め込み時はキャラ登録UIを見せない（画像は親＝大空海側で裏設定する）
+            ['char-setting-box', 'char-change-label'].forEach(function (id) {
+                var el = document.getElementById(id);
+                if (el) el.style.display = 'none';
+            });
 
             // 親からの開始メッセージ（キャラ画像）
             window.addEventListener('message', function (ev) {

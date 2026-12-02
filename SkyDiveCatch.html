@@ -967,9 +967,10 @@ clock = new THREE.Clock();
          */
         function updateSkyAtmosphere() {
             const progress = 1 - Math.max(0, Math.min(1, altitude / START_ALTITUDE));
-            const highSky = new THREE.Color(0x0c2461); // 雲より高い成層圏寄りの濃い青
-            const midSky = new THREE.Color(0x38bdf8);  // 雲海付近の鮮やかなスカイブルー
-            const lowSky = new THREE.Color(0x7dd3fc);  // 地上付近の明るい空
+            const _pal = window.__skyPalette || {};
+            const highSky = new THREE.Color(_pal.high !== undefined ? _pal.high : 0x0c2461); // sky palette (story mode = sunset)
+            const midSky = new THREE.Color(_pal.mid !== undefined ? _pal.mid : 0x38bdf8);
+            const lowSky = new THREE.Color(_pal.low !== undefined ? _pal.low : 0x7dd3fc);
 
             let currentColor = new THREE.Color();
             if (progress < 0.5) {
@@ -989,7 +990,7 @@ clock = new THREE.Clock();
             }
 
             // 高度 700m 以下で地上が迫ってくる
-            if (altitude < 750) {
+            if (altitude < 750 && !window.__skyNoGround) {
                 groundGroup.visible = true;
                 groundGroup.position.y = -(altitude * 0.45) - 5;
             } else {
@@ -1152,10 +1153,15 @@ clock = new THREE.Clock();
             // 高度を減少させる
             altitude -= fallSpeed * 0.85 * dt;
             if (altitude <= 0) {
-                altitude = 0;
-                updateHud();
-                finishGame();
-                return;
+                if (window.__skyStoryEnd && window.__skyBeginStoryEnd) {
+                    // story mode: no landing - keep falling into the fade-out (runs once)
+                    window.__skyBeginStoryEnd();
+                } else {
+                    altitude = 0;
+                    updateHud();
+                    finishGame();
+                    return;
+                }
             }
 
             // 風切り音のフィルター周波数を速度に合わせて変化
@@ -1581,6 +1587,51 @@ clock = new THREE.Clock();
                 var el = document.getElementById(id);
                 if (el) el.style.display = 'none';
             });
+
+            // ===== story mode (SkyOcean link): sunset sky, no ground, fall-through fade-out =====
+            window.__skyNoGround = true;
+            window.__skyPalette = { high: 0x2e2a63, mid: 0xe2703a, low: 0xffc98a };
+            window.__skyStoryEnd = true;
+            var storyEndStarted = false;
+            var fadeEl = document.createElement('div');
+            fadeEl.id = 'sky-story-fade';
+            fadeEl.style.cssText = 'position:fixed;inset:0;background:#fff6e8;opacity:0;pointer-events:none;transition:opacity 1.4s ease;z-index:80;';
+            document.body.appendChild(fadeEl);
+            function computeStoryResult() {
+                var s = (typeof score === 'number') ? score : 0;
+                var rank = 'RANK C';
+                if (s >= 12000) rank = 'RANK SS';
+                else if (s >= 8500) rank = 'RANK S';
+                else if (s >= 5500) rank = 'RANK A';
+                else if (s >= 3000) rank = 'RANK B';
+                return {
+                    score: s,
+                    items: (typeof caughtCount === 'number') ? caughtCount : 0,
+                    rings: (typeof ringCount === 'number') ? ringCount : 0,
+                    maxCombo: (typeof maxCombo === 'number') ? maxCombo : 0,
+                    rank: rank
+                };
+            }
+            window.__skyBeginStoryEnd = function () {
+                if (storyEndStarted) return;
+                storyEndStarted = true;
+                requestAnimationFrame(function () { fadeEl.style.opacity = '1'; });
+                setTimeout(function () {
+                    try { setWindSound(false); } catch (e) {}
+                    var r = computeStoryResult();
+                    r.type = 'skydive-result';
+                    post(r);
+                    post({ type: 'skydive-exit' });
+                }, 1500);
+            };
+            // notify parent when a run starts (for BGM control)
+            var wasPlaying = false;
+            setInterval(function () {
+                var playing = false;
+                try { playing = (typeof gameState === 'string' && gameState === 'PLAYING'); } catch (e) {}
+                if (playing && !wasPlaying) post({ type: 'skydive-started' });
+                wasPlaying = playing;
+            }, 300);
 
             // 親からの開始メッセージ（キャラ画像）
             window.addEventListener('message', function (ev) {

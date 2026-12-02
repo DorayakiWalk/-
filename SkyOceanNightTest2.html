@@ -759,7 +759,7 @@
                 <div id="dive-cine-sub" style="font-size:13px;font-weight:700;margin-top:8px;opacity:.9;">（仮アニメーション）</div>
             </div>
         </div>
-        <div id="dive-frame-wrap" style="position:fixed;inset:0;z-index:500;display:none;background:#0b193c;">
+        <div id="dive-frame-wrap" style="position:fixed;inset:0;z-index:500;visibility:hidden;pointer-events:none;background:#0b193c;">
             <iframe id="dive-frame" title="SKY DIVE CATCH!" style="width:100%;height:100%;border:0;display:block;" allow="autoplay"></iframe>
         </div>
         <div id="url-bonus-modal" class="pointer-events-auto glass-pill rounded-2xl p-4 text-white w-full max-w-xs self-center my-auto hidden flex-col gap-2.5 border border-pink-300/50 shadow-2xl">
@@ -20502,6 +20502,21 @@ function buildSantaSleigh() {
             rig: null, ring: null,
             open: false, phase: '', armed: true, result: null, announced: false
         };
+        function diveFrameUrl() {
+            let u = 'SkyDiveCatch.html?from=skyocean&v=4';
+            if (DIVE_CHAR_IMAGE_URL) u += '&char=' + encodeURIComponent(DIVE_CHAR_IMAGE_URL);
+            return u;
+        }
+        // 🪂 パーラー方式：iframeは起動時から読み込んでおく（イベント時に後から差し込むと
+        // 実機でタッチが効かなかった）。前方式（ページ遷移）の残骸データもここで掃除する。
+        (function preloadDiveFrame() {
+            try {
+                localStorage.removeItem('skydive_last_result');
+                sessionStorage.removeItem('skyocean_dive_pending');
+            } catch (e) {}
+            const fr = document.getElementById('dive-frame');
+            if (fr) fr.src = diveFrameUrl();
+        })();
         function placeDivePoint() {
             // 出航地点の少し先に配置（テストしやすい距離：前方約58・横18ユニット）
             diveState.x = state.shipX + 18;
@@ -20568,17 +20583,21 @@ function buildSantaSleigh() {
             showDiveCine('🪂', 'ゆかまろが船からダイブ！！', '――18話のあのシーン（仮アニメーション）');
             setTimeout(() => {
                 hideDiveCine();
-                // 方式変更（2026-12-02夜）：iframe埋め込みは実機でボタンが効かなかったため
-                // ページ遷移方式に切り替え。結果は localStorage 経由で受け取る。
-                try {
-                    sessionStorage.setItem('skyocean_dive_pending', JSON.stringify({ t: Date.now() }));
-                } catch (e) {}
-                let diveUrl = 'SkyDiveCatch.html?from=skyocean&v=3';
-                if (DIVE_CHAR_IMAGE_URL) diveUrl += '&char=' + encodeURIComponent(DIVE_CHAR_IMAGE_URL);
-                location.href = diveUrl;
+                diveState.phase = 'game';
+                const wrap = document.getElementById('dive-frame-wrap');
+                if (wrap) { wrap.style.visibility = 'visible'; wrap.style.pointerEvents = 'auto'; }
+                const fr = document.getElementById('dive-frame');
+                if (fr && fr.contentWindow && DIVE_CHAR_IMAGE_URL) {
+                    try { fr.contentWindow.postMessage({ type: 'skydive-start', charImage: DIVE_CHAR_IMAGE_URL, charName: 'ゆかまろ' }, '*'); } catch (e) {}
+                }
             }, 2400);
         }
         function finishDiveEvent() {
+            const wrap = document.getElementById('dive-frame-wrap');
+            if (wrap) { wrap.style.visibility = 'hidden'; wrap.style.pointerEvents = 'none'; }
+            // 次回に備えてダイブ側をタイトル画面へ読み直しておく
+            const fr = document.getElementById('dive-frame');
+            if (fr) { try { fr.src = diveFrameUrl(); } catch (e) {} }
             diveState.open = true;
             diveState.phase = 'cine-out';
             const r = diveState.result;
@@ -20593,27 +20612,20 @@ function buildSantaSleigh() {
                 showToast('🪂 ダイブイベント完了！');
             }, 2600);
         }
-        // 🪂 ダイブ（別ページ）から戻ってきたら結果を受け取る（同一オリジンの localStorage 経由）
-        (function checkDiveReturn() {
-            try {
-                const pend = sessionStorage.getItem('skyocean_dive_pending');
-                const raw = localStorage.getItem('skydive_last_result');
-                sessionStorage.removeItem('skyocean_dive_pending');
-                if (!pend || !raw) return;
-                localStorage.removeItem('skydive_last_result');
-                const p = JSON.parse(pend);
-                if (!p || (Date.now() - p.t) > 10 * 60 * 1000) return;
-                const d = JSON.parse(raw);
+        window.addEventListener('message', (ev) => {
+            const d = ev.data || {};
+            if (!d || typeof d.type !== 'string' || d.type.indexOf('skydive-') !== 0) return;
+            if (d.type === 'skydive-ready') {
+                const fr = document.getElementById('dive-frame');
+                if (fr && fr.contentWindow && DIVE_CHAR_IMAGE_URL) {
+                    try { fr.contentWindow.postMessage({ type: 'skydive-start', charImage: DIVE_CHAR_IMAGE_URL, charName: 'ゆかまろ' }, '*'); } catch (e) {}
+                }
+            } else if (d.type === 'skydive-result') {
                 diveState.result = { score: d.score | 0, items: d.items | 0, rings: d.rings | 0, maxCombo: d.maxCombo | 0, rank: String(d.rank || '') };
-                const iv = setInterval(() => {
-                    if (state.gameStarted) {
-                        clearInterval(iv);
-                        finishDiveEvent();
-                    }
-                }, 800);
-                setTimeout(() => clearInterval(iv), 30000);
-            } catch (e) {}
-        })();
+            } else if (d.type === 'skydive-exit') {
+                if (diveState.open && diveState.phase === 'game') finishDiveEvent();
+            }
+        });
 
         function animate(now) {
             requestAnimationFrame(animate);

@@ -762,6 +762,10 @@
         <div id="dive-frame-wrap" style="position:fixed;inset:0;z-index:500;visibility:hidden;pointer-events:none;background:#0b193c;">
             <iframe id="dive-frame" title="SKY DIVE CATCH!" style="width:100%;height:100%;border:0;display:block;" allow="autoplay"></iframe>
         </div>
+        <div id="dive-video-wrap" style="position:fixed;inset:0;z-index:600;display:none;background:#000;">
+            <video id="dive-video" style="width:100%;height:100%;object-fit:contain;display:block;" playsinline preload="auto"></video>
+            <div style="position:absolute;right:10px;bottom:10px;color:#fff;font-size:11px;opacity:.8;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px;">タップでスキップ</div>
+        </div>
         <div id="url-bonus-modal" class="pointer-events-auto glass-pill rounded-2xl p-4 text-white w-full max-w-xs self-center my-auto hidden flex-col gap-2.5 border border-pink-300/50 shadow-2xl">
             <div class="flex items-center justify-between">
                 <span class="font-bold text-pink-200 text-sm">🎁 ブログ特典が届きました！</span>
@@ -20578,19 +20582,73 @@ function buildSantaSleigh() {
             const c = document.getElementById('dive-cine');
             if (c) c.style.display = 'none';
         }
+        const DIVE_CLIP_BEFORE = 'ep18_dive_before.mp4';
+        const DIVE_CLIP_AFTER = 'ep18_dive_after.mp4';
+        // 仮アニメ再生：終わったら onDone()。クリップが無い/読めない場合は onDone(true) で
+        // テキスト演出にフォールバックする。タップでスキップ可。
+        function playDiveClip(srcUrl, onDone) {
+            const wrap = document.getElementById('dive-video-wrap');
+            const vid = document.getElementById('dive-video');
+            if (!wrap || !vid) { onDone(true); return; }
+            let finished = false;
+            const cleanup = () => {
+                vid.removeEventListener('ended', finish);
+                vid.removeEventListener('error', fallback);
+                wrap.removeEventListener('click', finish);
+            };
+            const finish = () => {
+                if (finished) return;
+                finished = true;
+                cleanup();
+                try { vid.pause(); } catch (e) {}
+                wrap.style.display = 'none';
+                onDone(false);
+            };
+            const fallback = () => {
+                if (finished) return;
+                finished = true;
+                cleanup();
+                wrap.style.display = 'none';
+                onDone(true);
+            };
+            vid.addEventListener('ended', finish);
+            vid.addEventListener('error', fallback);
+            wrap.addEventListener('click', finish);
+            try { pauseAllBgm(); } catch (e) {}
+            vid.muted = false;
+            vid.src = srcUrl;
+            wrap.style.display = 'block';
+            const p = vid.play();
+            if (p && p.catch) p.catch(() => {
+                // 音声付き自動再生が弾かれたらミュートで再生し、BGMは戻す（無音区間を作らない）
+                try { vid.muted = true; } catch (e) {}
+                try { playActiveBgm(); } catch (e) {}
+                const p2 = vid.play();
+                if (p2 && p2.catch) p2.catch(() => fallback());
+            });
+        }
+        function openDiveFrame() {
+            hideDiveCine();
+            diveState.phase = 'game';
+            const wrap = document.getElementById('dive-frame-wrap');
+            if (wrap) { wrap.style.visibility = 'visible'; wrap.style.pointerEvents = 'auto'; }
+            const fr = document.getElementById('dive-frame');
+            if (fr && fr.contentWindow && DIVE_CHAR_IMAGE_URL) {
+                try { fr.contentWindow.postMessage({ type: 'skydive-start', charImage: DIVE_CHAR_IMAGE_URL, charName: 'ゆかまろ' }, '*'); } catch (e) {}
+            }
+        }
         function startDiveEvent() {
             diveState.open = true; diveState.armed = false; diveState.phase = 'cine-in'; diveState.result = null;
-            showDiveCine('🪂', 'ゆかまろが船からダイブ！！', '――18話のあのシーン（仮アニメーション）');
-            setTimeout(() => {
-                hideDiveCine();
-                diveState.phase = 'game';
-                const wrap = document.getElementById('dive-frame-wrap');
-                if (wrap) { wrap.style.visibility = 'visible'; wrap.style.pointerEvents = 'auto'; }
-                const fr = document.getElementById('dive-frame');
-                if (fr && fr.contentWindow && DIVE_CHAR_IMAGE_URL) {
-                    try { fr.contentWindow.postMessage({ type: 'skydive-start', charImage: DIVE_CHAR_IMAGE_URL, charName: 'ゆかまろ' }, '*'); } catch (e) {}
+            playDiveClip(DIVE_CLIP_BEFORE, (noClip) => {
+                if (noClip) {
+                    // 仮アニメ未配置：テキスト演出で代替
+                    showDiveCine('🪂', 'ゆかまろが船からダイブ！！', '――18話のあのシーン（仮アニメーション）');
+                    try { playActiveBgm(); } catch (e) {}
+                    setTimeout(openDiveFrame, 2400);
+                } else {
+                    openDiveFrame();
                 }
-            }, 2400);
+            });
         }
         function finishDiveEvent() {
             const wrap = document.getElementById('dive-frame-wrap');
@@ -20600,12 +20658,16 @@ function buildSantaSleigh() {
             if (fr) { try { fr.src = diveFrameUrl(); } catch (e) {} }
             diveState.open = true;
             diveState.phase = 'cine-out';
+            playDiveClip(DIVE_CLIP_AFTER, () => { showDiveReturn(); });
+        }
+        function showDiveReturn() {
             const r = diveState.result;
             let reward = 0;
             if (r && typeof r.score === 'number') reward = Math.max(10, Math.floor(r.score / 10));
             const summary = r ? `スコア ${r.score.toLocaleString()}（${r.rank || ''}）` : 'ダイブ終了';
             showDiveCine('🚢', '船に戻った！', summary + (reward ? ` ／ 報酬 ${reward}G` : ''));
             if (reward > 0) awardCoinsChunked(reward, 'ダイブイベント');
+            try { playActiveBgm(); } catch (e) {}
             setTimeout(() => {
                 hideDiveCine();
                 diveState.open = false; diveState.phase = '';

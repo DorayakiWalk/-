@@ -751,6 +751,17 @@
         </div>
 
         <!-- 🎁 リンク特典の到着モーダル（?ID=リンク経由の自動受け取り専用・入ったことが一目で解るように） -->
+        <!-- 🪂 ダイブイベント（試作）：演出オーバーレイ＆ダイブゲームiframe -->
+        <div id="dive-cine" style="position:fixed;inset:0;z-index:400;display:none;align-items:center;justify-content:center;background:linear-gradient(180deg,#0c2461 0%,#38bdf8 70%,#7dd3fc 100%);">
+            <div style="text-align:center;color:#fff;padding:24px;">
+                <div id="dive-cine-emoji" style="font-size:64px;line-height:1;">🪂</div>
+                <div id="dive-cine-text" style="font-size:22px;font-weight:900;margin-top:14px;text-shadow:0 2px 8px rgba(0,0,0,.45);">ダイブ！</div>
+                <div id="dive-cine-sub" style="font-size:13px;font-weight:700;margin-top:8px;opacity:.9;">（仮アニメーション）</div>
+            </div>
+        </div>
+        <div id="dive-frame-wrap" style="position:fixed;inset:0;z-index:500;display:none;background:#0b193c;">
+            <iframe id="dive-frame" title="SKY DIVE CATCH!" style="width:100%;height:100%;border:0;display:block;" allow="autoplay"></iframe>
+        </div>
         <div id="url-bonus-modal" class="pointer-events-auto glass-pill rounded-2xl p-4 text-white w-full max-w-xs self-center my-auto hidden flex-col gap-2.5 border border-pink-300/50 shadow-2xl">
             <div class="flex items-center justify-between">
                 <span class="font-bold text-pink-200 text-sm">🎁 ブログ特典が届きました！</span>
@@ -20323,6 +20334,24 @@ function buildSantaSleigh() {
                 radarCtx.restore();
             });
 
+            // 🪂 ダイブポイント（金のダイヤ・範囲外は縁に留める）
+            if (diveState.placed && !diveState.open) {
+                let rx = cx + (diveState.x - state.shipX) * scale;
+                let ry = cy + (diveState.z - state.shipZ) * scale;
+                const ddx2 = rx - cx, ddy2 = ry - cy;
+                const dd2 = Math.hypot(ddx2, ddy2);
+                const maxR2 = 54;
+                if (dd2 > maxR2 && dd2 > 0.01) { rx = cx + (ddx2 / dd2) * maxR2; ry = cy + (ddy2 / dd2) * maxR2; }
+                const diveBlink = 0.55 + 0.45 * Math.sin(Date.now() / 240);
+                radarCtx.save();
+                radarCtx.globalAlpha = diveBlink;
+                radarCtx.fillStyle = '#fbbf24';
+                radarCtx.translate(rx, ry);
+                radarCtx.rotate(Math.PI / 4);
+                radarCtx.fillRect(-3.4, -3.4, 6.8, 6.8);
+                radarCtx.restore();
+            }
+
             // 🧩 ピース回収のピース（薄紫の点・範囲外は縁に留める）
             if (puzzleMission.active) {
                 puzzleMission.pieces.forEach(pc => {
@@ -20463,6 +20492,124 @@ function buildSantaSleigh() {
         let moonCalcTick = 0;
 
         let fpsBaseRate = 0, fpsSampleN = 0, fpsSampleSum = 0;
+        // ============================================================
+        // 🪂 ダイブイベント（試作 2026-12-02）：地点到着→演出→ダイブゲーム→演出→復帰
+        // 本体は iframe 分離。結果は postMessage で受け取り、報酬は既存の awardCoinsChunked。
+        // ============================================================
+        const DIVE_CHAR_IMAGE_URL = ''; // 例: 'images/yukamaro_dive.png' を置いたら相対パスを指定
+        const diveState = {
+            placed: false, x: 0, z: 0, y: 40,
+            rig: null, ring: null,
+            open: false, phase: '', armed: true, result: null, announced: false
+        };
+        function placeDivePoint() {
+            // 出航地点の少し先に配置（テストしやすい距離：前方約58・横18ユニット）
+            diveState.x = state.shipX + 18;
+            diveState.z = state.shipZ - 58;
+            const g = new THREE.Group();
+            const pillar = new THREE.Mesh(
+                new THREE.CylinderGeometry(3, 3, 150, 12, 1, true),
+                new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+            );
+            pillar.position.y = 35;
+            g.add(pillar);
+            const ring = new THREE.Mesh(
+                new THREE.TorusGeometry(11, 1.1, 10, 42),
+                new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+            );
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = diveState.y;
+            g.add(ring);
+            const ring2 = new THREE.Mesh(
+                new THREE.TorusGeometry(7.5, 0.7, 10, 36),
+                new THREE.MeshBasicMaterial({ color: 0xfde68a })
+            );
+            ring2.rotation.x = Math.PI / 2;
+            ring2.position.y = diveState.y;
+            g.add(ring2);
+            g.position.set(diveState.x, 0, diveState.z);
+            scene.add(g);
+            diveState.rig = g; diveState.ring = ring;
+            diveState.placed = true;
+        }
+        function updateDiveEvent(dt, elapsed) {
+            if (!state.gameStarted || tutorialActive) return;
+            if (!diveState.placed) {
+                placeDivePoint();
+                if (!diveState.announced) {
+                    diveState.announced = true;
+                    showToast('🪂 ダイブポイントが出現！レーダーの金の印へ向かおう');
+                    if (typeof showDeliverySpeech === 'function') showDeliverySpeech('🪂 ダイブポイントが出現したよ！<br>レーダーの<b>金の印</b>の場所まで飛んでみて！', 5000);
+                }
+            }
+            if (diveState.rig) {
+                diveState.rig.position.y = Math.sin(elapsed * 1.4) * 2.2;
+                if (diveState.ring) diveState.ring.rotation.z = elapsed * 0.7;
+            }
+            if (diveState.open) return;
+            const d = Math.hypot(state.shipX - diveState.x, state.shipZ - diveState.z);
+            if (!diveState.armed && d > 45) diveState.armed = true;
+            if (diveState.armed && d <= 20) startDiveEvent();
+        }
+        function showDiveCine(emoji, text, sub) {
+            const c = document.getElementById('dive-cine');
+            if (!c) return;
+            document.getElementById('dive-cine-emoji').textContent = emoji;
+            document.getElementById('dive-cine-text').textContent = text;
+            document.getElementById('dive-cine-sub').textContent = sub || '';
+            c.style.display = 'flex';
+        }
+        function hideDiveCine() {
+            const c = document.getElementById('dive-cine');
+            if (c) c.style.display = 'none';
+        }
+        function startDiveEvent() {
+            diveState.open = true; diveState.armed = false; diveState.phase = 'cine-in'; diveState.result = null;
+            showDiveCine('🪂', 'ゆかまろが船からダイブ！！', '――18話のあのシーン（仮アニメーション）');
+            setTimeout(() => {
+                hideDiveCine();
+                diveState.phase = 'game';
+                const wrap = document.getElementById('dive-frame-wrap');
+                const fr = document.getElementById('dive-frame');
+                if (wrap && fr) {
+                    fr.src = 'SkyDiveCatch.html?from=skyocean';
+                    wrap.style.display = 'block';
+                }
+            }, 2400);
+        }
+        function finishDiveEvent() {
+            const wrap = document.getElementById('dive-frame-wrap');
+            const fr = document.getElementById('dive-frame');
+            if (wrap) wrap.style.display = 'none';
+            if (fr) fr.src = 'about:blank';
+            diveState.phase = 'cine-out';
+            const r = diveState.result;
+            let reward = 0;
+            if (r && typeof r.score === 'number') reward = Math.max(10, Math.floor(r.score / 10));
+            const summary = r ? `スコア ${r.score.toLocaleString()}（${r.rank || ''}）` : 'ダイブ終了';
+            showDiveCine('🚢', '船に戻った！', summary + (reward ? ` ／ 報酬 ${reward}G` : ''));
+            if (reward > 0) awardCoinsChunked(reward, 'ダイブイベント');
+            setTimeout(() => {
+                hideDiveCine();
+                diveState.open = false; diveState.phase = '';
+                showToast('🪂 ダイブイベント完了！');
+            }, 2600);
+        }
+        window.addEventListener('message', (ev) => {
+            const d = ev.data || {};
+            if (!d || typeof d.type !== 'string' || d.type.indexOf('skydive-') !== 0) return;
+            if (d.type === 'skydive-ready') {
+                const fr = document.getElementById('dive-frame');
+                if (fr && fr.contentWindow && DIVE_CHAR_IMAGE_URL) {
+                    try { fr.contentWindow.postMessage({ type: 'skydive-start', charImage: DIVE_CHAR_IMAGE_URL, charName: 'ゆかまろ' }, '*'); } catch (e) {}
+                }
+            } else if (d.type === 'skydive-result') {
+                diveState.result = { score: d.score | 0, items: d.items | 0, rings: d.rings | 0, maxCombo: d.maxCombo | 0, rank: String(d.rank || '') };
+            } else if (d.type === 'skydive-exit') {
+                if (diveState.open && diveState.phase === 'game') finishDiveEvent();
+            }
+        });
+
         function animate(now) {
             requestAnimationFrame(animate);
             const dt = Math.min((now - lastTime) / 1000, 0.1);
@@ -20477,6 +20624,9 @@ function buildSantaSleigh() {
                 renderer.render(titleScene, titleCamera);
                 return;
             }
+
+            // 🪂 ダイブゲーム中は本体を一時停止（iframeが全面を覆う）
+            if (diveState.open) return;
 
             // 約1分（60秒）ごとに現実の日時から月齢・次の満月を再計算
             moonCalcTick += dt;
@@ -21193,6 +21343,7 @@ function buildSantaSleigh() {
             // 🧚 ギルド受付気球・空路ブイ・配達矢印・道中アクシデントの毎フレーム更新
             {
                 updateAccident(dt, elapsed);
+                updateDiveEvent(dt, elapsed);
                 updateChase(dt, elapsed);
                 updateSweatDrops(dt);
             }

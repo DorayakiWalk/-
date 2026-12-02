@@ -1,0 +1,1611 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SKY DIVE CATCH! - TPSスカイダイビングゲーム</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js (r128) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Tone.js (効果音・風切り音の生成用) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800;900&family=Outfit:wght@700;900&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'M PLUS Rounded 1c', 'Outfit', sans-serif;
+            background-color: #0b193c;
+        }
+        #game-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* ポップなゲームボタン用スタイル */
+        .game-btn {
+            transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.12s ease;
+            box-shadow: 0 6px 0 rgba(0, 0, 0, 0.25), 0 10px 20px rgba(0, 0, 0, 0.2);
+        }
+        .game-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 0 rgba(0, 0, 0, 0.25), 0 14px 24px rgba(0, 0, 0, 0.25);
+        }
+        .game-btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25), 0 4px 10px rgba(0, 0, 0, 0.2);
+        }
+
+        /* テキストの視認性を高める縁取り・影 */
+        .text-stroke {
+            text-shadow: 0 3px 0 rgba(15, 23, 42, 0.6), 0 0 12px rgba(56, 189, 248, 0.5);
+        }
+
+        /* フローティングスコア演出 */
+        @keyframes floatUpFade {
+            0% {
+                opacity: 1;
+                transform: translate(-50%, 0) scale(0.8);
+            }
+            30% {
+                opacity: 1;
+                transform: translate(-50%, -25px) scale(1.15);
+            }
+            100% {
+                opacity: 0;
+                transform: translate(-50%, -70px) scale(0.95);
+            }
+        }
+        .floating-text {
+            position: absolute;
+            pointer-events: none;
+            font-weight: 900;
+            animation: floatUpFade 0.85s ease-out forwards;
+            z-index: 30;
+            white-space: nowrap;
+        }
+
+        /* コンボのポップアニメーション */
+        @keyframes comboPop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.3); }
+            100% { transform: scale(1); }
+        }
+        .combo-pop {
+            animation: comboPop 0.2s ease-out;
+        }
+
+        /* 雲の透過フラッシュ（雲海突入時） */
+        #cloud-flash {
+            pointer-events: none;
+            transition: opacity 0.4s ease;
+        }
+
+        /* ダメージ赤フラッシュ */
+        #damage-flash {
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+        }
+
+        /* カスタムスクロールバー非表示 */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <!-- Three.js 描画用コンテナ -->
+        <div id="canvas-wrapper" class="w-full h-full"></div>
+
+        <!-- 画面エフェクトオーバーレイ -->
+        <div id="cloud-flash" class="fixed inset-0 bg-white opacity-0 z-10"></div>
+        <div id="damage-flash" class="fixed inset-0 bg-red-500 opacity-0 z-10"></div>
+
+        <!-- フローティングスコア表示エリア -->
+        <div id="floating-layer" class="fixed inset-0 pointer-events-none z-20 overflow-hidden"></div>
+
+        <!-- ゲーム中HUD -->
+        <div id="hud" class="fixed inset-0 pointer-events-none z-20 hidden flex-col justify-between p-3 sm:p-5">
+            <!-- 上部バー -->
+            <div class="flex justify-between items-start w-full gap-2">
+                <!-- 左上：高度計 & 落下ゲージ -->
+                <div class="flex items-start gap-2 sm:gap-3">
+                    <!-- 縦型高度バー -->
+                    <div class="bg-slate-900/60 backdrop-blur-md border-2 border-white/30 rounded-full p-1.5 h-36 sm:h-44 w-6 sm:w-7 flex flex-col justify-between relative shadow-lg">
+                        <!-- 雲の層マーカー -->
+                        <div class="absolute left-0 right-0 top-[35%] h-[30%] bg-white/30 rounded-sm pointer-events-none" title="雲海ゾーン"></div>
+                        <!-- プレイヤーアイコン位置 -->
+                        <div id="altitude-dot" class="w-3.5 h-3.5 sm:w-4 sm:h-4 bg-sky-400 border-2 border-white rounded-full shadow-md absolute left-1/2 -translate-x-1/2 transition-all duration-75" style="top: 4%;"></div>
+                    </div>
+                    <div class="bg-slate-900/60 backdrop-blur-md border-2 border-white/25 rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 text-white shadow-lg">
+                        <div class="text-[10px] sm:text-xs font-bold tracking-wider text-sky-300 uppercase">ALTITUDE</div>
+                        <div class="text-xl sm:text-3xl font-black leading-none flex items-baseline gap-1 font-['Outfit']">
+                            <span id="hud-altitude">3000</span>
+                            <span class="text-xs sm:text-sm text-sky-200">m</span>
+                        </div>
+                        <div class="text-[10px] sm:text-xs text-slate-300 mt-0.5 font-bold">
+                            SPEED: <span id="hud-speed" class="text-amber-300">120</span> km/h
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 右上：スコア & コンボ & コントロール -->
+                <div class="flex flex-col items-end gap-2">
+                    <div class="flex items-center gap-2">
+                        <!-- サウンド切替 -->
+                        <button id="btn-sound-hud" class="pointer-events-auto bg-slate-900/60 hover:bg-slate-800/80 backdrop-blur-md border-2 border-white/25 text-white rounded-xl p-2 sm:p-2.5 shadow-lg transition active:scale-95" title="サウンドON/OFF">
+                            <svg id="icon-sound-on" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15.536 8.464a5 5 0 010 7.072M18.364 5.636a9 9 0 010 12.728M11 5L6 9H2v6h4l5 4V5z"/></svg>
+                            <svg id="icon-sound-off" class="w-5 h-5 hidden text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+                        </button>
+                        <!-- ポーズ/メニュー -->
+                        <button id="btn-pause" class="pointer-events-auto bg-slate-900/60 hover:bg-slate-800/80 backdrop-blur-md border-2 border-white/25 text-white rounded-xl p-2 sm:p-2.5 shadow-lg transition active:scale-95" title="メニュー">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        </button>
+                    </div>
+
+                    <div class="bg-slate-900/60 backdrop-blur-md border-2 border-white/25 rounded-2xl px-3.5 py-2 sm:px-5 sm:py-2.5 text-right text-white shadow-lg">
+                        <div class="text-[10px] sm:text-xs font-bold tracking-wider text-amber-300 uppercase">SCORE</div>
+                        <div id="hud-score" class="text-2xl sm:text-4xl font-black leading-none font-['Outfit']">0</div>
+                    </div>
+
+                    <!-- コンボバッジ -->
+                    <div id="hud-combo-box" class="hidden bg-gradient-to-r from-amber-500 to-pink-500 border-2 border-white rounded-full px-3.5 py-1 text-white font-black text-sm sm:text-base shadow-lg">
+                        <span id="hud-combo">2</span> COMBO!
+                    </div>
+                </div>
+            </div>
+
+            <!-- 下部バー：ブーストボタン＆操作ヒント -->
+            <div class="flex justify-between items-end w-full pb-1 sm:pb-2">
+                <div class="bg-slate-900/50 backdrop-blur-sm border border-white/20 rounded-xl px-3 py-1.5 text-white/90 text-[11px] sm:text-xs font-bold hidden sm:block">
+                    移動: WASD / 矢印キー / 画面ドラッグ　｜　急降下: Space
+                </div>
+                <div class="bg-slate-900/50 backdrop-blur-sm border border-white/20 rounded-xl px-2.5 py-1 text-white/90 text-[11px] font-bold sm:hidden">
+                    画面をなぞって移動
+                </div>
+
+                <!-- 急降下ブーストボタン（スマホ・PC両用） -->
+                <button id="btn-boost" class="pointer-events-auto game-btn bg-gradient-to-b from-amber-400 to-orange-500 border-2 border-white text-white font-black rounded-2xl px-4 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm flex items-center gap-1.5 select-none">
+                    <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M19 13l-7 7-7-7m14-8l-7 7-7-7"/></svg>
+                    <span>DIVE BOOST</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- スタート / タイトルモーダル -->
+        <div id="modal-start" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-sm">
+            <div class="bg-white/95 backdrop-blur-xl border-4 border-sky-300 rounded-3xl max-w-md w-full p-5 sm:p-7 shadow-2xl text-center relative overflow-y-auto max-h-[92vh] no-scrollbar">
+                <div class="inline-block bg-sky-100 text-sky-700 font-black text-xs px-3 py-1 rounded-full mb-2 tracking-wider">
+                    3D TPS SKYDIVING ACTION
+                </div>
+                <h1 class="text-3xl sm:text-4xl font-black text-slate-800 tracking-tight leading-tight mb-1 font-['Outfit']">
+                    SKY DIVE <span class="text-sky-500">CATCH!</span>
+                </h1>
+                <p class="text-xs sm:text-sm text-slate-500 font-bold mb-4">
+                    雲の上 3,000m からダイブ！アイテムを集めよう
+                </p>
+
+                <!-- キャラクター画像差し替えエリア（2.5頭身想定） -->
+                <div class="bg-sky-50 border-2 border-dashed border-sky-300 rounded-2xl p-3.5 mb-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <div class="flex items-center gap-3 text-left">
+                            <div id="char-preview-box" class="w-14 h-16 rounded-xl bg-gradient-to-b from-sky-200 to-indigo-200 border-2 border-white shadow-inner flex items-center justify-center overflow-hidden shrink-0">
+                                <!-- デフォルトプレビューSVG（2.5頭身アイコン） -->
+                                <svg id="default-char-svg" class="w-10 h-12 text-sky-600" viewBox="0 0 64 80" fill="currentColor">
+                                    <circle cx="32" cy="24" r="18" fill="#fde68a" stroke="#0284c7" stroke-width="3"/>
+                                    <rect x="18" y="16" width="28" height="10" rx="5" fill="#0ea5e9"/>
+                                    <rect x="22" y="44" width="20" height="20" rx="8" fill="#38bdf8" stroke="#0284c7" stroke-width="3"/>
+                                    <path d="M12 46 L22 50 M52 46 L42 50" stroke="#0284c7" stroke-width="5" stroke-linecap="round"/>
+                                    <path d="M26 64 L23 74 M38 64 L41 74" stroke="#0284c7" stroke-width="5" stroke-linecap="round"/>
+                                </svg>
+                                <img id="custom-char-preview" class="w-full h-full object-contain hidden" alt="カスタムキャラ">
+                            </div>
+                            <div>
+                                <div class="text-xs sm:text-sm font-black text-slate-700">キャラクター設定</div>
+                                <div id="char-status-text" class="text-[11px] text-slate-500 font-bold">デフォルト（2.5頭身3D）</div>
+                                <div class="text-[10px] text-sky-600 font-bold mt-0.5">透過PNG画像をそのままダイブ可能！</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex gap-2 mt-3">
+                        <label for="char-upload-input" class="flex-1 cursor-pointer bg-white hover:bg-sky-100 text-sky-600 border-2 border-sky-300 font-extrabold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shadow-sm">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                            <span>キャラ画像を挿入</span>
+                        </label>
+                        <input id="char-upload-input" type="file" accept="image/*" class="hidden">
+                        <button id="btn-reset-char" class="hidden bg-slate-200 hover:bg-slate-300 text-slate-600 font-bold text-xs py-2 px-3 rounded-xl transition">
+                            戻す
+                        </button>
+                    </div>
+                </div>
+
+                <!-- アイテム説明ミニガイド -->
+                <div class="grid grid-cols-3 gap-2 mb-5 text-center">
+                    <div class="bg-amber-50 rounded-xl p-2 border border-amber-200">
+                        <div class="text-lg">⭐</div>
+                        <div class="text-[11px] font-black text-slate-700">スター</div>
+                        <div class="text-[10px] text-amber-600 font-bold">+100 pt</div>
+                    </div>
+                    <div class="bg-cyan-50 rounded-xl p-2 border border-cyan-200">
+                        <div class="text-lg">⭕</div>
+                        <div class="text-[11px] font-black text-slate-700">リング通過</div>
+                        <div class="text-[10px] text-cyan-600 font-bold">+500 pt</div>
+                    </div>
+                    <div class="bg-rose-50 rounded-xl p-2 border border-rose-200">
+                        <div class="text-lg">⚡</div>
+                        <div class="text-[11px] font-black text-slate-700">カミナリ球</div>
+                        <div class="text-[10px] text-rose-600 font-bold">コンボ切れ</div>
+                    </div>
+                </div>
+
+                <!-- スタートボタン -->
+                <button id="btn-start" class="game-btn w-full bg-gradient-to-r from-sky-500 to-blue-600 border-2 border-white text-white font-black text-lg sm:text-xl py-3.5 rounded-2xl tracking-wide">
+                    DIVE START!
+                </button>
+            </div>
+        </div>
+
+        <!-- ポーズモーダル -->
+        <div id="modal-pause" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+            <div class="bg-white/95 border-4 border-sky-300 rounded-3xl max-w-xs w-full p-6 shadow-2xl text-center">
+                <h2 class="text-2xl font-black text-slate-800 mb-4">PAUSED</h2>
+                <div class="flex flex-col gap-3">
+                    <button id="btn-resume" class="game-btn bg-gradient-to-r from-sky-500 to-blue-600 text-white font-black py-3 rounded-2xl">
+                        ダイブを再開
+                    </button>
+                    <label for="char-upload-input" class="cursor-pointer bg-sky-50 hover:bg-sky-100 text-sky-700 border-2 border-sky-200 font-extrabold text-sm py-2.5 rounded-2xl transition">
+                        キャラ画像を変更する
+                    </label>
+                    <button id="btn-back-title" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-2xl transition text-sm">
+                        タイトルに戻る
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- リザルトモーダル -->
+        <div id="modal-result" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-900/55 backdrop-blur-md">
+            <div class="bg-white/95 border-4 border-amber-300 rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl text-center">
+                <div class="inline-block bg-amber-100 text-amber-700 font-black text-xs px-3 py-1 rounded-full mb-2">
+                    TOUCH DOWN!
+                </div>
+                <h2 class="text-3xl font-black text-slate-800 mb-1 font-['Outfit']">CLEAR!</h2>
+                <div id="result-rank" class="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-b from-amber-400 to-orange-500 my-2 font-['Outfit']">
+                    RANK S
+                </div>
+
+                <div class="bg-slate-50 border-2 border-slate-200 rounded-2xl p-4 my-4 space-y-2.5">
+                    <div class="flex justify-between items-center border-b border-slate-200 pb-2">
+                        <span class="text-sm font-bold text-slate-500">TOTAL SCORE</span>
+                        <span id="res-score" class="text-2xl font-black text-slate-800 font-['Outfit']">0</span>
+                    </div>
+                    <div class="flex justify-between items-center text-sm">
+                        <span class="font-bold text-slate-500">キャッチしたアイテム</span>
+                        <span id="res-items" class="font-black text-sky-600">0 個</span>
+                    </div>
+                    <div class="flex justify-between items-center text-sm">
+                        <span class="font-bold text-slate-500">くぐったリング</span>
+                        <span id="res-rings" class="font-black text-cyan-600">0 回</span>
+                    </div>
+                    <div class="flex justify-between items-center text-sm">
+                        <span class="font-bold text-slate-500">最大コンボ</span>
+                        <span id="res-max-combo" class="font-black text-pink-500">0 COMBO</span>
+                    </div>
+                </div>
+
+                <div class="flex gap-3">
+                    <button id="btn-retry" class="game-btn flex-1 bg-gradient-to-r from-sky-500 to-blue-600 border-2 border-white text-white font-black py-3.5 rounded-2xl text-base">
+                        もう一度ダイブ！
+                    </button>
+                    <button id="btn-result-title" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-4 py-3.5 rounded-2xl transition text-sm">
+                        タイトル
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 通知トースト（alert()の代わり） -->
+        <div id="toast-msg" class="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-full shadow-xl border border-white/20 opacity-0 pointer-events-none transition-opacity duration-300">
+            メッセージ
+        </div>
+    </div>
+
+<script>
+/**
+* ============================================================================
+* SKY DIVE CATCH! - メインゲームロジック
+* ============================================================================
+*
+* 下の `DEFAULT_CUSTOM_IMAGE_URL` に画像パスやURLを入れると、
+* 最初からその2.5頭身キャラクター画像でプレイできます。
+* （空文字 '' の場合はデフォルトの2.5頭身3Dモデルが使用されます）
+*/
+const DEFAULT_CUSTOM_IMAGE_URL = '';
+
+// --- ゲーム定数 ---
+const START_ALTITUDE = 3000; // 開始高度 (m)
+const PLAY_AREA_RADIUS = 13.5; // キャラクターが移動できる水平範囲
+const BASE_FALL_SPEED = 75; // 基本落下速度 (m/s 相当のワールド移動)
+const BOOST_FALL_SPEED = 145; // ブースト時の落下速度
+
+// --- グローバル状態 ---
+let scene, camera, renderer;
+let playerGroup; // プレイヤー全体の親グループ
+let default3DCharGroup; // デフォルト2.5頭身3Dモデル
+let customSpriteMesh; // カスタム画像表示用メッシュ
+let charLimbs = {}; // 3Dキャラのアニメーション用パーツ参照
+let isUsingCustomImage = false;
+
+let cloudGroup; // 雲オブジェクト群
+let speedLines; // 風切りスピード線パーティクル
+let items = []; // アイテム・リング・障害物配列
+let particles = []; // キャッチ時のキラキラパーティクル
+let groundGroup; // 地上・着地ターゲット
+
+let gameState = 'TITLE'; // 'TITLE', 'PLAYING', 'PAUSED', 'RESULT'
+let altitude = START_ALTITUDE;
+let score = 0;
+let combo = 0;
+let maxCombo = 0;
+let caughtCount = 0;
+let ringCount = 0;
+let isBoosting = false;
+let spawnTimer = 0;
+let ringSpawnTimer = 0;
+let screenShake = 0;
+let stunTimer = 0;
+
+// プレイヤー移動制御
+const playerPos = { x: 0, z: 0};
+const playerVel = { x: 0, z: 0};
+const keys = { up: false, down: false, left: false, right: false, boost: false};
+
+// タッチ/マウスドラッグ操作
+let isDragging = false;
+let lastPointer = { x: 0, y: 0};
+
+// サウンドシステム (Tone.js)
+let soundEnabled = true;
+let audioInitialized = false;
+let synthCatch, synthRing, synthHit, windNoise, windFilter;
+
+// 時間計測
+let clock;
+let animTime = 0;
+
+// DOM要素キャッシュ
+const elHud = document.getElementById('hud');
+const elAltitude = document.getElementById('hud-altitude');
+const elAltitudeDot = document.getElementById('altitude-dot');
+const elSpeed = document.getElementById('hud-speed');
+const elScore = document.getElementById('hud-score');
+const elComboBox = document.getElementById('hud-combo-box');
+const elCombo = document.getElementById('hud-combo');
+const elModalStart = document.getElementById('modal-start');
+const elModalPause = document.getElementById('modal-pause');
+const elModalResult = document.getElementById('modal-result');
+const elFloatingLayer = document.getElementById('floating-layer');
+const elCloudFlash = document.getElementById('cloud-flash');
+const elDamageFlash = document.getElementById('damage-flash');
+const elToast = document.getElementById('toast-msg');
+
+/**
+* トースト通知を表示（alert()の代替）
+*/
+function showToast(msg) {
+elToast.textContent = msg;
+elToast.style.opacity = '1';
+clearTimeout(elToast._timer);
+elToast._timer = setTimeout(() => {
+elToast.style.opacity = '0';
+}, 2500);
+}
+
+/**
+* Tone.jsによる効果音・環境音の初期化
+*/
+async function initAudio() {
+if (audioInitialized) return;
+try {
+await Tone.start();
+// アイテムキャッチ音（明るいシンセ）
+synthCatch = new Tone.PolySynth(Tone.Synth, {
+oscillator: { type: 'triangle'},
+envelope: { attack: 0.01, decay: 0.15, sustain: 0.05, release: 0.3}
+}).toDestination();
+synthCatch.volume.value = -8;
+
+// リング通過音（キラキラ系）
+synthRing = new Tone.PolySynth(Tone.Synth, {
+oscillator: { type: 'sine'},
+envelope: { attack: 0.02, decay: 0.25, sustain: 0.1, release: 0.6}
+}).toDestination();
+synthRing.volume.value = -6;
+
+// ダメージ・カミナリ音
+synthHit = new Tone.MembraneSynth({
+pitchDecay: 0.08,
+octaves: 4,
+envelope: { attack: 0.005, decay: 0.3, sustain: 0, release: 0.2}
+}).toDestination();
+synthHit.volume.value = -6;
+
+// ダイビング中の風切り音（ピンクノイズ＋フィルター）
+windFilter = new Tone.Filter(400, "bandpass").toDestination();
+windNoise = new Tone.Noise("pink").connect(windFilter);
+windNoise.volume.value = -28;
+
+audioInitialized = true;
+} catch (e) {
+console.warn("Audio init skipped:", e);
+}
+}
+
+function playSoundCatch(currentCombo) {
+if (!soundEnabled ||!audioInitialized) return;
+try {
+// コンボに応じて音階が上がる
+const scale = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6'];
+const note = scale[Math.min(currentCombo - 1, scale.length - 1)] || 'C5';
+synthCatch.triggerAttackRelease(note, '16n');
+} catch (e) {}
+}
+
+function playSoundRing() {
+if (!soundEnabled ||!audioInitialized) return;
+try {
+const now = Tone.now();
+synthRing.triggerAttackRelease('C5', '16n', now);
+synthRing.triggerAttackRelease('E5', '16n', now + 0.06);
+synthRing.triggerAttackRelease('G5', '16n', now + 0.12);
+synthRing.triggerAttackRelease('C6', '8n', now + 0.18);
+} catch (e) {}
+}
+
+function playSoundHit() {
+if (!soundEnabled ||!audioInitialized) return;
+try {
+synthHit.triggerAttackRelease('C2', '8n');
+} catch (e) {}
+}
+
+function setWindSound(active) {
+if (!audioInitialized ||!windNoise) return;
+try {
+if (active && soundEnabled) {
+if (windNoise.state!== 'started') windNoise.start();
+} else {
+if (windNoise.state === 'started') windNoise.stop();
+}
+} catch (e) {}
+}
+
+/**
+* Three.js シーン・カメラ・ライティングの初期化
+*/
+function initThree() {
+const container = document.getElementById('canvas-wrapper');
+scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0c2461);
+scene.fog = new THREE.FogExp2(0x1e3799, 0.0042);
+
+// TPS視点カメラ（キャラクターの斜め後方・上空から下を見下ろす）
+camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 600);
+camera.position.set(0, 12, 11);
+camera.lookAt(0, -10, -2);
+
+renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance'});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+
+// ライティング
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.75);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.9);
+dirLight.position.set(20, 40, 20);
+scene.add(dirLight);
+
+const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e3a8a, 0.45);
+scene.add(hemiLight);
+
+// 各要素の構築
+createPlayerCharacter();
+createClouds();
+createSpeedLines();
+createGround();
+
+// コード内でカスタム画像URLが指定されていたら読み込み
+if (DEFAULT_CUSTOM_IMAGE_URL) {
+loadCustomCharacterImage(DEFAULT_CUSTOM_IMAGE_URL, 'カスタム画像');
+}
+
+clock = new THREE.Clock();
+}
+
+        /**
+         * プレイヤーキャラクターの構築
+         * 2.5頭身プロポーションのデフォルト3Dモデルと、カスタム画像用プレーンを作成
+         */
+        function createPlayerCharacter() {
+            playerGroup = new THREE.Group();
+            scene.add(playerGroup);
+
+            // 1. デフォルト 2.5頭身 3Dキャラクター（ダイブ姿勢：うつ伏せで手足を広げた状態）
+            default3DCharGroup = new THREE.Group();
+
+            // 頭（2.5頭身なので大きめ！）
+            const headGeo = new THREE.SphereGeometry(1.15, 24, 24);
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xffe0bd, roughness: 0.5 });
+            const head = new THREE.Mesh(headGeo, skinMat);
+            head.position.set(0, 0.25, -1.25);
+            default3DCharGroup.add(head);
+
+            // ヘルメット/髪の毛（可愛いスカイダイバー風）
+            const hairGeo = new THREE.SphereGeometry(1.22, 24, 24, 0, Math.PI * 2, 0, Math.PI * 0.65);
+            const hairMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35 });
+            const hair = new THREE.Mesh(hairGeo, hairMat);
+            hair.position.set(0, 0.32, -1.28);
+            hair.rotation.x = -0.3;
+            default3DCharGroup.add(hair);
+
+            // ゴーグル
+            const goggleGeo = new THREE.BoxGeometry(1.5, 0.45, 0.4);
+            const goggleMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.2, metalness: 0.3 });
+            const goggle = new THREE.Mesh(goggleGeo, goggleMat);
+            goggle.position.set(0, 0.0, -2.25);
+            default3DCharGroup.add(goggle);
+
+            // 胴体（ちっちゃめ・丸みあり）
+            const bodyGeo = new THREE.CylinderGeometry(0.65, 0.75, 1.35, 16);
+            const suitMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 });
+            const body = new THREE.Mesh(bodyGeo, suitMat);
+            body.rotation.x = Math.PI / 2;
+            body.position.set(0, 0, 0);
+            default3DCharGroup.add(body);
+
+            // バックパック（パラシュート収納）
+            const packGeo = new THREE.BoxGeometry(1.0, 0.55, 1.1);
+            const packMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.4 });
+            const pack = new THREE.Mesh(packGeo, packMat);
+            pack.position.set(0, 0.65, 0.1);
+            default3DCharGroup.add(pack);
+
+            // なびくマフラー（落下感の演出）
+            const scarfGeo = new THREE.BoxGeometry(0.45, 0.12, 1.8);
+            const scarfMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
+            const scarf = new THREE.Mesh(scarfGeo, scarfMat);
+            scarf.position.set(0, 0.95, 0.6);
+            scarf.rotation.x = 0.7;
+            default3DCharGroup.add(scarf);
+            charLimbs.scarf = scarf;
+
+            // 両腕（大の字でバランスをとる）
+            const armGeo = new THREE.CylinderGeometry(0.24, 0.2, 1.05, 12);
+            const armMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4 });
+            const leftArm = new THREE.Mesh(armGeo, armMat);
+            leftArm.position.set(-1.05, 0.1, -0.35);
+            leftArm.rotation.z = Math.PI / 2.4;
+            leftArm.rotation.y = 0.3;
+            default3DCharGroup.add(leftArm);
+            charLimbs.leftArm = leftArm;
+
+            const rightArm = new THREE.Mesh(armGeo, armMat);
+            rightArm.position.set(1.05, 0.1, -0.35);
+            rightArm.rotation.z = -Math.PI / 2.4;
+            rightArm.rotation.y = -0.3;
+            default3DCharGroup.add(rightArm);
+            charLimbs.rightArm = rightArm;
+
+            // 両脚（2.5頭身らしく短くて可愛い）
+            const legGeo = new THREE.CylinderGeometry(0.28, 0.22, 1.0, 12);
+            const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+            const leftLeg = new THREE.Mesh(legGeo, legMat);
+            leftLeg.position.set(-0.45, 0.1, 1.05);
+            leftLeg.rotation.x = Math.PI / 2.2;
+            leftLeg.rotation.z = -0.25;
+            default3DCharGroup.add(leftLeg);
+            charLimbs.leftLeg = leftLeg;
+
+            const rightLeg = new THREE.Mesh(legGeo, legMat);
+            rightLeg.position.set(0.45, 0.1, 1.05);
+            rightLeg.rotation.x = Math.PI / 2.2;
+            rightLeg.rotation.z = 0.25;
+            default3DCharGroup.add(rightLeg);
+            charLimbs.rightLeg = rightLeg;
+
+            playerGroup.add(default3DCharGroup);
+
+            // 2. カスタム画像（2.5頭身キャラクター画像）用メッシュ
+            // 縦長2.5頭身比率（幅3.0 x 高さ3.6）をベースに、画像のアスペクト比に合わせて自動調整する
+            const planeGeo = new THREE.PlaneGeometry(3.4, 3.4);
+            const planeMat = new THREE.MeshBasicMaterial({
+                transparent: true,
+                alphaTest: 0.05,
+                side: THREE.DoubleSide
+            });
+            customSpriteMesh = new THREE.Mesh(planeGeo, planeMat);
+            // TPSカメラからしっかり見やすく、かつ少しダイブしているような角度にする
+            customSpriteMesh.rotation.x = -0.55;
+            customSpriteMesh.visible = false;
+            playerGroup.add(customSpriteMesh);
+
+            // キャラクターの下にうっすら光る位置ガイドリング（TPSでの距離感をつかみやすくする）
+            const guideGeo = new THREE.RingGeometry(1.5, 1.75, 32);
+            const guideMat = new THREE.MeshBasicMaterial({
+                color: 0x7dd3fc,
+                transparent: true,
+                opacity: 0.35,
+                side: THREE.DoubleSide
+            });
+            const guideRing = new THREE.Mesh(guideGeo, guideMat);
+            guideRing.rotation.x = Math.PI / 2;
+            guideRing.position.y = -0.8;
+            playerGroup.add(guideRing);
+        }
+
+        /**
+         * カスタムキャラクター画像をテクスチャとして適用
+         */
+        function loadCustomCharacterImage(imageSrc, fileName) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+                const texture = new THREE.Texture(img);
+                texture.needsUpdate = true;
+                texture.encoding = THREE.sRGBEncoding;
+
+                // アスペクト比を維持して2.5頭身サイズにフィットさせる（最大辺 4.2）
+                const aspect = img.width / img.height;
+                const baseHeight = 4.0;
+                const width = baseHeight * aspect;
+                customSpriteMesh.geometry.dispose();
+                customSpriteMesh.geometry = new THREE.PlaneGeometry(width, baseHeight);
+                customSpriteMesh.material.map = texture;
+                customSpriteMesh.material.needsUpdate = true;
+
+                // 表示切り替え
+                default3DCharGroup.visible = false;
+                customSpriteMesh.visible = true;
+                isUsingCustomImage = true;
+
+                // UIプレビュー更新
+                document.getElementById('default-char-svg').classList.add('hidden');
+                const previewImg = document.getElementById('custom-char-preview');
+                previewImg.src = imageSrc;
+                previewImg.classList.remove('hidden');
+                document.getElementById('char-status-text').textContent = fileName ? `設定中: ${fileName}` : 'カスタム画像を設定中';
+                document.getElementById('btn-reset-char').classList.remove('hidden');
+
+                showToast('キャラクター画像を反映しました！');
+            };
+            img.onerror = () => {
+                showToast('画像の読み込みに失敗しました');
+            };
+            img.src = imageSrc;
+        }
+
+        /**
+         * キャラクターをデフォルトの2.5頭身3Dモデルに戻す
+         */
+        function resetCharacterToDefault() {
+            default3DCharGroup.visible = true;
+            customSpriteMesh.visible = false;
+            isUsingCustomImage = false;
+
+            document.getElementById('default-char-svg').classList.remove('hidden');
+            document.getElementById('custom-char-preview').classList.add('hidden');
+            document.getElementById('char-status-text').textContent = 'デフォルト（2.5頭身3D）';
+            document.getElementById('btn-reset-char').classList.add('hidden');
+            document.getElementById('char-upload-input').value = '';
+            showToast('デフォルトキャラクターに戻しました');
+        }
+
+        /**
+         * ふわふわの雲群を作成
+         */
+        function createClouds() {
+            cloudGroup = new THREE.Group();
+            scene.add(cloudGroup);
+
+            const cloudMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                roughness: 0.9,
+                transparent: true,
+                opacity: 0.88
+            });
+
+            // 複数の球体を組み合わせて立体的な雲を45個配置
+            for (let i = 0; i < 45; i++) {
+                const singleCloud = new THREE.Group();
+                const puffCount = 3 + Math.floor(Math.random() * 4);
+                for (let p = 0; p < puffCount; p++) {
+                    const radius = 3.5 + Math.random() * 4.5;
+                    const puff = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 10), cloudMat);
+                    puff.position.set(
+                        (Math.random() - 0.5) * 10,
+                        (Math.random() - 0.5) * 3,
+                        (Math.random() - 0.5) * 8
+                    );
+                    puff.scale.y = 0.65;
+                    singleCloud.add(puff);
+                }
+
+                // プレイヤーの進路周辺から遠景まで広く散らす
+                const angle = Math.random() * Math.PI * 2;
+                const dist = 12 + Math.random() * 75;
+                singleCloud.position.set(
+                    Math.cos(angle) * dist,
+                    -Math.random() * 260,
+                    Math.sin(angle) * dist
+                );
+                cloudGroup.add(singleCloud);
+            }
+        }
+
+        /**
+         * 落下スピード感を演出する風切りスピード線
+         */
+        function createSpeedLines() {
+            const count = 180;
+            const positions = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const r = 6 + Math.random() * 32;
+                positions[i * 3] = Math.cos(angle) * r;
+                positions[i * 3 + 1] = (Math.random() - 0.5) * 160;
+                positions[i * 3 + 2] = Math.sin(angle) * r;
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const mat = new THREE.PointsMaterial({
+                color: 0xe0f2fe,
+                size: 0.45,
+                transparent: true,
+                opacity: 0.65
+            });
+            speedLines = new THREE.Points(geo, mat);
+            scene.add(speedLines);
+        }
+
+        /**
+         * 高度が低くなると見えてくる大地と着地ターゲット
+         */
+        function createGround() {
+            groundGroup = new THREE.Group();
+
+            // 広大な海と緑の島
+            const seaGeo = new THREE.CircleGeometry(450, 48);
+            const seaMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9 });
+            const sea = new THREE.Mesh(seaGeo, seaMat);
+            sea.rotation.x = -Math.PI / 2;
+            groundGroup.add(sea);
+
+            const islandGeo = new THREE.CircleGeometry(75, 36);
+            const islandMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+            const island = new THREE.Mesh(islandGeo, islandMat);
+            island.rotation.x = -Math.PI / 2;
+            island.position.y = 0.5;
+            groundGroup.add(island);
+
+            // ゴールターゲットサークル
+            const ringColors = [0xffffff, 0xf43f5e, 0xffffff, 0xfacc15];
+            const ringRadii = [24, 18, 12, 6];
+            ringRadii.forEach((r, idx) => {
+                const g = new THREE.CircleGeometry(r, 32);
+                const m = new THREE.MeshBasicMaterial({ color: ringColors[idx] });
+                const mesh = new THREE.Mesh(g, m);
+                mesh.rotation.x = -Math.PI / 2;
+                mesh.position.y = 1.0 + idx * 0.2;
+                groundGroup.add(mesh);
+            });
+
+            groundGroup.position.y = -400;
+            groundGroup.visible = false;
+            scene.add(groundGroup);
+        }
+
+        /**
+         * アイテム・リング・障害物の生成
+         */
+        function spawnItem(forceType = null) {
+            const rand = Math.random();
+            let type = forceType;
+            if (!type) {
+                if (rand < 0.58) type = 'star';
+                else if (rand < 0.80) type = 'gem';
+                else type = 'hazard';
+            }
+
+            let mesh;
+            let radius = 1.7;
+
+            if (type === 'star') {
+                // ゴールドスター（八面体＋光輪）
+                const group = new THREE.Group();
+                const geo = new THREE.OctahedronGeometry(1.15, 0);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0xfacc15,
+                    emissive: 0xd97706,
+                    emissiveIntensity: 0.4,
+                    roughness: 0.2,
+                    metalness: 0.5
+                });
+                const core = new THREE.Mesh(geo, mat);
+                group.add(core);
+                mesh = group;
+                radius = 2.0;
+            } else if (type === 'gem') {
+                // レアジェム（ピンク・クリスタル）
+                const geo = new THREE.IcosahedronGeometry(1.05, 0);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0xf472b6,
+                    emissive: 0xdb2777,
+                    emissiveIntensity: 0.5,
+                    roughness: 0.1,
+                    metalness: 0.3
+                });
+                mesh = new THREE.Mesh(geo, mat);
+                radius = 2.0;
+            } else if (type === 'ring') {
+                // スカイリング（くぐり抜ける大リング）
+                const geo = new THREE.TorusGeometry(4.2, 0.42, 12, 32);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0x22d3ee,
+                    emissive: 0x0891b2,
+                    emissiveIntensity: 0.6,
+                    roughness: 0.2
+                });
+                mesh = new THREE.Mesh(geo, mat);
+                mesh.rotation.x = Math.PI / 2;
+                radius = 4.3;
+            } else if (type === 'hazard') {
+                // カミナリ球（トゲトゲした紫/赤の危険物）
+                const group = new THREE.Group();
+                const coreGeo = new THREE.DodecahedronGeometry(1.25, 0);
+                const coreMat = new THREE.MeshStandardMaterial({
+                    color: 0xef4444,
+                    emissive: 0x991b1b,
+                    emissiveIntensity: 0.6,
+                    roughness: 0.4
+                });
+                group.add(new THREE.Mesh(coreGeo, coreMat));
+
+                // 警告の赤いリング
+                const warnGeo = new THREE.TorusGeometry(1.75, 0.12, 8, 20);
+                const warnMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+                const warn = new THREE.Mesh(warnGeo, warnMat);
+                warn.rotation.x = Math.PI / 2;
+                group.add(warn);
+
+                mesh = group;
+                radius = 1.9;
+            }
+
+            // 出現位置（プレイヤーの下方 150〜180 ユニット）
+            const spawnRadius = type === 'ring' ? PLAY_AREA_RADIUS * 0.65 : PLAY_AREA_RADIUS * 0.92;
+            const angle = Math.random() * Math.PI * 2;
+            const dist = Math.sqrt(Math.random()) * spawnRadius;
+
+            mesh.position.set(
+                Math.cos(angle) * dist,
+                -155 - Math.random() * 25,
+                Math.sin(angle) * dist
+            );
+
+            scene.add(mesh);
+            items.push({
+                mesh,
+                type,
+                radius,
+                collected: false,
+                rotSpeed: 1.5 + Math.random() * 2
+            });
+        }
+
+        /**
+         * キャッチ時のパーティクルエフェクト発生
+         */
+        function spawnBurstParticles(pos, colorHex, count = 14) {
+            const geo = new THREE.SphereGeometry(0.22, 6, 6);
+            const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+            for (let i = 0; i < count; i++) {
+                const p = new THREE.Mesh(geo, mat);
+                p.position.copy(pos);
+                const vel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 18,
+                    (Math.random() - 0.2) * 18,
+                    (Math.random() - 0.5) * 18
+                );
+                scene.add(p);
+                particles.push({ mesh: p, vel, life: 0.65 });
+            }
+        }
+
+        /**
+         * 画面上にポップアップテキストを表示
+         */
+        function showFloatingText(text, colorClass) {
+            const el = document.createElement('div');
+            el.className = `floating-text text-xl sm:text-2xl text-stroke ${colorClass}`;
+            el.textContent = text;
+            // プレイヤーのスクリーン座標付近に表示
+            const vector = new THREE.Vector3(playerPos.x, 1.5, playerPos.z);
+            vector.project(camera);
+            const x = (vector.x * 0.5 + 0.5) * window.innerWidth;
+            const y = (-(vector.y * 0.5) + 0.5) * window.innerHeight;
+            el.style.left = `${Math.max(60, Math.min(window.innerWidth - 60, x))}px`;
+            el.style.top = `${Math.max(80, Math.min(window.innerHeight - 100, y))}px`;
+            elFloatingLayer.appendChild(el);
+            setTimeout(() => el.remove(), 900);
+        }
+
+        /**
+         * 高度に応じて空の色・霧の色をダイナミックに変化させる
+         * 3000m(濃い青空) -> 1500m(鮮やかな青空・雲海) -> 0m(爽やかな低空)
+         */
+        function updateSkyAtmosphere() {
+            const progress = 1 - Math.max(0, Math.min(1, altitude / START_ALTITUDE));
+            const highSky = new THREE.Color(0x0c2461); // 雲より高い成層圏寄りの濃い青
+            const midSky = new THREE.Color(0x38bdf8);  // 雲海付近の鮮やかなスカイブルー
+            const lowSky = new THREE.Color(0x7dd3fc);  // 地上付近の明るい空
+
+            let currentColor = new THREE.Color();
+            if (progress < 0.5) {
+                currentColor.lerpColors(highSky, midSky, progress * 2);
+            } else {
+                currentColor.lerpColors(midSky, lowSky, (progress - 0.5) * 2);
+            }
+            scene.background.copy(currentColor);
+            scene.fog.color.copy(currentColor);
+
+            // 雲海層（高度 1900m〜1100m）を通過中はうっすら白いフラッシュ感を出す
+            if (altitude < 1850 && altitude > 1150) {
+                const cloudIntensity = Math.sin(((altitude - 1150) / 700) * Math.PI);
+                elCloudFlash.style.opacity = (cloudIntensity * 0.22).toFixed(2);
+            } else {
+                elCloudFlash.style.opacity = '0';
+            }
+
+            // 高度 700m 以下で地上が迫ってくる
+            if (altitude < 750) {
+                groundGroup.visible = true;
+                groundGroup.position.y = -(altitude * 0.45) - 5;
+            } else {
+                groundGroup.visible = false;
+            }
+        }
+
+        /**
+         * ゲーム開始処理
+         */
+        async function startGame() {
+            await initAudio();
+
+            // 既存アイテムクリア
+            items.forEach(item => scene.remove(item.mesh));
+            items = [];
+            particles.forEach(p => scene.remove(p.mesh));
+            particles = [];
+
+            // パラメータリセット
+            altitude = START_ALTITUDE;
+            score = 0;
+            combo = 0;
+            maxCombo = 0;
+            caughtCount = 0;
+            ringCount = 0;
+            spawnTimer = 0;
+            ringSpawnTimer = 2.0;
+            stunTimer = 0;
+            screenShake = 0;
+            playerPos.x = 0;
+            playerPos.z = 0;
+            playerVel.x = 0;
+            playerVel.z = 0;
+
+            updateHud();
+            elModalStart.classList.add('hidden');
+            elModalPause.classList.add('hidden');
+            elModalResult.classList.add('hidden');
+            elHud.classList.remove('hidden');
+            elHud.classList.add('flex');
+
+            gameState = 'PLAYING';
+            setWindSound(true);
+        }
+
+        /**
+         * ゲーム終了（着地リザルト）
+         */
+        function finishGame() {
+            gameState = 'RESULT';
+            setWindSound(false);
+            elHud.classList.add('hidden');
+            elHud.classList.remove('flex');
+            elCloudFlash.style.opacity = '0';
+
+            // ランク判定
+            let rank = 'RANK C';
+            if (score >= 12000) rank = 'RANK SS';
+            else if (score >= 8500) rank = 'RANK S';
+            else if (score >= 5500) rank = 'RANK A';
+            else if (score >= 3000) rank = 'RANK B';
+
+            document.getElementById('result-rank').textContent = rank;
+            document.getElementById('res-score').textContent = score.toLocaleString();
+            document.getElementById('res-items').textContent = `${caughtCount} 個`;
+            document.getElementById('res-rings').textContent = `${ringCount} 回`;
+            document.getElementById('res-max-combo').textContent = `${maxCombo} COMBO`;
+
+            elModalResult.classList.remove('hidden');
+            elModalResult.classList.add('flex');
+            playSoundRing();
+        }
+
+        /**
+         * HUDの更新
+         */
+        function updateHud() {
+            elAltitude.textContent = Math.max(0, Math.floor(altitude));
+            const pct = 100 - Math.max(0, Math.min(100, (altitude / START_ALTITUDE) * 100));
+            elAltitudeDot.style.top = `${4 + pct * 0.86}%`;
+
+            const currentSpeed = isBoosting ? 240 : (stunTimer > 0 ? 75 : 135);
+            elSpeed.textContent = currentSpeed;
+            elScore.textContent = score.toLocaleString();
+
+            if (combo >= 2) {
+                elComboBox.classList.remove('hidden');
+                elCombo.textContent = combo;
+            } else {
+                elComboBox.classList.add('hidden');
+            }
+        }
+
+        /**
+         * メインゲームループ
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.05);
+            animTime += dt;
+
+            if (gameState === 'PLAYING') {
+                updatePlaying(dt);
+            } else {
+                // タイトル・リザルト画面でのアイドル演出
+                updateIdle(dt);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        /**
+         * タイトル画面などでの背景アニメーション
+         */
+        function updateIdle(dt) {
+            playerGroup.position.set(
+                Math.sin(animTime * 1.2) * 1.2,
+                Math.sin(animTime * 2.5) * 0.35,
+                Math.cos(animTime * 0.9) * 0.8
+            );
+            playerGroup.rotation.z = -Math.cos(animTime * 1.2) * 0.18;
+            playerGroup.rotation.x = 0.08;
+            animateCharacterLimbs(animTime, 1);
+
+            // 雲をゆっくり流す
+            cloudGroup.children.forEach(c => {
+                c.position.y += 28 * dt;
+                if (c.position.y > 40) c.position.y = -220;
+            });
+
+            camera.position.lerp(new THREE.Vector3(0, 11.5, 10.5), dt * 2);
+            camera.lookAt(0, -6, -2);
+        }
+
+        /**
+         * プレイ中のフレーム更新
+         */
+        function updatePlaying(dt) {
+            isBoosting = keys.boost;
+            if (stunTimer > 0) stunTimer -= dt;
+            if (screenShake > 0) screenShake = Math.max(0, screenShake - dt * 2.5);
+
+            // 落下速度の決定
+            let fallSpeed = isBoosting ? BOOST_FALL_SPEED : BASE_FALL_SPEED;
+            if (stunTimer > 0) fallSpeed *= 0.55;
+
+            // 高度を減少させる
+            altitude -= fallSpeed * 0.85 * dt;
+            if (altitude <= 0) {
+                altitude = 0;
+                updateHud();
+                finishGame();
+                return;
+            }
+
+            // 風切り音のフィルター周波数を速度に合わせて変化
+            if (audioInitialized && windFilter) {
+                windFilter.frequency.value = isBoosting ? 950 : 420;
+            }
+
+            // --- 1. プレイヤーの水平移動 (キーボード + 慣性) ---
+            const moveAccel = 52;
+            let inputX = 0;
+            let inputZ = 0;
+            if (keys.left) inputX -= 1;
+            if (keys.right) inputX += 1;
+            if (keys.up) inputZ -= 1;
+            if (keys.down) inputZ += 1;
+
+            if (inputX !== 0 || inputZ !== 0) {
+                const len = Math.hypot(inputX, inputZ);
+                playerVel.x += (inputX / len) * moveAccel * dt;
+                playerVel.z += (inputZ / len) * moveAccel * dt;
+            }
+
+            // 空気抵抗（減衰）
+            const damping = Math.pow(0.06, dt);
+            playerVel.x *= damping;
+            playerVel.z *= damping;
+
+            playerPos.x += playerVel.x * dt;
+            playerPos.z += playerVel.z * dt;
+
+            // プレイエリア（円形）内にクランプ
+            const distFromCenter = Math.hypot(playerPos.x, playerPos.z);
+            if (distFromCenter > PLAY_AREA_RADIUS) {
+                const scale = PLAY_AREA_RADIUS / distFromCenter;
+                playerPos.x *= scale;
+                playerPos.z *= scale;
+            }
+
+            // プレイヤーの姿勢反映（移動方向へバンク・傾き）
+            playerGroup.position.set(playerPos.x, Math.sin(animTime * 8) * 0.12, playerPos.z);
+            const targetRotZ = -playerVel.x * 0.032;
+            const targetRotX = playerVel.z * 0.025 + (isBoosting ? -0.25 : 0);
+            playerGroup.rotation.z += (targetRotZ - playerGroup.rotation.z) * Math.min(1, dt * 10);
+            playerGroup.rotation.x += (targetRotX - playerGroup.rotation.x) * Math.min(1, dt * 10);
+
+            // カスタム画像の場合は風でわずかに揺れる演出
+            if (isUsingCustomImage) {
+                customSpriteMesh.rotation.z = Math.sin(animTime * 12) * 0.04;
+                const boostScale = isBoosting ? 0.92 : 1.0;
+                customSpriteMesh.scale.lerp(new THREE.Vector3(boostScale, isBoosting ? 1.08 : 1.0, 1), dt * 8);
+            } else {
+                animateCharacterLimbs(animTime, isBoosting ? 2.2 : 1.0);
+            }
+
+            // --- 2. TPSカメラの滑らかな追従 ---
+            const camTargetX = playerPos.x * 0.72;
+            const camTargetY = isBoosting ? 13.8 : 11.5;
+            const camTargetZ = playerPos.z * 0.72 + (isBoosting ? 9.5 : 10.8);
+
+            camera.position.x += (camTargetX - camera.position.x) * Math.min(1, dt * 6);
+            camera.position.y += (camTargetY - camera.position.y) * Math.min(1, dt * 5);
+            camera.position.z += (camTargetZ - camera.position.z) * Math.min(1, dt * 6);
+
+            // 画面シェイク（障害物ヒット時）
+            if (screenShake > 0) {
+                camera.position.x += (Math.random() - 0.5) * screenShake * 1.4;
+                camera.position.y += (Math.random() - 0.5) * screenShake * 1.4;
+            }
+
+            // 視野角（FOV）でブーストのスピード感を演出
+            const targetFov = isBoosting ? 74 : 62;
+            if (Math.abs(camera.fov - targetFov) > 0.1) {
+                camera.fov += (targetFov - camera.fov) * dt * 6;
+                camera.updateProjectionMatrix();
+            }
+            camera.lookAt(playerPos.x * 0.85, -10, playerPos.z * 0.85 - 2.5);
+
+            // --- 3. 雲とスピード線の移動（下から上へ吹き抜ける） ---
+            cloudGroup.children.forEach(c => {
+                c.position.y += fallSpeed * 0.85 * dt;
+                if (c.position.y > 45) {
+                    c.position.y = -210 - Math.random() * 60;
+                    const angle = Math.random() * Math.PI * 2;
+                    const dist = 14 + Math.random() * 75;
+                    c.position.x = Math.cos(angle) * dist;
+                    c.position.z = Math.sin(angle) * dist;
+                }
+            });
+
+            const linePositions = speedLines.geometry.attributes.position.array;
+            for (let i = 0; i < linePositions.length; i += 3) {
+                linePositions[i + 1] += fallSpeed * 2.1 * dt;
+                if (linePositions[i + 1] > 40) {
+                    linePositions[i + 1] = -120;
+                }
+            }
+            speedLines.geometry.attributes.position.needsUpdate = true;
+
+            // --- 4. アイテム・リングのスポーン ---
+            if (altitude > 180) {
+                spawnTimer -= dt;
+                if (spawnTimer <= 0) {
+                    spawnItem();
+                    spawnTimer = isBoosting ? 0.24 : 0.38;
+                }
+                ringSpawnTimer -= dt;
+                if (ringSpawnTimer <= 0) {
+                    spawnItem('ring');
+                    ringSpawnTimer = 3.8 + Math.random() * 2.2;
+                }
+            }
+
+            // --- 5. アイテムの移動と当たり判定 ---
+            for (let i = items.length - 1; i >= 0; i--) {
+                const item = items[i];
+                item.mesh.position.y += fallSpeed * dt;
+
+                if (item.type !== 'ring') {
+                    item.mesh.rotation.y += item.rotSpeed * dt;
+                    item.mesh.rotation.x += item.rotSpeed * 0.5 * dt;
+                } else {
+                    item.mesh.rotation.z += 1.2 * dt;
+                }
+
+                // プレイヤーとの距離判定（高さYが0付近を通過する瞬間）
+                if (!item.collected && Math.abs(item.mesh.position.y) < 3.2) {
+                    const dx = item.mesh.position.x - playerPos.x;
+                    const dz = item.mesh.position.z - playerPos.z;
+                    const distXZ = Math.hypot(dx, dz);
+
+                    if (distXZ < item.radius + 1.25) {
+                        item.collected = true;
+                        handleItemCollision(item);
+                    }
+                }
+
+                // カメラの上へ通り過ぎたら削除
+                if (item.mesh.position.y > 28 || (item.collected && item.type !== 'ring')) {
+                    scene.remove(item.mesh);
+                    items.splice(i, 1);
+                }
+            }
+
+            // --- 6. パーティクル更新 ---
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.life -= dt;
+                p.mesh.position.addScaledVector(p.vel, dt);
+                p.mesh.scale.setScalar(Math.max(0.01, p.life * 1.5));
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    particles.splice(i, 1);
+                }
+            }
+
+            updateSkyAtmosphere();
+            updateHud();
+        }
+
+        /**
+         * 3Dデフォルトキャラクターの手足・マフラーをバタつかせる
+         */
+        function animateCharacterLimbs(t, speedMult) {
+            if (!charLimbs.scarf) return;
+            const s = t * 14 * speedMult;
+            charLimbs.scarf.rotation.x = 0.65 + Math.sin(s) * 0.25;
+            charLimbs.leftArm.rotation.z = Math.PI / 2.4 + Math.sin(s * 0.7) * 0.15;
+            charLimbs.rightArm.rotation.z = -Math.PI / 2.4 - Math.sin(s * 0.7) * 0.15;
+            charLimbs.leftLeg.rotation.x = Math.PI / 2.2 + Math.cos(s * 0.8) * 0.18;
+            charLimbs.rightLeg.rotation.x = Math.PI / 2.2 - Math.cos(s * 0.8) * 0.18;
+        }
+
+        /**
+         * アイテム取得・障害物接触時の処理
+         */
+        function handleItemCollision(item) {
+            const pos = item.mesh.position.clone();
+
+            if (item.type === 'star') {
+                combo++;
+                maxCombo = Math.max(maxCombo, combo);
+                caughtCount++;
+                const pts = 100 + Math.min(combo * 20, 200);
+                score += pts;
+                spawnBurstParticles(pos, 0xfacc15, 14);
+                playSoundCatch(combo);
+                showFloatingText(`+${pts}`, 'text-amber-300');
+                triggerComboPop();
+            } else if (item.type === 'gem') {
+                combo++;
+                maxCombo = Math.max(maxCombo, combo);
+                caughtCount++;
+                const pts = 300 + Math.min(combo * 30, 300);
+                score += pts;
+                spawnBurstParticles(pos, 0xf472b6, 18);
+                playSoundCatch(combo + 2);
+                showFloatingText(`NICE! +${pts}`, 'text-pink-300');
+                triggerComboPop();
+            } else if (item.type === 'ring') {
+                combo += 2;
+                maxCombo = Math.max(maxCombo, combo);
+                ringCount++;
+                const pts = 500;
+                score += pts;
+                spawnBurstParticles(pos, 0x22d3ee, 24);
+                playSoundRing();
+                showFloatingText(`RING BONUS! +${pts}`, 'text-cyan-300');
+                triggerComboPop();
+                // リング自体を少し光らせて大きくする演出
+                item.mesh.material.color.setHex(0xffffff);
+                item.mesh.scale.setScalar(1.25);
+            } else if (item.type === 'hazard') {
+                combo = 0;
+                stunTimer = 0.8;
+                screenShake = 1.0;
+                spawnBurstParticles(pos, 0xef4444, 18);
+                playSoundHit();
+                showFloatingText('OUCH!', 'text-rose-400');
+
+                // 赤フラッシュ
+                elDamageFlash.style.opacity = '0.38';
+                setTimeout(() => { elDamageFlash.style.opacity = '0'; }, 180);
+            }
+        }
+
+        function triggerComboPop() {
+            elComboBox.classList.remove('combo-pop');
+            void elComboBox.offsetWidth;
+            elComboBox.classList.add('combo-pop');
+        }
+
+        /**
+         * 入力イベント（キーボード・タッチ・マウス・UIボタン）の登録
+         */
+        function setupEventListeners() {
+            // リサイズ対応
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // キーボード操作
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+                if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+                if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = true;
+                if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = true;
+                if (e.code === 'Space' || e.code === 'ShiftLeft') keys.boost = true;
+                if (e.code === 'Escape' && gameState === 'PLAYING') pauseGame();
+            });
+            window.addEventListener('keyup', (e) => {
+                if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+                if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+                if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = false;
+                if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = false;
+                if (e.code === 'Space' || e.code === 'ShiftLeft') keys.boost = false;
+            });
+
+            // タッチ / マウスドラッグによる直感的な移動（モバイル＆PC両対応）
+            const canvasEl = renderer.domElement;
+
+            const onPointerDown = (clientX, clientY) => {
+                if (gameState !== 'PLAYING') return;
+                isDragging = true;
+                lastPointer.x = clientX;
+                lastPointer.y = clientY;
+            };
+            const onPointerMove = (clientX, clientY) => {
+                if (!isDragging || gameState !== 'PLAYING') return;
+                const dx = clientX - lastPointer.x;
+                const dy = clientY - lastPointer.y;
+                lastPointer.x = clientX;
+                lastPointer.y = clientY;
+
+                // 画面サイズに応じた感度調整
+                const sensitivity = 28 / Math.min(window.innerWidth, window.innerHeight);
+                playerPos.x += dx * sensitivity;
+                playerPos.z += dy * sensitivity;
+                // バンク（傾き）演出用に速度にも少し反映
+                playerVel.x = dx * sensitivity * 16;
+                playerVel.z = dy * sensitivity * 16;
+            };
+            const onPointerUp = () => {
+                isDragging = false;
+            };
+
+            canvasEl.addEventListener('mousedown', (e) => onPointerDown(e.clientX, e.clientY));
+            window.addEventListener('mousemove', (e) => onPointerMove(e.clientX, e.clientY));
+            window.addEventListener('mouseup', onPointerUp);
+
+            canvasEl.addEventListener('touchstart', (e) => {
+                if (e.touches.length > 0) {
+                    onPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            }, { passive: false });
+            canvasEl.addEventListener('touchmove', (e) => {
+                if (e.touches.length > 0) {
+                    e.preventDefault();
+                    onPointerMove(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            }, { passive: false });
+            canvasEl.addEventListener('touchend', onPointerUp);
+
+            // ブーストボタン（長押し対応）
+            const btnBoost = document.getElementById('btn-boost');
+            const startBoost = (e) => { e.preventDefault(); keys.boost = true; };
+            const endBoost = (e) => { e.preventDefault(); keys.boost = false; };
+            btnBoost.addEventListener('mousedown', startBoost);
+            btnBoost.addEventListener('mouseup', endBoost);
+            btnBoost.addEventListener('mouseleave', endBoost);
+            btnBoost.addEventListener('touchstart', startBoost, { passive: false });
+            btnBoost.addEventListener('touchend', endBoost, { passive: false });
+
+            // スタート・リトライ・ポーズボタン
+            document.getElementById('btn-start').addEventListener('click', startGame);
+            document.getElementById('btn-retry').addEventListener('click', startGame);
+            document.getElementById('btn-pause').addEventListener('click', pauseGame);
+            document.getElementById('btn-resume').addEventListener('click', () => {
+                elModalPause.classList.add('hidden');
+                elModalPause.classList.remove('flex');
+                gameState = 'PLAYING';
+                setWindSound(true);
+            });
+
+            const backToTitle = () => {
+                gameState = 'TITLE';
+                setWindSound(false);
+                elHud.classList.add('hidden');
+                elHud.classList.remove('flex');
+                elModalPause.classList.add('hidden');
+                elModalPause.classList.remove('flex');
+                elModalResult.classList.add('hidden');
+                elModalResult.classList.remove('flex');
+                elModalStart.classList.remove('hidden');
+            };
+            document.getElementById('btn-back-title').addEventListener('click', backToTitle);
+            document.getElementById('btn-result-title').addEventListener('click', backToTitle);
+
+            // サウンド切替ボタン
+            document.getElementById('btn-sound-hud').addEventListener('click', () => {
+                soundEnabled = !soundEnabled;
+                document.getElementById('icon-sound-on').classList.toggle('hidden', !soundEnabled);
+                document.getElementById('icon-sound-off').classList.toggle('hidden', soundEnabled);
+                setWindSound(gameState === 'PLAYING' && soundEnabled);
+            });
+
+            // キャラクター画像アップロード処理
+            document.getElementById('char-upload-input').addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (evt) => {
+                    loadCustomCharacterImage(evt.target.result, file.name);
+                };
+                reader.readAsDataURL(file);
+            });
+
+            document.getElementById('btn-reset-char').addEventListener('click', resetCharacterToDefault);
+        }
+
+        function pauseGame() {
+            if (gameState !== 'PLAYING') return;
+            gameState = 'PAUSED';
+            setWindSound(false);
+            elModalPause.classList.remove('hidden');
+            elModalPause.classList.add('flex');
+        }
+
+        // ページ読み込み完了後にゲーム初期化＆ループ開始
+        window.onload = function () {
+            try {
+                initThree();
+                setupEventListeners();
+                animate();
+            } catch (err) {
+                console.error("初期化エラー:", err);
+                showToast("ゲームの起動に失敗しました");
+            }
+        };
+    </script>
+    <script>
+        /**
+         * ============================================================================
+         * 大空海（SkyOcean）連携ブリッジ — Muse が追加（2026-12-02 試作）
+         * ============================================================================
+         * 単体で開いた場合は何もしない。iframe で埋め込まれた場合のみ動作する。
+         * 親（大空海）→ 子: { type:'skydive-start', charImage, charName } でキャラ画像を適用
+         * 子 → 親: { type:'skydive-ready' } 起動完了
+         *          { type:'skydive-result', score, items, rings, maxCombo, rank } 結果
+         *          { type:'skydive-exit' } 「大空海に戻る」ボタン押下
+         * URLパラメータ ?char=<画像URL> でもキャラ画像を指定できる。
+         */
+        (function () {
+            var embedded = false;
+            try { embedded = window.parent !== window; } catch (e) { embedded = true; }
+            function post(msg) {
+                if (!embedded) return;
+                try { window.parent.postMessage(msg, '*'); } catch (e) {}
+            }
+            // URLパラメータ ?char=
+            try {
+                var q = new URLSearchParams(location.search);
+                var c = q.get('char');
+                if (c) {
+                    window.addEventListener('load', function () {
+                        setTimeout(function () {
+                            try { loadCustomCharacterImage(c, 'キャラ'); } catch (e) {}
+                        }, 400);
+                    });
+                }
+            } catch (e) {}
+            if (!embedded) return;
+
+            // 親からの開始メッセージ（キャラ画像）
+            window.addEventListener('message', function (ev) {
+                var d = ev.data || {};
+                if (d.type === 'skydive-start' && d.charImage) {
+                    try { loadCustomCharacterImage(d.charImage, d.charName || 'キャラ'); } catch (e) {}
+                }
+            });
+
+            // リザルトに「大空海に戻る」ボタンを追加
+            function addReturnButton() {
+                var modal = document.getElementById('modal-result');
+                if (!modal || document.getElementById('btn-skydive-return')) return;
+                var card = modal.firstElementChild;
+                if (!card) return;
+                var btn = document.createElement('button');
+                btn.id = 'btn-skydive-return';
+                btn.className = 'game-btn w-full mt-3 bg-gradient-to-r from-emerald-500 to-teal-600 border-2 border-white text-white font-black py-3.5 rounded-2xl text-base';
+                btn.textContent = '🚢 大空海に戻る';
+                btn.addEventListener('click', function () { post({ type: 'skydive-exit' }); });
+                card.appendChild(btn);
+            }
+
+            // finishGame をラップして結果を親へ送る（数値はリザルトDOMから読む）
+            var origFinish = window.finishGame;
+            if (typeof origFinish === 'function') {
+                window.finishGame = function () {
+                    origFinish();
+                    var num = function (id) {
+                        var el = document.getElementById(id);
+                        var t = el ? (el.textContent || '0') : '0';
+                        return parseInt(t.replace(/[^0-9]/g, ''), 10) || 0;
+                    };
+                    var rankEl = document.getElementById('result-rank');
+                    post({
+                        type: 'skydive-result',
+                        score: num('res-score'),
+                        items: num('res-items'),
+                        rings: num('res-rings'),
+                        maxCombo: num('res-max-combo'),
+                        rank: rankEl ? (rankEl.textContent || '').trim() : ''
+                    });
+                    addReturnButton();
+                };
+            }
+
+            post({ type: 'skydive-ready' });
+        })();
+    </script>
+</body>
+</html>

@@ -766,9 +766,9 @@
             <video id="dive-video" style="width:100%;height:100%;object-fit:contain;display:block;" playsinline preload="auto"></video>
             <div style="position:absolute;right:10px;bottom:10px;color:#fff;font-size:11px;opacity:.8;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px;">タップでスキップ</div>
         </div>
-        <div id="story-dialogue" style="position:fixed;inset:0;z-index:450;display:none;pointer-events:auto;">
-            <div style="position:absolute;left:0;right:0;bottom:0;padding:10px 12px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(2,6,23,0),rgba(2,6,23,.55) 35%);">
-                <div style="display:flex;gap:10px;align-items:flex-start;max-width:640px;margin:0 auto;background:rgba(2,6,23,.9);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:10px 12px;box-shadow:0 12px 32px rgba(0,0,0,.5);">
+        <div id="story-dialogue" style="position:fixed;inset:0;z-index:450;display:none;pointer-events:none;">
+            <div style="position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);padding:0 12px;">
+                <div id="story-dialogue-box" style="pointer-events:auto;display:flex;gap:10px;align-items:flex-start;max-width:640px;margin:0 auto;background:rgba(2,6,23,.92);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:10px 12px;box-shadow:0 12px 32px rgba(0,0,0,.5);cursor:pointer;">
                     <img id="story-dialogue-face" alt="" style="width:64px;height:64px;border-radius:12px;object-fit:cover;background:#1e293b;flex:none;">
                     <div style="flex:1;min-width:0;">
                         <div id="story-dialogue-name" style="display:inline-block;font-size:11px;font-weight:900;color:#0f172a;background:#f59e0b;border-radius:999px;padding:1px 10px;margin-bottom:4px;">???</div>
@@ -777,7 +777,7 @@
                     </div>
                 </div>
             </div>
-            <button id="story-dialogue-skip" style="position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;background:rgba(2,6,23,.85);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:6px 14px;font-size:12px;font-weight:900;cursor:pointer;">スキップ ≫</button>
+            <button id="story-dialogue-skip" style="pointer-events:auto;position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;background:rgba(2,6,23,.85);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:6px 14px;font-size:12px;font-weight:900;cursor:pointer;">スキップ ≫</button>
         </div>
         <div id="url-bonus-modal" class="pointer-events-auto glass-pill rounded-2xl p-4 text-white w-full max-w-xs self-center my-auto hidden flex-col gap-2.5 border border-pink-300/50 shadow-2xl">
             <div class="flex items-center justify-between">
@@ -20601,7 +20601,6 @@ function buildSantaSleigh() {
         function openStoryDialogue(lines, onDone) {
             storyDialogueState.lines = lines || []; storyDialogueState.idx = 0; storyDialogueState.onDone = onDone || null;
             storyDialogueState.open = true;
-            try { state.targetSpeed = 0; } catch (e) {}
             const el = document.getElementById('story-dialogue');
             if (el) el.style.display = 'block';
             renderStoryLine();
@@ -20620,8 +20619,8 @@ function buildSantaSleigh() {
             else renderStoryLine();
         }
         (function initStoryDialogue() {
-            const el = document.getElementById('story-dialogue');
-            if (el) el.addEventListener('pointerdown', (e) => { e.stopPropagation(); advanceStoryDialogue(); });
+            const box = document.getElementById('story-dialogue-box');
+            if (box) box.addEventListener('pointerdown', (e) => { e.stopPropagation(); advanceStoryDialogue(); });
             const sk = document.getElementById('story-dialogue-skip');
             if (sk) sk.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); closeStoryDialogue(); });
         })();
@@ -20647,13 +20646,14 @@ function buildSantaSleigh() {
                 if (diveState.ring) diveState.ring.rotation.z = elapsed * 0.7;
             }
             if (diveState.open) return;
-            if (storyDialogueState.open) return;
             if (!diveState.testFired && diveState.placedAt && performance.now() - diveState.placedAt > 1500) {
                 try {
                     if (new URLSearchParams(location.search).get('divetest') === '1') {
-                        diveState.testFired = true;
-                        startDiveEvent();
-                        return;
+                        if (diveState.storyPlayed && !storyDialogueState.open) {
+                            diveState.testFired = true;
+                            startDiveEvent();
+                            return;
+                        }
                     }
                 } catch (e) {}
             }
@@ -20738,6 +20738,7 @@ function buildSantaSleigh() {
             }
         }
         function startDiveEvent() {
+            if (storyDialogueState.open) closeStoryDialogue();
             diveState.open = true; diveState.armed = false; diveState.phase = 'cine-in'; diveState.result = null;
             playDiveClip(DIVE_CLIP_BEFORE, (noClip) => {
                 if (noClip) {
@@ -20773,52 +20774,6 @@ function buildSantaSleigh() {
             playDiveClip(DIVE_CLIP_AFTER, () => { showDiveReturn(); });
         }
 
-        // 🧪 divetest=1 のときだけ出す診断表示（操舵が効かない原因の切り分け用）
-        (function diveDebugHud() {
-            let on = false;
-            try { on = new URLSearchParams(location.search).get('divetest') === '1'; } catch (e) {}
-            if (!on) return;
-            const div = document.createElement('div');
-            div.id = 'divetest-hud';
-            window.__dbgEv = [];
-            const capEv = (e) => {
-                try {
-                    const t = e.target;
-                    const name = (t && (t.id || (t.className && String(t.className).slice(0, 24)) || t.tagName)) || '?';
-                    window.__dbgEv.push(e.type.replace('pointer', '') + '@' + String(name).slice(0, 14) + '#' + e.pointerId);
-                    if (window.__dbgEv.length > 6) window.__dbgEv.shift();
-                } catch (err) {}
-            };
-            window.addEventListener('pointerdown', capEv, true);
-            window.addEventListener('pointerup', capEv, true);
-            window.addEventListener('pointercancel', capEv, true);
-            div.style.cssText = 'position:fixed;top:64px;left:8px;z-index:9999;background:rgba(0,0,0,0.78);color:#7CFC00;font:11px/1.45 monospace;padding:8px 10px;border-radius:8px;pointer-events:none;white-space:pre-wrap;word-break:break-all;max-width:56vw;';
-            document.body.appendChild(div);
-            setInterval(() => {
-                try {
-                    const canMove = state.gameStarted && !state.anchored && (state.inTerritory || state.gameMode === 'test' || state.fuel > 0.2);
-                    div.textContent =
-                        'anchored=' + state.anchored +
-                        '\npointerActive=' + state.pointerActive +
-                        '\nsteerInputX=' + (Math.round((state.steerInputX || 0) * 100) / 100) +
-                        '\nheading=' + (Math.round(state.heading * 100) / 100) +
-                        '\ncanMove=' + canMove +
-                        '\ngameStarted=' + state.gameStarted +
-                        '\ninTerritory=' + state.inTerritory +
-                        '\nfuel=' + Math.round(state.fuel) +
-                        '\nfishing=' + (state.fishing && state.fishing.active) +
-                        '\nstargaze=' + (state.stargazing && state.stargazing.active) +
-                        '\ntutorial=' + (typeof tutorialActive !== 'undefined' ? tutorialActive : '?') +
-                        '\ndiveOpen=' + diveState.open + ' phase=' + diveState.phase +
-                        '\nmodeHint=' + (document.getElementById('mode-hint-text') || {}).textContent +
-                        '\nanim=' + (window.__animN || 0) + ' dt=' + (window.__dtSeen || 0).toFixed(3) + ' steerSeen=' + (window.__steerSeen || 0).toFixed(2) +
-                        '\nheadAft=' + (window.__headAfterSteer || 0).toFixed(2) + ' headEnd=' + (window.__headEnd || 0).toFixed(2) + ' spd=' + state.speed.toFixed(1) + '/' + state.targetSpeed.toFixed(1) +
-                        '\npadHit=' + (window.__padHits || 0) + ' hudHid=' + (document.getElementById('hud-bottom') || { classList: { contains: () => '?' } }).classList.contains('hud-hidden-bottom') +
-                        '\natPad=' + (() => { const wp = document.getElementById('radial-wheel-pad'); if (!wp) return '?'; const r = wp.getBoundingClientRect(); const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return el ? (el.id || String(el.className).slice(0, 24) || el.tagName) : 'none'; })() +
-                        '\nev=' + (window.__dbgEv || []).join(' | ');
-                } catch (e) { div.textContent = 'dbg err: ' + e.message; }
-            }, 250);
-        })();
         function showDiveReturn() {
             const r = diveState.result;
             let reward = 0;

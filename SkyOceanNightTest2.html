@@ -767,13 +767,14 @@
             <div style="position:absolute;right:10px;bottom:10px;color:#fff;font-size:11px;opacity:.8;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px;">タップでスキップ</div>
         </div>
         <div id="story-dialogue" style="position:fixed;inset:0;z-index:450;display:none;pointer-events:none;">
+            <div id="story-dialogue-bg" style="position:absolute;inset:0;background-image:url('image/town_dusk.jpg');background-size:cover;background-position:center;display:none;"></div>
             <div style="position:absolute;left:50%;top:7.3rem;transform:translateX(-50%);width:min(88vw,430px);">
                 <div id="story-dialogue-box" style="pointer-events:none;display:flex;gap:10px;align-items:flex-start;background:rgba(2,6,23,.92);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:10px 12px;box-shadow:0 12px 32px rgba(0,0,0,.5);">
                     <img id="story-dialogue-face" alt="" style="width:64px;height:64px;border-radius:12px;object-fit:cover;background:#1e293b;flex:none;">
                     <div style="flex:1;min-width:0;">
                         <div id="story-dialogue-name" style="display:inline-block;font-size:11px;font-weight:900;color:#0f172a;background:#f59e0b;border-radius:999px;padding:1px 10px;margin-bottom:4px;">???</div>
                         <div id="story-dialogue-text" style="color:#fff;font-size:14px;line-height:1.6;font-weight:700;min-height:44px;"></div>
-                        <div style="text-align:right;color:#fbbf24;font-size:11px;font-weight:900;">ハンドルをタップで進む ▼</div>
+                        <div id="story-dialogue-hint" style="text-align:right;color:#fbbf24;font-size:11px;font-weight:900;">ハンドルをタップで進む ▼</div>
                     </div>
                 </div>
             </div>
@@ -20598,17 +20599,56 @@ function buildSantaSleigh() {
             const tx = document.getElementById('story-dialogue-text');
             if (tx) tx.textContent = L.text;
         }
-        function openStoryDialogue(lines, onDone) {
+        const DIVE_BANTER = [
+            { at: 12, id: DIVE_CH.yukamaro, emo: 'fun', text: 'もうすぐだよ！ 光の真ん中が、カフェの真上だもん！' },
+            { at: 24, id: DIVE_CH.takamaro, emo: 'default', text: '半分は過ぎたな。柱の光が、だいぶ大きくなってきた' },
+            { at: 38, id: DIVE_CH.yukamaro, emo: 'fun', text: 'わぁ……甘い匂いが強くなってきた気がする！ 近づいてる証拠だね♪' },
+            { at: 52, id: DIVE_CH.miumaro, emo: 'default', text: '時計台の町が見えてきました。あの上空が目的地です' }
+        ];
+        const banterState = { active: false, token: 0 };
+        function showBanter(L) {
+            if (storyDialogueState.open || banterState.active) return;
+            const el = document.getElementById('story-dialogue');
+            const tx = document.getElementById('story-dialogue-text');
+            if (!el || !tx) return;
+            banterState.active = true;
+            const tk = ++banterState.token;
+            const c = (typeof getCharacterIcon === 'function') ? getCharacterIcon(L.id) : null;
+            const face = (typeof getCharacterFace === 'function') ? getCharacterFace(L.id, L.emo) : null;
+            const img = document.getElementById('story-dialogue-face');
+            if (img) { if (face) { img.src = face; img.style.visibility = 'visible'; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; } }
+            const nm = document.getElementById('story-dialogue-name');
+            if (nm) { nm.textContent = c ? c.name : '???'; nm.style.background = (c && c.color) ? c.color : '#f59e0b'; }
+            tx.textContent = L.text;
+            const bg = document.getElementById('story-dialogue-bg'); if (bg) bg.style.display = 'none';
+            const hint = document.getElementById('story-dialogue-hint'); if (hint) hint.style.display = 'none';
+            el.style.display = 'block';
+            setTimeout(() => { if (banterState.token === tk && !storyDialogueState.open) dismissBanter(); }, 4600);
+        }
+        function dismissBanter() {
+            if (!banterState.active) return;
+            banterState.active = false;
+            banterState.token++;
+            if (!storyDialogueState.open) { const el = document.getElementById('story-dialogue'); if (el) el.style.display = 'none'; }
+        }
+        function openStoryDialogue(lines, onDone, opts) {
+            dismissBanter();
             storyDialogueState.lines = lines || []; storyDialogueState.idx = 0; storyDialogueState.onDone = onDone || null;
             storyDialogueState.open = true;
             const el = document.getElementById('story-dialogue');
             if (el) el.style.display = 'block';
+            const bg = document.getElementById('story-dialogue-bg');
+            if (bg) bg.style.display = (opts && opts.ground) ? 'block' : 'none';
+            const hint = document.getElementById('story-dialogue-hint');
+            if (hint) hint.style.display = 'block';
             renderStoryLine();
         }
         function closeStoryDialogue() {
             storyDialogueState.open = false;
             const el = document.getElementById('story-dialogue');
             if (el) el.style.display = 'none';
+            const bg = document.getElementById('story-dialogue-bg');
+            if (bg) bg.style.display = 'none';
             const cb = storyDialogueState.onDone; storyDialogueState.onDone = null;
             if (cb) { try { cb(); } catch (e) {} }
         }
@@ -20620,7 +20660,10 @@ function buildSantaSleigh() {
         }
         (function initStoryDialogue() {
             const pad = document.getElementById('radial-wheel-pad');
-            if (pad) pad.addEventListener('pointerdown', () => { if (storyDialogueState.open) advanceStoryDialogue(); });
+            if (pad) pad.addEventListener('pointerdown', () => {
+                if (storyDialogueState.open) advanceStoryDialogue();
+                else if (banterState.active) dismissBanter();
+            });
             const sk = document.getElementById('story-dialogue-skip');
             if (sk) sk.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); closeStoryDialogue(); });
         })();
@@ -20647,6 +20690,15 @@ function buildSantaSleigh() {
             }
             if (diveState.open) return;
             const d = Math.hypot(state.shipX - diveState.x, state.shipZ - diveState.z);
+            if (!storyDialogueState.open && !banterState.active) {
+                diveState.banterShown = diveState.banterShown || {};
+                const cand = DIVE_BANTER.filter(b => !diveState.banterShown[b.at] && d <= b.at);
+                if (cand.length) {
+                    const pick = cand[0];
+                    DIVE_BANTER.forEach(b => { if (b.at >= pick.at) diveState.banterShown[b.at] = true; });
+                    showBanter(pick);
+                }
+            }
             if (!diveState.armed && d > 45) diveState.armed = true;
             if (diveState.armed && d <= 20 && !storyDialogueState.open && performance.now() > (diveState.cooldownUntil || 0)) startDiveEvent();
         }
@@ -20760,7 +20812,20 @@ function buildSantaSleigh() {
             if (fr) { try { fr.src = diveFrameUrl(); } catch (e) {} }
             diveState.open = true;
             diveState.phase = 'cine-out';
-            playDiveClip(DIVE_CLIP_AFTER, () => { showDiveReturn(); });
+            playDiveClip(DIVE_CLIP_AFTER, () => {
+                try { playActiveBgm(); } catch (e) {}
+                try {
+                    const wasUnlocked = (typeof storyUnlockedChars === 'object') && !!storyUnlockedChars[DIVE_CH.yukamaro];
+                    openStoryDialogue(DIVE_CLOSER_LINES, () => {
+                        if (!wasUnlocked && typeof window.unlockStoryChars === 'function') {
+                            window.unlockStoryChars([DIVE_CH.yukamaro, DIVE_CH.takamaro, DIVE_CH.miumaro]).then((ok) => {
+                                if (ok) showToast('📖 仲間図鑑に ゆかまろ・たかまろ・みうまろ を登録しました！');
+                            });
+                        }
+                        showDiveReturn();
+                    }, { ground: true });
+                } catch (e) { showDiveReturn(); }
+            });
         }
 
         function showDiveReturn() {
@@ -20788,16 +20853,6 @@ function buildSantaSleigh() {
             const wk = document.getElementById('radial-wheel-knob'); if (wk) wk.style.transform = 'translate(0px, 0px)';
             const si = document.getElementById('swipe-indicator'); if (si) si.classList.add('hidden');
                 showToast('🪂 ダイブイベント完了！');
-                try {
-                    const wasUnlocked = (typeof storyUnlockedChars === 'object') && !!storyUnlockedChars[DIVE_CH.yukamaro];
-                    openStoryDialogue(DIVE_CLOSER_LINES, () => {
-                        if (!wasUnlocked && typeof window.unlockStoryChars === 'function') {
-                            window.unlockStoryChars([DIVE_CH.yukamaro, DIVE_CH.takamaro, DIVE_CH.miumaro]).then((ok) => {
-                                if (ok) showToast('📖 仲間図鑑に ゆかまろ・たかまろ・みうまろ を登録しました！');
-                            });
-                        }
-                    });
-                } catch (e) {}
             }, 2600);
         }
         window.addEventListener('message', (ev) => {

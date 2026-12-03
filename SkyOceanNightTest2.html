@@ -23406,6 +23406,7 @@ function buildSantaSleigh() {
         window.syncTerritoryToDoraCloud = async (forceSync = false) => {
             if (state.gameMode === 'test') return;
             if (!state.doraUser.uid || !db) return;
+            if (!state.territories || state.territories.length === 0) return; // 空の状態でクラウド（公開分＋復元バックアップ）を上書きしない
             try {
                 const routePolysLonLat = state.territories.slice(-5).map(poly => {
                     const step = Math.max(1, Math.floor(poly.length / 10));
@@ -23436,6 +23437,34 @@ function buildSantaSleigh() {
                     skyOceanRoutesJson: routesJson,
                     updatedAt: Date.now()
                 }, { merge: true });
+                try {
+                    const backupRef = doc(db, 'artifacts', DORA_CORE_APP_ID, 'public', 'data', 'accounts', state.doraUser.uid, 'skyocean_backup', 'territory');
+                    const packed = state.territories.map(poly => poly.map(pt => [Math.round(pt.x * 10) / 10, Math.round(pt.z * 10) / 10]));
+                    await setDoc(backupRef, { territories: packed, totalAreaKm2: Number(state.totalAreaKm2.toFixed(3)), updatedAt: Date.now() }, { merge: true });
+                } catch (e) {}
+            } catch (e) {}
+        };
+
+        window.restoreTerritoryFromCloud = async () => {
+            try {
+                if (state.gameMode === 'test') return;
+                if (!state.doraUser.uid || !db) return;
+                if (window.__territoryRestoreTried) return;
+                if (state.territories && state.territories.length > 0) return;
+                window.__territoryRestoreTried = true;
+                const backupRef = doc(db, 'artifacts', DORA_CORE_APP_ID, 'public', 'data', 'accounts', state.doraUser.uid, 'skyocean_backup', 'territory');
+                const snap = await getDoc(backupRef);
+                if (!snap.exists()) return;
+                const packed = (snap.data() || {}).territories;
+                if (!Array.isArray(packed) || packed.length === 0) return;
+                if (state.territories && state.territories.length > 0) return; // 復元待ちの間に開拓が進んでいたら上書きしない
+                const restored = packed.map(poly => (Array.isArray(poly) ? poly : []).map(pt => Array.isArray(pt) ? { x: pt[0], z: pt[1] } : pt).filter(pt => pt && typeof pt.x === 'number' && typeof pt.z === 'number')).filter(poly => poly.length >= 3);
+                if (!restored.length) return;
+                state.territories = restored;
+                recalculateTotalAreaKm2();
+                rebuildTerritoryLines();
+                saveGameToLocal();
+                showToast('☁️ 空域データをサーバーから復元しました');
             } catch (e) {}
         };
 
@@ -23450,6 +23479,10 @@ function buildSantaSleigh() {
                     skyOceanLat: deleteField(),
                     updatedAt: Date.now()
                 }, { merge: true });
+                try {
+                    const backupRef = doc(db, 'artifacts', DORA_CORE_APP_ID, 'public', 'data', 'accounts', state.doraUser.uid, 'skyocean_backup', 'territory');
+                    await setDoc(backupRef, { territories: [], totalAreaKm2: 0, updatedAt: Date.now() }, { merge: true });
+                } catch (e) {}
                 lastSyncedTerritoryHash = `${'[]'}_${state.doraUser.myTollFee || 2}_${(0).toFixed(3)}`;
                 return true;
             } catch (e) { return false; }
@@ -23541,6 +23574,7 @@ function buildSantaSleigh() {
                 migrateGuestLocalCardsToCloudVault(user.uid);
             });
             window.syncTerritoryToDoraCloud(true);
+            if (typeof window.restoreTerritoryFromCloud === 'function') window.restoreTerritoryFromCloud();
         }
 
         async function triggerGoogleLogin() {

@@ -37,6 +37,17 @@
   <div id="status" class="text-xs text-amber-300 h-4 mb-2"></div>
   <div id="char-list" class="flex flex-col gap-4"></div>
   <p id="empty-note" class="text-xs text-slate-500 hidden">まだキャラが登録されていません。</p>
+
+  <h2 class="text-base font-extrabold mt-8 mb-1">📖 ストーリー用モブキャラ</h2>
+  <p class="text-xs text-slate-400 leading-relaxed mb-4">
+    物語に登場する脇役（お届け先の人など）専用の登録です。ここに登録したキャラは<b class="text-rose-300">会話窓の顔として使われますが、仲間図鑑には出ません</b>。<br>
+    「時計塔のおじいさま」「ドックの船大工さん」は最初から枠が用意してあります。新しい登場人物は下のボタンで追加できます（IDは会話の台本で使うので控えておいてね）。
+  </p>
+  <div class="flex gap-2 mb-5">
+    <input id="new-mob-name" type="text" placeholder="新しいモブキャラの名前（例：市場の薬屋さん）" class="flex-1 bg-white/5 border border-white/15 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400">
+    <button id="btn-add-mob" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-sky-400 text-slate-950 text-sm font-extrabold shrink-0">＋ モブ追加</button>
+  </div>
+  <div id="mob-list" class="flex flex-col gap-4"></div>
 </div>
 
 <div id="cropper" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
@@ -104,7 +115,7 @@ async function loadChars() {
   const q = query(globalCol, where(documentId(), '>=', 'char_icon_'), where(documentId(), '<', 'char_icon_\uf8ff'));
   const snap = await getDocs(q);
   const byId = {};
-  const blank = (id) => ({ id, name: '', icon: '', color: '#f59e0b', profile: '', order: 999, faces: {} });
+  const blank = (id) => ({ id, name: '', icon: '', color: '#f59e0b', profile: '', order: 999, kind: 'main', faces: {} });
   snap.forEach(d => {
     const rest = d.id.replace('char_icon_', '');
     const data = d.data() || {};
@@ -123,6 +134,7 @@ async function loadChars() {
     ch.color = typeof data.color === 'string' && data.color ? data.color : '#f59e0b';
     ch.profile = typeof data.profile === 'string' ? data.profile : '';
     ch.order = typeof data.order === 'number' ? data.order : 999;
+    ch.kind = data.kind === 'mob' ? 'mob' : 'main';
   });
   return Object.values(byId).sort((a, b) => (a.order - b.order) || a.id.localeCompare(b.id));
 }
@@ -198,10 +210,24 @@ function esc(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+const PRESET_MOBS = [
+  { id: 'mob_grandpa', name: '時計塔のおじいさま', color: '#a8a29e', profile: '時計塔に住む老人' },
+  { id: 'mob_carpenter', name: 'ドックの船大工さん', color: '#d97706', profile: 'ドックの船大工' },
+];
+function mergePresetMobs(mobs) {
+  const missing = PRESET_MOBS.filter(p => !mobs.some(m => m.id === p.id))
+    .map(p => ({ id: p.id, name: p.name, icon: '', color: p.color, profile: p.profile, order: 999, kind: 'mob', faces: {} }));
+  return missing.concat(mobs);
+}
 function render(chars) {
-  const list = document.getElementById('char-list');
+  const mains = chars.filter(c => c.kind !== 'mob');
+  const mobs = mergePresetMobs(chars.filter(c => c.kind === 'mob'));
+  document.getElementById('empty-note').classList.toggle('hidden', mains.length > 0);
+  renderList(mains, document.getElementById('char-list'));
+  renderList(mobs, document.getElementById('mob-list'));
+}
+function renderList(chars, list) {
   list.innerHTML = '';
-  document.getElementById('empty-note').classList.toggle('hidden', chars.length > 0);
   chars.forEach(ch => {
     const card = document.createElement('div');
     card.className = 'bg-white/5 border border-white/10 rounded-2xl p-4';
@@ -216,6 +242,7 @@ function render(chars) {
         </div>
         <div class="flex-1 min-w-0 flex flex-col gap-2">
           <input type="text" class="js-name bg-white/5 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm font-bold outline-none focus:border-sky-400" value="${esc(ch.name)}" placeholder="名前">
+          <div class="text-[10px] text-slate-500 -mt-1">ID：${esc(ch.id)}${ch.kind === 'mob' ? '（ストーリー用モブ）' : ''}</div>
           <div class="flex items-center gap-2">
             <span class="text-[11px] text-slate-400 shrink-0">名札色</span>
             <input type="color" class="js-color w-9 h-7 bg-transparent cursor-pointer" value="${esc(ch.color)}">
@@ -287,7 +314,7 @@ function render(chars) {
         URL.revokeObjectURL(objUrl);
         try {
           setStatus('保存中…');
-          await setDoc(charDocRef(ch.id), { icon: url, updatedAt: Date.now() }, { merge: true });
+          await setDoc(charDocRef(ch.id), { icon: url, kind: ch.kind === 'mob' ? 'mob' : 'main', updatedAt: Date.now() }, { merge: true });
           setStatus(`「${ch.name}」のアイコンを登録しました`);
           refresh();
         } catch (err) { setStatus('保存できませんでした（管理者ログインが必要かも）'); }
@@ -303,7 +330,7 @@ function render(chars) {
       const order = orderRaw === '' ? 999 : parseInt(orderRaw, 10);
       try {
         setStatus('保存中…');
-        await setDoc(charDocRef(ch.id), { name, color, profile, order: isNaN(order) ? 999 : order, updatedAt: Date.now() }, { merge: true });
+        await setDoc(charDocRef(ch.id), { name, color, profile, order: isNaN(order) ? 999 : order, kind: ch.kind === 'mob' ? 'mob' : 'main', updatedAt: Date.now() }, { merge: true });
         setStatus(`「${name || ch.name}」を保存しました`);
         refresh();
       } catch (err) { setStatus('保存できませんでした（管理者ログインが必要かも）'); }
@@ -333,9 +360,22 @@ document.getElementById('btn-add-char').addEventListener('click', async () => {
   const id = 'c' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
   try {
     const chars = await loadChars();
-    await setDoc(charDocRef(id), { name, icon: '', color: '#f59e0b', profile: '', order: chars.length + 1, createdAt: Date.now(), updatedAt: Date.now() });
+    await setDoc(charDocRef(id), { name, icon: '', color: '#f59e0b', profile: '', order: chars.length + 1, kind: 'main', createdAt: Date.now(), updatedAt: Date.now() });
     nameInput.value = '';
     setStatus(`キャラ「${name}」を追加しました。アイコンを登録してね`);
+    refresh();
+  } catch (e) { setStatus('追加できませんでした（管理者ログインが必要かも）'); }
+});
+
+document.getElementById('btn-add-mob').addEventListener('click', async () => {
+  if (!currentUser) { setStatus('先にログインしてください'); return; }
+  const nameInput = document.getElementById('new-mob-name');
+  const name = nameInput.value.trim() || 'ななし';
+  const id = 'mob_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  try {
+    await setDoc(charDocRef(id), { name, icon: '', color: '#f59e0b', profile: '', order: 999, kind: 'mob', createdAt: Date.now(), updatedAt: Date.now() });
+    nameInput.value = '';
+    setStatus(`モブキャラ「${name}」を追加しました（ID：${id}）`);
     refresh();
   } catch (e) { setStatus('追加できませんでした（管理者ログインが必要かも）'); }
 });

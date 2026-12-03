@@ -766,6 +766,19 @@
             <video id="dive-video" style="width:100%;height:100%;object-fit:contain;display:block;" playsinline preload="auto"></video>
             <div style="position:absolute;right:10px;bottom:10px;color:#fff;font-size:11px;opacity:.8;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px;">タップでスキップ</div>
         </div>
+        <div id="story-dialogue" style="position:fixed;inset:0;z-index:450;display:none;pointer-events:auto;">
+            <div style="position:absolute;left:0;right:0;bottom:0;padding:10px 12px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(2,6,23,0),rgba(2,6,23,.55) 35%);">
+                <div style="display:flex;gap:10px;align-items:flex-start;max-width:640px;margin:0 auto;background:rgba(2,6,23,.9);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:10px 12px;box-shadow:0 12px 32px rgba(0,0,0,.5);">
+                    <img id="story-dialogue-face" alt="" style="width:64px;height:64px;border-radius:12px;object-fit:cover;background:#1e293b;flex:none;">
+                    <div style="flex:1;min-width:0;">
+                        <div id="story-dialogue-name" style="display:inline-block;font-size:11px;font-weight:900;color:#0f172a;background:#f59e0b;border-radius:999px;padding:1px 10px;margin-bottom:4px;">???</div>
+                        <div id="story-dialogue-text" style="color:#fff;font-size:14px;line-height:1.6;font-weight:700;min-height:44px;"></div>
+                        <div style="text-align:right;color:#fbbf24;font-size:11px;font-weight:900;">タップで進む ▼</div>
+                    </div>
+                </div>
+            </div>
+            <button id="story-dialogue-skip" style="position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;background:rgba(2,6,23,.85);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:6px 14px;font-size:12px;font-weight:900;cursor:pointer;">スキップ ≫</button>
+        </div>
         <div id="url-bonus-modal" class="pointer-events-auto glass-pill rounded-2xl p-4 text-white w-full max-w-xs self-center my-auto hidden flex-col gap-2.5 border border-pink-300/50 shadow-2xl">
             <div class="flex items-center justify-between">
                 <span class="font-bold text-pink-200 text-sm">🎁 ブログ特典が届きました！</span>
@@ -20512,7 +20525,7 @@ function buildSantaSleigh() {
         const diveState = {
             placed: false, x: 0, z: 0, y: 40,
             rig: null, ring: null,
-            open: false, phase: '', armed: true, result: null, announced: false, cooldownUntil: 0
+            open: false, phase: '', armed: true, result: null, announced: false, cooldownUntil: 0, storyPlayed: false
         };
         function diveFrameUrl() {
             let u = 'SkyDiveCatch.html?from=skyocean&v=19';
@@ -20559,6 +20572,66 @@ function buildSantaSleigh() {
             diveState.rig = g; diveState.ring = ring;
             diveState.placed = true; diveState.placedAt = performance.now();
         }
+        // 🎬 アニメ連動イベント：アイコン＋表情つき会話シーン（前半サイドストーリー／後段みうまろ）
+        const DIVE_CH = { yukamaro: 'cmx6ciioqgn', takamaro: 'cmx6cm5m4nh', miumaro: 'cmx6ctacxb9' };
+        const DIVE_STORY_LINES = [
+            { id: DIVE_CH.miumaro, emo: '', name: 'みうまろ', text: '前方、時計台の町です。航海図によると、あの町のカフェは空賊の間でも評判で…' },
+            { id: DIVE_CH.yukamaro, emo: 'fun', name: 'ゆかまろ', text: '評判のカフェ！？ 行く！ 絶対行く！' },
+            { id: DIVE_CH.takamaro, emo: 'anger', name: 'たかまろ', text: 'ま、待て船長。我らは航行中だぞ' },
+            { id: DIVE_CH.yukamaro, emo: 'fun', name: 'ゆかまろ', text: '寄り道は旅の醍醐味だよ！ ね、みうまろ！' },
+            { id: DIVE_CH.miumaro, emo: 'fun', name: 'みうまろ', text: 'ふふ、では進路を町の上空へ。……船長、着くまでおとなしくしていてくださいね' },
+            { id: DIVE_CH.takamaro, emo: 'sad', name: 'たかまろ', text: '（着いたら真っ先に飛び出しそうだな……）' }
+        ];
+        const DIVE_CLOSER_LINES = [
+            { id: DIVE_CH.miumaro, emo: 'sad', name: 'みうまろ', text: 'お騒がせして申し訳ありません。いつもこうなのです' }
+        ];
+        const storyDialogueState = { open: false, lines: [], idx: 0, onDone: null };
+        function renderStoryLine() {
+            const L = storyDialogueState.lines[storyDialogueState.idx];
+            if (!L) { closeStoryDialogue(); return; }
+            const c = (typeof getCharacterIcon === 'function') ? getCharacterIcon(L.id) : null;
+            const face = (typeof getCharacterFace === 'function') ? getCharacterFace(L.id, L.emo) : null;
+            const img = document.getElementById('story-dialogue-face');
+            if (img) { if (face) { img.src = face; img.style.visibility = 'visible'; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; } }
+            const nm = document.getElementById('story-dialogue-name');
+            if (nm) { nm.textContent = c ? c.name : (L.name || '???'); nm.style.background = (c && c.color) ? c.color : '#f59e0b'; }
+            const tx = document.getElementById('story-dialogue-text');
+            if (tx) tx.textContent = L.text;
+        }
+        function openStoryDialogue(lines, onDone) {
+            storyDialogueState.lines = lines || []; storyDialogueState.idx = 0; storyDialogueState.onDone = onDone || null;
+            storyDialogueState.open = true;
+            try { state.targetSpeed = 0; } catch (e) {}
+            const el = document.getElementById('story-dialogue');
+            if (el) el.style.display = 'block';
+            renderStoryLine();
+        }
+        function closeStoryDialogue() {
+            storyDialogueState.open = false;
+            const el = document.getElementById('story-dialogue');
+            if (el) el.style.display = 'none';
+            const cb = storyDialogueState.onDone; storyDialogueState.onDone = null;
+            if (cb) { try { cb(); } catch (e) {} }
+        }
+        function advanceStoryDialogue() {
+            if (!storyDialogueState.open) return;
+            storyDialogueState.idx++;
+            if (storyDialogueState.idx >= storyDialogueState.lines.length) closeStoryDialogue();
+            else renderStoryLine();
+        }
+        (function initStoryDialogue() {
+            const el = document.getElementById('story-dialogue');
+            if (el) el.addEventListener('pointerdown', (e) => { e.stopPropagation(); advanceStoryDialogue(); });
+            const sk = document.getElementById('story-dialogue-skip');
+            if (sk) sk.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); closeStoryDialogue(); });
+        })();
+        function tryPlayDiveStory(retry) {
+            if (diveState.storyPlayed) return;
+            const ready = (typeof getCharacterIcon === 'function') && getCharacterIcon(DIVE_CH.yukamaro);
+            if (!ready && (retry || 0) < 10) { setTimeout(() => tryPlayDiveStory((retry || 0) + 1), 500); return; }
+            diveState.storyPlayed = true;
+            openStoryDialogue(DIVE_STORY_LINES, null);
+        }
         function updateDiveEvent(dt, elapsed) {
             if (!state.gameStarted || tutorialActive) return;
             if (!diveState.placed) {
@@ -20566,7 +20639,7 @@ function buildSantaSleigh() {
                 if (!diveState.announced) {
                     diveState.announced = true;
                     showToast('🪂 ダイブポイントが出現！レーダーの金の印へ向かおう');
-                    if (typeof showDeliverySpeech === 'function') showDeliverySpeech('🪂 ダイブポイントが出現したよ！<br>レーダーの<b>金の印</b>の場所まで飛んでみて！', 5000);
+                    tryPlayDiveStory(0);
                 }
             }
             if (diveState.rig) {
@@ -20574,6 +20647,7 @@ function buildSantaSleigh() {
                 if (diveState.ring) diveState.ring.rotation.z = elapsed * 0.7;
             }
             if (diveState.open) return;
+            if (storyDialogueState.open) return;
             if (!diveState.testFired && diveState.placedAt && performance.now() - diveState.placedAt > 1500) {
                 try {
                     if (new URLSearchParams(location.search).get('divetest') === '1') {
@@ -20770,6 +20844,16 @@ function buildSantaSleigh() {
             const wk = document.getElementById('radial-wheel-knob'); if (wk) wk.style.transform = 'translate(0px, 0px)';
             const si = document.getElementById('swipe-indicator'); if (si) si.classList.add('hidden');
                 showToast('🪂 ダイブイベント完了！');
+                try {
+                    const wasUnlocked = (typeof storyUnlockedChars === 'object') && !!storyUnlockedChars[DIVE_CH.yukamaro];
+                    openStoryDialogue(DIVE_CLOSER_LINES, () => {
+                        if (!wasUnlocked && typeof window.unlockStoryChars === 'function') {
+                            window.unlockStoryChars([DIVE_CH.yukamaro, DIVE_CH.takamaro, DIVE_CH.miumaro]).then((ok) => {
+                                if (ok) showToast('📖 仲間図鑑に ゆかまろ・たかまろ・みうまろ を登録しました！');
+                            });
+                        }
+                    });
+                } catch (e) {}
             }, 2600);
         }
         window.addEventListener('message', (ev) => {
@@ -22781,6 +22865,14 @@ function buildSantaSleigh() {
                     if (typeof applyStoryProgress === 'function') applyStoryProgress(m);
                 }, () => {});
             } catch (e) {}
+
+            window.unlockStoryChars = async (ids) => {
+                try {
+                    if (!Array.isArray(ids) || !ids.length) return false;
+                    await setDoc(doc(accRef, 'story_progress', 'ep18'), { unlockedChars: arrayUnion(...ids) }, { merge: true });
+                    return true;
+                } catch (e) { return false; }
+            };
 
             try {
                 onSnapshot(collection(accRef, 'promo_redeems'), (qsnap) => {

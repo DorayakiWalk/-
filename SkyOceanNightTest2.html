@@ -766,6 +766,15 @@
             <video id="dive-video" style="width:100%;height:100%;object-fit:contain;display:block;" playsinline preload="auto"></video>
             <div style="position:absolute;right:10px;bottom:10px;color:#fff;font-size:11px;opacity:.8;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px;">タップでスキップ</div>
         </div>
+        <div id="story-confirm" style="position:fixed;inset:0;z-index:560;display:none;align-items:center;justify-content:center;background:rgba(2,6,23,.45);">
+            <div style="background:rgba(2,6,23,.92);border:1px solid rgba(251,191,36,.5);border-radius:18px;padding:18px;width:min(86vw,340px);text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.5);">
+                <div id="story-confirm-text" style="color:#fff;font-size:14px;font-weight:900;line-height:1.6;margin-bottom:14px;"></div>
+                <div style="display:flex;gap:10px;">
+                    <button id="story-confirm-yes" style="flex:1;background:#f59e0b;color:#111827;font-weight:900;border:none;border-radius:999px;padding:11px 0;font-size:13px;cursor:pointer;">もう一度プレイ</button>
+                    <button id="story-confirm-no" style="flex:1;background:rgba(255,255,255,.12);color:#fff;font-weight:900;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:11px 0;font-size:13px;cursor:pointer;">やめておく</button>
+                </div>
+            </div>
+        </div>
         <div id="errand-cargo" style="position:fixed;left:10px;top:calc(10.4rem + env(safe-area-inset-top));z-index:40;display:none;background:rgba(2,6,23,.85);border:1px solid rgba(244,114,182,.55);border-radius:999px;padding:5px 12px;color:#fff;font-size:12px;font-weight:900;box-shadow:0 6px 18px rgba(0,0,0,.35);">🧺 どら焼き ×1　🧰 工具箱 ×1</div>
         <div id="story-dialogue" style="position:fixed;inset:0;z-index:450;display:none;pointer-events:none;">
             <div id="story-dialogue-bg" style="position:absolute;inset:0;background-image:url('image/town_dusk.jpg');background-size:cover;background-position:center;display:none;"></div>
@@ -20632,6 +20641,9 @@ function buildSantaSleigh() {
             g.add(ring2);
             g.position.set(diveState.x, 0, diveState.z);
             scene.add(g);
+            const dlab = makeTextSprite('🪂 空駆けるダイブ');
+            dlab.position.y = 36; g.add(dlab);
+            diveState.label = dlab;
             diveState.rig = g; diveState.ring = ring;
             diveState.placed = true; diveState.placedAt = performance.now();
         }
@@ -20839,6 +20851,43 @@ function buildSantaSleigh() {
             diveState.storyPlayed = true;
             openStoryDialogue(DIVE_STORY_LINES, null, { freeze: true });
         }
+        function makeTextSprite(text) {
+            const cv = document.createElement('canvas'); cv.width = 640; cv.height = 144;
+            const tex = new THREE.CanvasTexture(cv);
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+            sp.scale.set(30, 6.75, 1);
+            sp.setText = (t) => {
+                const g = cv.getContext('2d');
+                g.clearRect(0, 0, 640, 144);
+                g.fillStyle = 'rgba(2,6,23,.72)';
+                g.beginPath();
+                if (g.roundRect) g.roundRect(6, 22, 628, 100, 50); else g.rect(6, 22, 628, 100);
+                g.fill();
+                g.font = '900 50px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.fillStyle = '#fff'; g.fillText(t, 320, 74);
+                tex.needsUpdate = true;
+            };
+            sp.setText(text);
+            return sp;
+        }
+        const replayAsk = { open: false };
+        function askReplay(title, onYes, onNo) {
+            if (replayAsk.open) return;
+            const ov = document.getElementById('story-confirm');
+            if (!ov) { if (onYes) onYes(); return; }
+            replayAsk.open = true;
+            window.__storyFreeze = true;
+            document.getElementById('story-confirm-text').textContent = title + '　もう一度再生しますか？';
+            ov.style.display = 'flex';
+            const close = (yes) => {
+                ov.style.display = 'none';
+                replayAsk.open = false;
+                window.__storyFreeze = false;
+                if (yes) { if (onYes) onYes(); } else if (onNo) onNo();
+            };
+            document.getElementById('story-confirm-yes').onclick = (e) => { e.stopPropagation(); close(true); };
+            document.getElementById('story-confirm-no').onclick = (e) => { e.stopPropagation(); close(false); };
+        }
         const DORA_ARRIVAL_LINES = [
             { id: '', emo: '', name: '時計塔のおじいさま', text: 'おお、空からお客さんとは。……まあ！ 焼きたてのどら焼きじゃないか！' },
             { id: DIVE_CH.yukamaro, emo: 'fun', name: 'ゆかまろ', text: 'カフェのラテさんからのお届け物でーす！' },
@@ -20852,12 +20901,12 @@ function buildSantaSleigh() {
             { id: DIVE_CH.miumaro, emo: 'default', name: 'みうまろ', text: 'お役に立ててよかったです。……皆さん、無事に届けられましたね' }
         ];
         function makeErrand(cfg) { return Object.assign({ active: false, done: false, x: 0, z: 0, rig: null, ring: null, markMesh: null, banterShown: {}, drop: null }, cfg); }
-        const errandDora = makeErrand({ key: 'dora', label: 'どら焼き', color: 0xf472b6, ringColor: 0xec4899, ring2Color: 0xfbcfe8, blip: '#f472b6', reward: 150, lines: DORA_ARRIVAL_LINES, banter: [
+        const errandDora = makeErrand({ key: 'dora', label: 'どら焼き', label2: 'どら焼き便', color: 0xf472b6, ringColor: 0xec4899, ring2Color: 0xfbcfe8, blip: '#f472b6', reward: 150, lines: DORA_ARRIVAL_LINES, banter: [
             { at: 25, id: DIVE_CH.takamaro, emo: 'default', text: '見えてきたな。あのピンクの柱の下だ' },
             { at: 50, id: DIVE_CH.yukamaro, emo: 'fun', text: 'どら焼きの甘い匂い〜。……つまみ食いは、がまん、がまん！' },
             { at: 75, id: DIVE_CH.miumaro, emo: 'default', text: '進路は時計塔の町。どら焼きは温かいうちに届けましょう' }
         ] });
-        const errandTools = makeErrand({ key: 'tools', label: '工具箱', color: 0x38bdf8, ringColor: 0x0284c7, ring2Color: 0xbae6fd, blip: '#38bdf8', reward: 150, lines: TOOLS_ARRIVAL_LINES, banter: [
+        const errandTools = makeErrand({ key: 'tools', label: '工具箱', label2: '工具箱便', color: 0x38bdf8, ringColor: 0x0284c7, ring2Color: 0xbae6fd, blip: '#38bdf8', reward: 150, lines: TOOLS_ARRIVAL_LINES, banter: [
             { at: 25, id: DIVE_CH.takamaro, emo: 'default', text: '見えてきたな。あの青い柱の下だ' },
             { at: 50, id: DIVE_CH.yukamaro, emo: 'fun', text: '工具箱、けっこう重たいんだね。ひまり、毎日持ってるのかな？' },
             { at: 75, id: DIVE_CH.miumaro, emo: 'default', text: '工具箱は船倉に固定してあります。ご安心を' }
@@ -20874,6 +20923,7 @@ function buildSantaSleigh() {
             cargo.style.display = 'block';
         }
         function placeErrand(e, ang, dist) {
+            if (e.rig) { try { scene.remove(e.rig); } catch (err) {} e.rig = null; }
             e.x = state.shipX + Math.cos(ang) * dist;
             e.z = state.shipZ + Math.sin(ang) * dist;
             const g = new THREE.Group();
@@ -20900,7 +20950,9 @@ function buildSantaSleigh() {
             mark.position.y = 9; g.add(mark);
             g.position.set(e.x, 0, e.z);
             scene.add(g);
-            e.rig = g; e.ring = ring; e.markMesh = mark;
+            const elab = makeTextSprite(e.key === 'dora' ? '📦 どら焼き便' : '🧰 工具箱便');
+            elab.position.y = 30; g.add(elab);
+            e.rig = g; e.ring = ring; e.markMesh = mark; e.pillar = pillar; e.ring2 = ring2; e.label = elab; e.baseShown = false;
             e.banterShown = {};
             e.done = false;
             e.active = true;
@@ -20914,11 +20966,27 @@ function buildSantaSleigh() {
             showToast('📦 お使いを2件受けた！ レーダーの印へ届けよう（ピンク＝どら焼き／青＝工具箱）');
         }
         function cleanupErrand(e) {
-            if (e.rig) { try { scene.remove(e.rig); } catch (err) {} e.rig = null; }
             e.active = false;
             e.drop = null;
+            if (e.pillar) e.pillar.material.opacity = 0.06;
+            if (e.ring) e.ring.material.color.setHex(0x64748b);
+            if (e.ring2) e.ring2.material.color.setHex(0x94a3b8);
+            if (e.label) e.label.setText('✔ ' + e.label2 + '（クリア済み）');
+            e.baseShown = true;
+            e.confirmArmed = true;
             updateCargoHud();
             try { maybePlayMapScene(); } catch (err) {}
+        }
+        function restartErrand(e) {
+            e.done = false;
+            if (e.pillar) e.pillar.material.opacity = 0.16;
+            if (e.ring) e.ring.material.color.setHex(e.ringColor);
+            if (e.ring2) e.ring2.material.color.setHex(e.ring2Color);
+            if (e.label) e.label.setText(e.key === 'dora' ? '📦 どら焼き便' : '🧰 工具箱便');
+            e.banterShown = {};
+            e.active = true;
+            updateCargoHud();
+            showToast('📦 ' + e.label2 + 'のお使いをもう一度受けた！');
         }
         function startErrandDrop(e) {
             const grp = new THREE.Group();
@@ -20992,13 +21060,29 @@ function buildSantaSleigh() {
             ring2.rotation.x = Math.PI / 2; ring2.position.y = 4.6; g.add(ring2);
             g.position.set(advState.x, 0, advState.z);
             scene.add(g);
-            advState.rig = g; advState.ring = ring;
+            const alab = makeTextSprite('🗺️ 浮遊島');
+            alab.position.y = 38; g.add(alab);
+            advState.rig = g; advState.ring = ring; advState.pillar = pillar; advState.label = alab; advState.baseShown = false; advState.confirmArmed = false;
             advState.banterShown = {};
             advState.active = true;
             showToast('🗺️ 大冒険開始！ 遠くの金の柱――浮遊島を目指そう');
         }
         function updateAdventure(dt, elapsed) {
             if (advState.ring) advState.ring.rotation.z = elapsed * 0.7;
+            if (advState.done && advState.baseShown) {
+                const dd = Math.hypot(state.shipX - advState.x, state.shipZ - advState.z);
+                if (dd > 45) advState.confirmArmed = true;
+                if (dd <= 20 && advState.confirmArmed && !storyDialogueState.open && !replayAsk.open) {
+                    advState.confirmArmed = false;
+                    askReplay('✔ 🗺️ 浮遊島（クリア済み）', () => {
+                        openStoryDialogue(ISLAND_LINES, () => {
+                            awardCoinsChunked(500, '浮遊島到達');
+                            showToast('🍋 クロノ・シトラスを発見！ 報酬 500G');
+                        }, { ground: true });
+                    }, null);
+                }
+                return;
+            }
             if (!advState.active) return;
             const d = Math.hypot(state.shipX - advState.x, state.shipZ - advState.z);
             if (!storyDialogueState.open && !banterState.active) {
@@ -21012,7 +21096,10 @@ function buildSantaSleigh() {
             if (d <= 20 && !storyDialogueState.open) {
                 advState.active = false;
                 advState.done = true;
-                if (advState.rig) { try { scene.remove(advState.rig); } catch (e) {} advState.rig = null; }
+                if (advState.pillar) advState.pillar.material.opacity = 0.07;
+                if (advState.label) advState.label.setText('✔ 浮遊島（クリア済み）');
+                advState.baseShown = true;
+                advState.confirmArmed = true;
                 openStoryDialogue(ISLAND_LINES, () => {
                     awardCoinsChunked(500, '浮遊島到達');
                     showToast('🍋 クロノ・シトラスを発見！ 報酬 500G（物語はつづく）');
@@ -21078,6 +21165,15 @@ function buildSantaSleigh() {
                 }
                 return;
             }
+            if (e.done && e.baseShown) {
+                const dd = Math.hypot(state.shipX - e.x, state.shipZ - e.z);
+                if (dd > 45) e.confirmArmed = true;
+                if (dd <= 20 && e.confirmArmed && !storyDialogueState.open && !replayAsk.open) {
+                    e.confirmArmed = false;
+                    askReplay('✔ ' + e.label2 + 'のお使い（クリア済み）', () => restartErrand(e), null);
+                }
+                return;
+            }
             if (!e.active) return;
             const d = Math.hypot(state.shipX - e.x, state.shipZ - e.z);
             if (!storyDialogueState.open && !banterState.active) {
@@ -21120,7 +21216,13 @@ function buildSantaSleigh() {
                 }
             }
             if (!diveState.armed && d > 45) diveState.armed = true;
-            if (diveState.armed && d <= 20 && !storyDialogueState.open && performance.now() > (diveState.cooldownUntil || 0)) startDiveEvent();
+            if (diveState.armed && d <= 20 && !storyDialogueState.open && performance.now() > (diveState.cooldownUntil || 0)) {
+                if (!diveState.clearedOnce) startDiveEvent();
+                else if (!replayAsk.open) {
+                    diveState.armed = false;
+                    askReplay('✔ 🪂 空駆けるダイブ（クリア済み）', () => startDiveEvent(), null);
+                }
+            }
             try { updateErrand(dt, elapsed); } catch (e) {}
             try { updateAdventure(dt, elapsed); } catch (e) {}
         }
@@ -21240,6 +21342,8 @@ function buildSantaSleigh() {
                 try { playActiveBgm(); } catch (e) {}
                 try {
                     const wasUnlocked = (typeof storyUnlockedChars === 'object') && !!storyUnlockedChars[DIVE_CH.yukamaro];
+                    diveState.clearedOnce = true;
+                    if (diveState.label) diveState.label.setText('✔ 空駆けるダイブ（クリア済み）');
                     openStoryDialogue(DIVE_GROUND_LINES, () => {
                         if (!wasUnlocked && typeof window.unlockStoryChars === 'function') {
                             window.unlockStoryChars([DIVE_CH.yukamaro, DIVE_CH.takamaro, DIVE_CH.miumaro]).then((ok) => {

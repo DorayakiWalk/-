@@ -4043,6 +4043,7 @@
             const list = Object.values(byId).filter(c => c.icon);
             list.sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name));
             characterIcons = list;
+            try { preloadCharFaces(); } catch (e) {}
             characterIcons.forEach(c => {
                 preloadBalloonFace(c.icon);
                 Object.values(c.faces).forEach(preloadBalloonFace);
@@ -20606,8 +20607,10 @@ function buildSantaSleigh() {
             row.style.cssText = 'display:flex;gap:8px;align-items:flex-start;';
             const img = document.createElement('img');
             img.alt = '';
+            img.dataset.cid = L.id;
+            img.dataset.emo = L.emo || 'default';
             img.style.cssText = 'width:40px;height:40px;border-radius:9999px;object-fit:cover;background:#1e293b;flex:none;border:2px solid rgba(255,255,255,.35);';
-            if (face) img.src = face; else img.style.visibility = 'hidden';
+            setFaceImg(img, L.id, L.emo);
             const wrap = document.createElement('div');
             wrap.style.cssText = 'flex:1;min-width:0;';
             const nm = document.createElement('div');
@@ -20620,11 +20623,37 @@ function buildSantaSleigh() {
             row.appendChild(img); row.appendChild(wrap);
             return row;
         }
+        function setFaceImg(img, id, emo) {
+            if (!img) return;
+            const face = (typeof getCharacterFace === 'function') ? getCharacterFace(id, emo) : null;
+            if (face) { if (img.getAttribute('src') !== face) img.src = face; img.style.visibility = 'visible'; }
+            else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
+        }
+        function preloadCharFaces() {
+            try {
+                (characterIcons || []).forEach(c => {
+                    const urls = [c.icon].concat(c.faces ? Object.values(c.faces) : []);
+                    urls.forEach(u => { if (u) { const im = new Image(); im.src = u; } });
+                });
+            } catch (e) {}
+        }
+        function refreshStoryFaces() {
+            if (!storyDialogueState.open && !banterState.active) return;
+            if (storyDialogueState.mode === 'chat') {
+                document.querySelectorAll('#story-chat img[data-cid]').forEach(im => {
+                    if (!im.getAttribute('src') || (im.complete && im.naturalWidth === 0)) setFaceImg(im, im.dataset.cid, im.dataset.emo);
+                });
+            } else {
+                const L = storyDialogueState.lines[storyDialogueState.idx];
+                const img = document.getElementById('story-box-face');
+                if (img && L && (!img.getAttribute('src') || (img.complete && img.naturalWidth === 0))) setFaceImg(img, L.id, L.emo);
+            }
+        }
+        setInterval(() => { try { refreshStoryFaces(); } catch (e) {} }, 700);
         function fillStoryBox(L, showHint) {
             const c = (typeof getCharacterIcon === 'function') ? getCharacterIcon(L.id) : null;
-            const face = (typeof getCharacterFace === 'function') ? getCharacterFace(L.id, L.emo) : null;
             const img = document.getElementById('story-box-face');
-            if (img) { if (face) { img.src = face; img.style.visibility = 'visible'; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; } }
+            setFaceImg(img, L.id, L.emo);
             const nm = document.getElementById('story-box-name');
             if (nm) { nm.textContent = c ? c.name : (L.name || '???'); nm.style.background = (c && c.color) ? c.color : '#f59e0b'; }
             const tx = document.getElementById('story-box-text');

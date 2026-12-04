@@ -20764,7 +20764,7 @@ function buildSantaSleigh() {
             dlab.position.y = 36; g.add(dlab);
             diveState.label = dlab;
             diveState.rig = g; diveState.ring = ring;
-            const dic = makePillarIcon(g, 'image/ep18_icon_yukamaro.png'); diveState.icon = dic.icon; diveState.sparks = dic.sparks;
+            const dic = makePillarIcon(g, 'image/ep18_icon_yukamaro.png'); diveState.icon = dic.icon; diveState.sparks = dic.sparks; diveState.vanishing = false; diveState.burst = null;
             diveState.placed = true; diveState.placedAt = performance.now();
         }
         // 🎬 アニメ連動イベント：アイコン＋表情つき会話シーン（前半サイドストーリー／後段みうまろ）
@@ -21166,7 +21166,7 @@ function buildSantaSleigh() {
             const elab = makeTextSprite(e.key === 'dora' ? '📦 どら焼き便' : '🧰 工具箱便');
             elab.position.y = 30; g.add(elab);
             e.rig = g; e.ring = ring; e.markMesh = mark; e.pillar = pillar; e.ring2 = ring2; e.labelSprite = elab; e.baseShown = false;
-            const eic = makePillarIcon(g, e.key === 'dora' ? 'image/ep18_icon_grandpa.png' : 'image/ep18_icon_carpenter.png'); e.icon = eic.icon; e.sparks = eic.sparks;
+            const eic = makePillarIcon(g, e.key === 'dora' ? 'image/ep18_icon_grandpa.png' : 'image/ep18_icon_carpenter.png'); e.icon = eic.icon; e.sparks = eic.sparks; e.vanishing = false; e.burst = null;
             e.banterShown = {};
             e.done = false;
             e.active = true;
@@ -21204,6 +21204,7 @@ function buildSantaSleigh() {
         }
         function startErrandDrop(e) {
             window.__storyFreeze = true;
+            vanishPillarIcon(e);
             const grp = new THREE.Group();
             if (e.key === 'dora') {
                 const dora = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 2.0, 18), new THREE.MeshBasicMaterial({ color: 0xc47b3a }));
@@ -21857,6 +21858,45 @@ function buildSantaSleigh() {
             updateOneErrand(errandDora, dt, elapsed);
             updateOneErrand(errandTools, dt, elapsed);
         }
+        // ✨ 星屑テクスチャ（共有キャッシュ）
+        let __sparkTex = null;
+        function getSparkTexture() {
+            if (__sparkTex) return __sparkTex;
+            const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+            const cx = cv.getContext('2d');
+            const grd = cx.createRadialGradient(32, 32, 2, 32, 32, 30);
+            grd.addColorStop(0, 'rgba(255,240,190,1)'); grd.addColorStop(0.35, 'rgba(250,204,21,.85)'); grd.addColorStop(1, 'rgba(250,204,21,0)');
+            cx.fillStyle = grd;
+            cx.beginPath();
+            cx.moveTo(32, 2); cx.quadraticCurveTo(36, 26, 62, 32); cx.quadraticCurveTo(36, 38, 32, 62); cx.quadraticCurveTo(28, 38, 2, 32); cx.quadraticCurveTo(28, 26, 32, 2);
+            cx.fill();
+            __sparkTex = new THREE.CanvasTexture(cv);
+            return __sparkTex;
+        }
+        // ✨ アイコンの消え方：触れた瞬間にパッと消えず、輝きながら光の粒子を舞わせてゆっくり消える（ユーザー指定 2026-12-05）
+        function vanishPillarIcon(holder) {
+            if (!holder || !holder.icon || holder.vanishing) return;
+            holder.vanishing = true;
+            holder.vanishStart = performance.now();
+            try {
+                const g = holder.icon.parent;
+                if (g) {
+                    const N = 22, pos = new Float32Array(N * 3), base = new Float32Array(N * 3), vel = [];
+                    for (let i = 0; i < N; i++) {
+                        const bx = (Math.random() - 0.5) * 10, by = 82 + (Math.random() - 0.5) * 10, bz = (Math.random() - 0.5) * 10;
+                        base[i * 3] = bx; base[i * 3 + 1] = by; base[i * 3 + 2] = bz;
+                        pos[i * 3] = bx; pos[i * 3 + 1] = by; pos[i * 3 + 2] = bz;
+                        vel.push({ x: (Math.random() - 0.5) * 7, y: 3.5 + Math.random() * 6.5, z: (Math.random() - 0.5) * 7 });
+                    }
+                    const sg = new THREE.BufferGeometry();
+                    sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+                    const pts = new THREE.Points(sg, new THREE.PointsMaterial({ size: 5, map: getSparkTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xfff3c4 }));
+                    pts.frustumCulled = false;
+                    g.add(pts);
+                    holder.burst = { points: pts, vel, base, start: performance.now() };
+                }
+            } catch (e) {}
+        }
         // 🖼️ 柱アイコン共通部品：船と同じ高さ(y=82)に両面の絵を浮かべ、周囲に金の星屑を回す（入口アイコンと同仕様・ユーザー指定 2026-12-05）
         function makePillarIcon(g, url) {
             const out = { icon: null, sparks: null };
@@ -21868,15 +21908,7 @@ function buildSantaSleigh() {
                 out.icon = icon;
             } catch (e) {}
             try {
-                const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
-                const cx = cv.getContext('2d');
-                const grd = cx.createRadialGradient(32, 32, 2, 32, 32, 30);
-                grd.addColorStop(0, 'rgba(255,240,190,1)'); grd.addColorStop(0.35, 'rgba(250,204,21,.85)'); grd.addColorStop(1, 'rgba(250,204,21,0)');
-                cx.fillStyle = grd;
-                cx.beginPath();
-                cx.moveTo(32, 2); cx.quadraticCurveTo(36, 26, 62, 32); cx.quadraticCurveTo(36, 38, 32, 62); cx.quadraticCurveTo(28, 38, 2, 32); cx.quadraticCurveTo(28, 26, 32, 2);
-                cx.fill();
-                const stex = new THREE.CanvasTexture(cv);
+                const stex = getSparkTexture();
                 const N = 26, pos = new Float32Array(N * 3);
                 for (let i = 0; i < N; i++) {
                     const a = (i / N) * Math.PI * 2 + Math.random() * 0.5;
@@ -21894,9 +21926,42 @@ function buildSantaSleigh() {
             return out;
         }
         function tickPillarIcon(holder, elapsed) {
-            if (!holder) return;
-            if (holder.icon) { holder.icon.rotation.y = elapsed * 0.5; holder.icon.position.y = 82 + Math.sin(elapsed * 1.2) * 1.6; }
+            if (!holder) return false;
             if (holder.sparks) { holder.sparks.rotation.y = elapsed * 0.25; holder.sparks.material.opacity = 0.7 + Math.sin(elapsed * 2.3) * 0.3; }
+            if (!holder.icon) return false;
+            if (!holder.vanishing) {
+                holder.icon.rotation.y = elapsed * 0.5;
+                holder.icon.position.y = 82 + Math.sin(elapsed * 1.2) * 1.6;
+                return false;
+            }
+            // 消滅中：輝きを増しながら少し大きくなって昇り、粒子を舞わせて1.6秒で消える。完了したら true
+            const p = Math.min(1, (performance.now() - holder.vanishStart) / 1600);
+            const ic = holder.icon;
+            ic.rotation.y = elapsed * 0.5;
+            ic.position.y = 82 + p * 3;
+            const s = 1 + p * 0.5; ic.scale.set(s, s, 1);
+            ic.material.opacity = 1 - p;
+            ic.material.color.setRGB(1 + p * 2, 1 + p * 2, 1 + p * 1.6);
+            if (holder.sparks) holder.sparks.material.opacity = (1 - p) * 0.9;
+            if (holder.burst) {
+                const bp = holder.burst, age = (performance.now() - bp.start) / 1000;
+                const arr = bp.points.geometry.attributes.position.array;
+                for (let i = 0; i < bp.vel.length; i++) {
+                    const v = bp.vel[i];
+                    arr[i * 3] = bp.base[i * 3] + v.x * age + Math.sin(age * 3 + i) * 0.6;
+                    arr[i * 3 + 1] = bp.base[i * 3 + 1] + v.y * age + age * age * 2.2;
+                    arr[i * 3 + 2] = bp.base[i * 3 + 2] + v.z * age + Math.cos(age * 2.6 + i) * 0.6;
+                }
+                bp.points.geometry.attributes.position.needsUpdate = true;
+                bp.points.material.opacity = Math.max(0, 1 - p);
+            }
+            if (p >= 1) {
+                ic.visible = false;
+                if (holder.burst) { try { if (holder.icon.parent) holder.icon.parent.remove(holder.burst.points); } catch (e) {} holder.burst = null; }
+                holder.vanishing = false;
+                return true;
+            }
+            return false;
         }
         // 🎬 第18話イベント開放ゲート：管理者設定ONの時だけ聖域近くに光の柱が出現する。
         // 柱に近づくとYouTubeへ案内 → 動画最後のQRで限定カード入手 → カード所持で柱から入場（ユーザー設計 2026-12-04）
@@ -21950,7 +22015,7 @@ function buildSantaSleigh() {
                 sGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
                 const sparks = new THREE.Points(sGeo, new THREE.PointsMaterial({ size: 3.4, map: sparkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffe9a8 }));
                 g.add(sparks);
-                ep18State.sparks = sparks;
+                ep18State.sparks = sparks; ep18State.vanishing = false; ep18State.burst = null;
             } catch (e) {}
             ep18State.label = lab; ep18State.rig = g; ep18State.ring = ring; ep18State.placed = true;
         }
@@ -21958,6 +22023,7 @@ function buildSantaSleigh() {
             if (ep18State.rig) { try { scene.remove(ep18State.rig); } catch (e) {} ep18State.rig = null; }
             ep18State.icon = null;
             ep18State.sparks = null;
+            ep18State.vanishing = false; ep18State.burst = null;
             ep18State.placed = false;
         }
         function askEp18Youtube() {
@@ -22052,7 +22118,7 @@ function buildSantaSleigh() {
                 if (ep18HasCard()) {
                     ep18State.entered = true;
                     ep18State.finished = false;
-                    removeEp18Pillar();
+                    vanishPillarIcon(ep18State); // 入口アイコンは輝いてゆっくり消える（柱本体は消滅完了時に片付ける）
                     window.__storyMode = true; // イベント中は通常機能OFF
                     despawnAccidentsForStory();
                     showToast('🎬 限定ミッション入場！');
@@ -22071,6 +22137,7 @@ function buildSantaSleigh() {
         function updateDiveEvent(dt, elapsed) {
             if (!state.gameStarted || tutorialActive) return;
             if (!ep18State.entered) { updateEp18Gate(dt, elapsed); return; } // 入場前はゲートだけ（物語は始まらない）
+            if (ep18State.rig) { if (tickPillarIcon(ep18State, elapsed)) removeEp18Pillar(); } // 入口アイコンの消滅演出が終わったら柱を片付ける
             if (!diveState.placed) {
                 placeDivePoint();
                 if (!diveState.announced) {
@@ -22294,6 +22361,7 @@ function buildSantaSleigh() {
         function startDiveEvent() {
             if (storyDialogueState.open) closeStoryDialogue();
             diveState.open = true; diveState.armed = false; diveState.phase = 'cine-in'; diveState.result = null;
+            vanishPillarIcon(diveState);
             playDiveClip(DIVE_CLIP_BEFORE, (noClip) => {
                 if (noClip) {
                     // 仮アニメ未配置：テキスト演出で代替

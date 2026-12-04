@@ -98,10 +98,11 @@
   </section>
 
   <!-- ===== クリア演出 ===== -->
-  <div id="clip-overlay" class="fixed inset-0 z-[80] hidden items-center justify-center bg-black">
+  <div id="clip-overlay" class="fixed inset-0 z-[80] hidden items-center justify-center bg-black" style="transition:opacity .45s ease;opacity:0">
     <video id="clip-video" class="w-full h-full object-contain" playsinline preload="auto"></video>
     <div class="absolute bottom-5 inset-x-0 text-center text-[11px] text-white/75" style="text-shadow:0 1px 6px rgba(0,0,0,.9)">タップでスキップ</div>
   </div>
+  <audio id="bgm" src="audio/SORA.mp3" loop preload="auto"></audio>
   <div id="clear-fx" class="hidden fixed inset-0 z-50 flex items-center justify-center pointer-events-none">
     <div class="stamp text-center">
       <div class="text-6xl">💮</div>
@@ -113,13 +114,13 @@
 </div>
 <script>
 const ROOMS = {
-  bridge: { name:'ブリッジ', icon:'🧭', bg:'image/bridge_night.jpg', bgFallback:'image/Deck.jpg', clip:'image/intro_bridge.mp4', filter:'', speaker:'みうまろ', color:'#7dd3fc', char:'miumaro',
-    intro:'見張り台から見る星空、きれい……。ねえ、星読みの練習をしよう？ キラッと強く瞬く金色の「目印の星」を、3回見つけて',
+  bridge: { name:'ブリッジ', icon:'🧭', bg:'image/bridge_view.jpg', bgFallback:'image/bridge_night.jpg', clip:'image/intro_bridge.mp4', filter:'', speaker:'みうまろ', color:'#7dd3fc', char:'miumaro',
+    intro:'ブリッジから見る夜の街と星空、きれい……。ねえ、星読みの練習をしよう？ キラッと強く瞬く金色の「目印の星」を、3回見つけて',
     clear:'やった、全部見つけた！ これで夜の航路もばっちりだね' },
   saloon: { name:'談話室', icon:'🧸', bg:'image/cafe_night.jpg', bgFallback:'image/Inside.png', clip:'image/intro_saloon.mp4', filter:'', speaker:'さくらこちゃん', color:'#f9a8d4', char:'sakurako',
     intro:'……クマさん、ならべたの。おそろい、さがして……？ めくって、同じクマさんをそろえて',
     clear:'……！ ぜんぶ、おそろい……ふわふわ……ありがとう' },
-  engine: { name:'機関室', icon:'⚙️', bg:'image/engine_night.jpg', bgFallback:'image/Inside.png', clip:'image/intro_engine.mp4', filter:'', speaker:'ひまり', color:'#fcd34d', char:'himari',
+  engine: { name:'機関室', icon:'⚙️', bg:'image/engine_room.jpg', bgFallback:'image/Inside.png', clip:'image/intro_engine.mp4', filter:'', speaker:'ひまり', color:'#fcd34d', char:'himari',
     intro:'機関の調律を手伝ってちょうだい。針が緑の帯を通る瞬間に「止める」を押すの。3つの計器、全部そろえて',
     clear:'ピッタリですわ……！ 機関の唸りが、歌みたいに整いましたわ' }
 };
@@ -172,18 +173,25 @@ function enterRoom(key){
   showView('view-room');
 }
 const introSeen = {};
-function playClip(src, onDone){
+function setBgmVolume(vol){ const b = document.getElementById('bgm'); if (b) b.volume = vol; }
+function playClip(src, onDone, opts){
+  const withAudio = !!(opts && opts.audio);
   const ov = document.getElementById('clip-overlay'), v = document.getElementById('clip-video');
   let done = false;
-  const finish = ()=>{ if (done) return; done = true; try { v.pause(); } catch(e){} ov.classList.add('hidden'); ov.classList.remove('flex'); v.removeAttribute('src'); try { v.load(); } catch(e){} if (onDone) onDone(); };
+  const finish = ()=>{ if (done) return; done = true; setBgmVolume(0.45);
+    ov.style.opacity = '0';
+    setTimeout(()=>{ try { v.pause(); } catch(e){} ov.classList.add('hidden'); ov.classList.remove('flex'); v.removeAttribute('src'); try { v.load(); } catch(e){} if (onDone) onDone(); }, 480); };
   ov.classList.remove('hidden'); ov.classList.add('flex');
-  v.src = src; v.muted = false;
+  ov.style.opacity = '0';
+  requestAnimationFrame(()=>{ requestAnimationFrame(()=>{ ov.style.opacity = '1'; }); });
+  v.src = src; v.muted = !withAudio;
+  if (withAudio) setBgmVolume(0.15);
   v.onended = finish; v.onerror = finish; ov.onclick = finish;
-  const p = v.play(); if (p && p.catch) p.catch(()=>{ v.muted = true; const p2 = v.play(); if (p2 && p2.catch) p2.catch(()=>finish()); });
+  const p = v.play(); if (p && p.catch) p.catch(()=>{ if (withAudio){ v.muted = true; const p2 = v.play(); if (p2 && p2.catch) p2.catch(()=>finish()); } else finish(); });
   setTimeout(()=>{ if (!done && v.readyState === 0) finish(); }, 4500);
 }
 function enterRoomGate(key){
-  if (!introSeen[key] && ROOMS[key].clip){ introSeen[key] = true; playClip(ROOMS[key].clip, ()=>enterRoom(key)); }
+  if (!introSeen[key] && ROOMS[key].clip){ introSeen[key] = true; playClip(ROOMS[key].clip, ()=>enterRoom(key), { audio: key === 'saloon' }); }
   else enterRoom(key);
 }
 function exitToMap(){ if (gameCleanup){ gameCleanup(); gameCleanup = null; } if (typeof window.__shipCamHome === 'function') window.__shipCamHome(); renderMap(); showView('view-map');
@@ -420,6 +428,8 @@ async function loadCharFaces(){
 }
 nextMapTalk();
 try { if (!sessionStorage.getItem('ship_interior_opening_seen')){ sessionStorage.setItem('ship_interior_opening_seen', '1'); playClip('image/intro_boarding.mp4', null); } } catch(e){}
+const bgmEl = document.getElementById('bgm');
+if (bgmEl){ bgmEl.volume = 0.45; const tryBgm = ()=>{ const bp = bgmEl.play(); if (bp && bp.catch) bp.catch(()=>{}); }; tryBgm(); window.addEventListener('pointerdown', tryBgm, { once:true }); }
 loadCharFaces();
 </script>
 

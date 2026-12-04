@@ -159,7 +159,7 @@ let curRoom = null, gameCleanup = null;
 
 function saveClears(){ try { localStorage.setItem('ship_interior_clears_v1', JSON.stringify(clears)); } catch(e){} }
 function showView(id){ document.querySelectorAll('.view').forEach(v=>v.classList.remove('on')); document.getElementById(id).classList.add('on'); }
-function roomDesc(k){ return k==='bridge' ? '望遠鏡で目印の星を3回見つける' : (k==='saloon' ? 'クマの神経衰弱（4組そろえる）' : '針を緑の帯で止める ×3'); }
+function roomDesc(k){ return k==='bridge' ? '望遠鏡で目印の星を3回見つける' : (k==='saloon' ? 'クマの神経衰弱（4組＋6組）' : '針を緑の帯で止める ×3'); }
 function renderMap(){
   const chips = document.getElementById('room-chips');
   if (chips){ chips.innerHTML = '';
@@ -571,27 +571,132 @@ function startStars(){
 function startMemory(){
   const stage = document.getElementById('room-stage');
   const r = ROOMS.saloon;
-  const faces = ['🧸🎀','🧸🎩','🧸🌸','🧸⭐'];
-  const deck = [...faces, ...faces];
-  for (let i = deck.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); const t = deck[i]; deck[i] = deck[j]; deck[j] = t; }
-  let open = [], matched = 0, lock = false, alive = true;
+  let alive = true;
+  /* 効果音 */
+  let AC = null;
+  function ac(){ if (!AC){ try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){} } if (AC && AC.state === 'suspended') AC.resume(); return AC; }
+  function tone(f0, f1, dur, type, vol, delay){
+    const c = ac(); if (!c) return; const t = c.currentTime + (delay || 0);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function se(kind){
+    if (kind === 'flip'){ tone(660, 880, 0.07, 'sine', 0.07); }
+    else if (kind === 'match'){ tone(1046, 1046, 0.12, 'sine', 0.12); tone(1318, 1318, 0.16, 'sine', 0.10, 0.07); tone(1568, 1568, 0.2, 'sine', 0.07, 0.14); }
+    else if (kind === 'combo'){ [880, 1108, 1318, 1760].forEach((f, i)=>tone(f, f, 0.12, 'triangle', 0.10, i * 0.06)); }
+    else if (kind === 'miss'){ tone(220, 196, 0.14, 'triangle', 0.06); }
+    else if (kind === 'round'){ [523, 659, 784, 1046].forEach((f, i)=>tone(f, f, 0.16, 'triangle', 0.11, i * 0.08)); }
+    else if (kind === 'fanfare'){ [523, 659, 784, 1046, 1318].forEach((f, i)=>tone(f, f, 0.2, 'triangle', 0.12, i * 0.09)); tone(1568, 1568, 0.34, 'sine', 0.08, 0.48); }
+  }
+  const FACES = [
+    { e:'🧸🎀', bg:'radial-gradient(circle at 35% 30%, #fdf2f8, #fbcfe8 75%)' },
+    { e:'🧸🎩', bg:'radial-gradient(circle at 35% 30%, #eef2ff, #c7d2fe 75%)' },
+    { e:'🧸🌸', bg:'radial-gradient(circle at 35% 30%, #fff1f2, #fecdd3 75%)' },
+    { e:'🧸⭐', bg:'radial-gradient(circle at 35% 30%, #fefce8, #fde68a 75%)' },
+    { e:'🧸👒', bg:'radial-gradient(circle at 35% 30%, #ecfdf5, #a7f3d0 75%)' },
+    { e:'🧸🎁', bg:'radial-gradient(circle at 35% 30%, #f5f3ff, #ddd6fe 75%)' }
+  ];
   const wrap = document.createElement('div');
-  wrap.className = 'absolute inset-x-0 top-[15%] mx-auto w-[86%] max-w-xs grid grid-cols-4 gap-2';
-  deck.forEach((f)=>{
-    const c = document.createElement('div'); c.className = 'card3d aspect-square';
-    c.innerHTML = '<div class="card-inner"><div class="card-face glass text-2xl">🧸</div><div class="card-face card-back text-[1.3rem]" style="background:rgba(249,168,212,.22);border:1px solid rgba(255,255,255,.25)">' + f + '</div></div>';
-    c.addEventListener('click', ()=>{
-      if (!alive || lock || c.classList.contains('open')) return;
-      c.classList.add('open'); open.push({ c, f });
-      if (open.length === 2){
-        if (open[0].f === open[1].f){ matched++; open = []; setLine(r.speaker, r.color, '……！ おそろい……（' + matched + ' / 4）'); if (matched >= 4){ alive = false; setTimeout(()=>roomCleared('saloon'), 500); } }
-        else { lock = true; const o = open; open = []; setTimeout(()=>{ o.forEach(x=>x.c.classList.remove('open')); lock = false; }, 780); }
-      }
-    });
-    wrap.appendChild(c);
-  });
+  wrap.className = 'absolute inset-x-0 top-[13%] mx-auto w-[86%] max-w-xs';
+  wrap.innerHTML =
+    '<div class="flex items-center justify-between mb-2 px-0.5">'
+    + '<span id="mm-count" class="text-[10px] font-bold text-pink-100 px-2 py-1 rounded-full" style="background:rgba(190,24,93,.35);border:1px solid rgba(249,168,212,.4)">そろえた 0 / 4</span>'
+    + '<span id="mm-round" class="text-[10px] font-bold text-pink-100/85">1回目</span>'
+    + '<span id="mm-combo" class="text-[10px] font-bold text-amber-200 px-2 py-1 rounded-full" style="background:rgba(217,119,6,.3);border:1px solid rgba(252,211,77,.45);opacity:0;transition:opacity .25s">✨ 0れんぞく</span>'
+    + '</div>'
+    + '<div id="mm-grid" class="relative grid grid-cols-4 gap-2"></div>';
   stage.appendChild(wrap);
-  setLine(r.speaker, r.color, 'カードを2枚めくって、同じクマさんをそろえて……');
+  const grid = wrap.querySelector('#mm-grid'), countEl = wrap.querySelector('#mm-count'), roundEl = wrap.querySelector('#mm-round'), comboEl = wrap.querySelector('#mm-combo');
+  let round = 0, open = [], matched = 0, combo = 0, lock = true, missN = 0, matchVar = 0;
+  const MATCH_LINES = ['おそろい……！', 'あった……！ かわいい……', 'ぴったり……！'];
+  function sparkleOn(el){
+    const wr = wrap.getBoundingClientRect(), er = el.getBoundingClientRect();
+    const cx = er.left + er.width / 2 - wr.left, cy = er.top + er.height / 2 - wr.top;
+    for (let i = 0; i < 7; i++){
+      const sp = document.createElement('div'); sp.textContent = '✦';
+      sp.style.cssText = 'position:absolute;z-index:30;pointer-events:none;color:#f9a8d4;font-size:' + (9 + Math.random() * 8) + 'px;left:' + cx + 'px;top:' + cy + 'px;transform:translate(-50%,-50%);text-shadow:0 0 8px #ec4899';
+      wrap.appendChild(sp);
+      const ang = Math.random() * Math.PI * 2, dist = 24 + Math.random() * 34;
+      sp.animate([{ transform:'translate(-50%,-50%) scale(.6)', opacity:1 }, { transform:'translate(calc(-50% + ' + (Math.cos(ang) * dist) + 'px), calc(-50% + ' + (Math.sin(ang) * dist) + 'px)) scale(1.1)', opacity:0 }], { duration:480 + Math.random() * 260, easing:'ease-out' }).onfinish = ()=>sp.remove();
+    }
+  }
+  function setCombo(){
+    if (combo >= 2){ comboEl.textContent = '✨ ' + combo + 'れんぞく'; comboEl.style.opacity = '1'; comboEl.animate([{ transform:'scale(1)' }, { transform:'scale(1.18)' }, { transform:'scale(1)' }], { duration:260, easing:'ease-out' }); }
+    else comboEl.style.opacity = '0';
+  }
+  function buildRound(){
+    const pairs = round === 0 ? 4 : 6;
+    const faces = FACES.slice(0, pairs);
+    const deck = [...faces, ...faces];
+    for (let i = deck.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); const t = deck[i]; deck[i] = deck[j]; deck[j] = t; }
+    open = []; matched = 0; combo = 0; missN = 0; lock = true;
+    countEl.textContent = 'そろえた 0 / ' + pairs;
+    roundEl.textContent = (round + 1) + '回目';
+    comboEl.style.opacity = '0';
+    grid.innerHTML = '';
+    deck.forEach((f)=>{
+      const c = document.createElement('div'); c.className = 'card3d aspect-square';
+      c.innerHTML = '<div class="card-inner">'
+        + '<div class="card-face" style="background:radial-gradient(circle at 32% 28%, #9d2c5c, #6d1139 78%);border:1px solid rgba(252,211,77,.55);box-shadow:inset 0 0 0 3px rgba(109,17,57,.9), inset 0 0 18px rgba(0,0,0,.45)"><span style="display:flex;align-items:center;justify-content:center;width:62%;height:62%;border-radius:9999px;background:radial-gradient(circle at 35% 30%, #fdf6e3, #e9cf8f 80%);border:2px solid rgba(180,130,40,.75);font-size:1.35rem;box-shadow:0 2px 6px rgba(0,0,0,.4)">🧸</span></div>'
+        + '<div class="card-face card-back" style="background:' + f.bg + ';border:1px solid rgba(255,255,255,.65);font-size:1.45rem">' + f.e + '</div>'
+        + '</div>';
+      c.addEventListener('click', ()=>{
+        if (!alive || lock || c.classList.contains('open')) return;
+        ac();
+        c.classList.add('open'); se('flip'); open.push({ c, f });
+        if (open.length < 2) return;
+        const a = open[0], b = open[1]; open = [];
+        if (a.f === b.f){
+          matched++; combo++;
+          [a.c, b.c].forEach((el2)=>{
+            el2.style.boxShadow = '0 0 14px rgba(244,114,182,.55)';
+            el2.style.borderRadius = '1rem';
+            el2.animate([{ transform:'scale(1)' }, { transform:'scale(1.09)' }, { transform:'scale(1)' }], { duration:340, easing:'ease-out' });
+            sparkleOn(el2);
+          });
+          countEl.textContent = 'そろえた ' + matched + ' / ' + pairs;
+          setCombo();
+          if (combo >= 2){ se('combo'); setLine(r.speaker, r.color, combo >= 3 ? 'す、すごい……！ れんぞくで覚えてる……' : 'れんぞく……！ その調子……'); }
+          else { se('match'); setLine(r.speaker, r.color, MATCH_LINES[matchVar++ % MATCH_LINES.length]); }
+          if (matched >= pairs){
+            lock = true;
+            if (round === 0){
+              se('round');
+              setLine(r.speaker, r.color, '全部そろった……！ でも、もう一回。今度は6組、できる……？');
+              setTimeout(()=>{ if (!alive) return; round = 1; buildRound(); peek(); }, 1500);
+            } else {
+              se('fanfare');
+              setLine(r.speaker, r.color, '全部……！ クマさんたち、みんな見つけてもらえた……ありがとう');
+              setTimeout(()=>{ if (alive){ alive = false; roomCleared('saloon'); } }, 1300);
+            }
+          }
+        } else {
+          combo = 0; setCombo(); missN++;
+          se('miss');
+          if (missN % 2 === 1) setLine(r.speaker, r.color, missN % 4 === 1 ? 'ちがうみたい……' : 'うーん、そっちじゃなかった……');
+          lock = true;
+          setTimeout(()=>{ a.c.classList.remove('open'); b.c.classList.remove('open'); if (alive) lock = false; }, 800);
+        }
+      });
+      grid.appendChild(c);
+    });
+  }
+  function peek(){
+    lock = true;
+    setLine(r.speaker, r.color, round === 0 ? 'さいしょに、ぜんぶ見せるね。クマさんの場所、覚えてて' : '今度も最初に見せるね。6組、覚えられる……？');
+    const cards = grid.querySelectorAll('.card3d');
+    setTimeout(()=>{ if (!alive) return; cards.forEach(c=>c.classList.add('open')); se('flip'); }, 380);
+    setTimeout(()=>{
+      if (!alive) return;
+      cards.forEach(c=>c.classList.remove('open'));
+      lock = false;
+      setLine(r.speaker, r.color, 'さあ、同じクマさん同士を合わせてみて');
+    }, 380 + (round === 0 ? 1500 : 1900));
+  }
+  buildRound(); peek();
   gameCleanup = ()=>{ alive = false; stage.innerHTML = ''; };
 }
 

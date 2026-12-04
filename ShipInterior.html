@@ -105,6 +105,7 @@
     <video id="clip-video" class="w-full h-full object-cover" playsinline preload="auto"></video>
     <div class="absolute bottom-5 inset-x-0 text-center text-[11px] text-white/75" style="text-shadow:0 1px 6px rgba(0,0,0,.9)">タップでスキップ</div>
   </div>
+  <div id="fade-veil" class="fixed inset-0 z-[70] pointer-events-none" style="background:#05081a;opacity:0;transition:opacity .38s ease"></div>
   <audio id="bgm" src="audio/SORA.mp3" loop preload="auto"></audio>
   <div id="clear-fx" class="hidden fixed inset-0 z-50 flex items-center justify-center pointer-events-none">
     <div class="stamp text-center">
@@ -128,6 +129,13 @@ const ROOMS = {
     clear:'ピッタリですわ……！ 機関の唸りが、歌みたいに整いましたわ' }
 };
 let clears = {}; try { clears = JSON.parse(localStorage.getItem('ship_interior_clears_v1') || '{}'); } catch(e) { clears = {}; }
+const bgReady = {};
+Object.values(ROOMS).forEach(r=>{ [r.bg, r.bgFallback].forEach(u=>{ if (!u) return; const im = new Image(); im.onload = ()=>{ bgReady[u] = true; }; im.src = u; }); });
+function veilTo(fn){
+  const v = document.getElementById('fade-veil');
+  v.style.opacity = '1';
+  setTimeout(()=>{ fn(); setTimeout(()=>{ v.style.opacity = '0'; }, 60); }, 390);
+}
 let curRoom = null, gameCleanup = null;
 
 function saveClears(){ try { localStorage.setItem('ship_interior_clears_v1', JSON.stringify(clears)); } catch(e){} }
@@ -165,10 +173,14 @@ function enterRoom(key){
   curRoom = key; const r = ROOMS[key];
   const bg = document.getElementById('room-bg');
   bg.style.filter = r.filter || '';
-  const probe = new Image();
-  probe.onload = ()=>{ bg.style.backgroundImage = 'url(' + r.bg + ')'; };
-  probe.onerror = ()=>{ bg.style.backgroundImage = 'url(' + (r.bgFallback || r.bg) + ')'; if (r.bgFallback === 'image/Inside.png' && key === 'engine') bg.style.filter = 'brightness(.5) sepia(.55) hue-rotate(-18deg)'; };
-  probe.src = r.bg;
+  if (bgReady[r.bg]) bg.style.backgroundImage = 'url(' + r.bg + ')';
+  else if (r.bgFallback && bgReady[r.bgFallback]){ bg.style.backgroundImage = 'url(' + r.bgFallback + ')'; if (r.bgFallback === 'image/Inside.png' && key === 'engine') bg.style.filter = 'brightness(.5) sepia(.55) hue-rotate(-18deg)'; }
+  else {
+    const probe = new Image();
+    probe.onload = ()=>{ bg.style.backgroundImage = 'url(' + r.bg + ')'; };
+    probe.onerror = ()=>{ bg.style.backgroundImage = 'url(' + (r.bgFallback || r.bg) + ')'; if (r.bgFallback === 'image/Inside.png' && key === 'engine') bg.style.filter = 'brightness(.5) sepia(.55) hue-rotate(-18deg)'; };
+    probe.src = r.bg;
+  }
   document.getElementById('room-title').textContent = r.icon + ' ' + r.name;
   document.getElementById('room-stage').innerHTML = '';
   setLine(r.speaker, r.color, clears[key] ? r.intro + '（クリア済み。また遊べるよ）' : r.intro);
@@ -195,10 +207,10 @@ function playClip(src, onDone, opts){
 }
 function enterRoomGate(key){
   if (!introSeen[key] && ROOMS[key].clip){ introSeen[key] = true; playClip(ROOMS[key].clip, ()=>enterRoom(key), { audio: key === 'saloon' }); }
-  else enterRoom(key);
+  else veilTo(()=>enterRoom(key));
 }
-function exitToMap(){ if (gameCleanup){ gameCleanup(); gameCleanup = null; } if (typeof window.__shipCamHome === 'function') window.__shipCamHome(); renderMap(); showView('view-map');
-  if (pendingMapTalk){ mapTalk.cur = pendingMapTalk; pendingMapTalk = null; renderMapTalk(); } }
+function exitToMap(){ veilTo(()=>{ if (gameCleanup){ gameCleanup(); gameCleanup = null; } if (typeof window.__shipCamHome === 'function') window.__shipCamHome(); renderMap(); showView('view-map');
+  if (pendingMapTalk){ mapTalk.cur = pendingMapTalk; pendingMapTalk = null; renderMapTalk(); } }); }
 document.getElementById('btn-tomap').addEventListener('click', exitToMap);
 function postToParent(type, data){ try { if (window.parent && window.parent !== window) window.parent.postMessage(Object.assign({ type:type, source:'ship-interior' }, data || {}), '*'); } catch(e){} }
 document.getElementById('btn-close').addEventListener('click', ()=>{ postToParent('shipInteriorClose', {}); if (!(window.parent && window.parent !== window)) history.back(); });

@@ -117,7 +117,7 @@
 <script>
 const ROOMS = {
   bridge: { name:'デッキ', icon:'🧭', bg:'image/bridge_view.jpg', bgFallback:'image/bridge_night.jpg', clip:'image/intro_bridge.mp4', filter:'', speaker:'みうまろ', color:'#7dd3fc', char:'miumaro',
-    intro:'デッキから見る夜の街と星空、きれい……。ねえ、星読みの練習をしよう？ キラッと強く瞬く金色の「目印の星」を、3回見つけて',
+    intro:'デッキから見る夜の街と星空、きれい……。ねえ、望遠鏡で星読みの練習をしよう？ ピントを合わせて、金色の「目印の星」を3回見つけて',
     clear:'やった、全部見つけた！ これで夜の航路もばっちりだね' },
   saloon: { name:'談話室', icon:'🧸', bg:'image/cafe_night.jpg', bgFallback:'image/Inside.png', clip:'image/intro_saloon.mp4', filter:'', speaker:'さくらこちゃん', color:'#f9a8d4', char:'sakurako',
     intro:'……クマさん、ならべたの。おそろい、さがして……？ めくって、同じクマさんをそろえて',
@@ -131,7 +131,7 @@ let curRoom = null, gameCleanup = null;
 
 function saveClears(){ try { localStorage.setItem('ship_interior_clears_v1', JSON.stringify(clears)); } catch(e){} }
 function showView(id){ document.querySelectorAll('.view').forEach(v=>v.classList.remove('on')); document.getElementById(id).classList.add('on'); }
-function roomDesc(k){ return k==='bridge' ? '目印の星を3回見つける' : (k==='saloon' ? 'クマの神経衰弱（4組そろえる）' : '針を緑の帯で止める ×3'); }
+function roomDesc(k){ return k==='bridge' ? '望遠鏡で目印の星を3回見つける' : (k==='saloon' ? 'クマの神経衰弱（4組そろえる）' : '針を緑の帯で止める ×3'); }
 function renderMap(){
   const chips = document.getElementById('room-chips');
   if (chips){ chips.innerHTML = '';
@@ -237,27 +237,92 @@ function startGame(key){
 function startStars(){
   const stage = document.getElementById('room-stage');
   const r = ROOMS.bridge;
-  let round = 0, alive = true;
-  setLine(r.speaker, r.color, '目印の星は金色に強く瞬くよ。見つけてタップ！（1 / 3）');
-  function place(){
-    stage.innerHTML = '';
-    for (let i = 0; i < 14; i++){
-      const s = document.createElement('span'); s.className = 'star'; s.textContent = '✦';
-      s.style.left = (5 + Math.random() * 90) + '%'; s.style.top = (6 + Math.random() * 48) + '%';
-      s.style.fontSize = (10 + Math.random() * 12) + 'px'; s.style.animationDelay = (Math.random() * 2) + 's';
-      s.addEventListener('click', ()=>{ if (!alive) return; s.classList.add('shake'); setTimeout(()=>s.classList.remove('shake'), 380); });
-      stage.appendChild(s);
-    }
-    const t = document.createElement('span'); t.className = 'star target'; t.textContent = '✦';
-    t.style.left = (8 + Math.random() * 82) + '%'; t.style.top = (8 + Math.random() * 44) + '%'; t.style.fontSize = '30px';
-    t.addEventListener('click', ()=>{ if (!alive) return; round++;
-      if (round >= 3){ alive = false; roomCleared('bridge'); }
-      else { setLine(r.speaker, r.color, 'そう、その星！ あと' + (3 - round) + '回。（' + (round + 1) + ' / 3）'); place(); }
-    });
-    stage.appendChild(t);
+  let alive = true, round = 0;
+  const wrap = document.createElement('div');
+  wrap.className = 'absolute inset-x-0 top-[7%] mx-auto w-[84%] max-w-[320px]';
+  wrap.innerHTML =
+    '<div class="flex items-center gap-2 mb-2 px-1"><span class="text-[10px] font-bold text-sky-200 shrink-0">星の滞在</span>'
+    + '<div class="flex-1 h-2 rounded-full bg-white/10 overflow-hidden"><div id="ts-bar" class="h-full rounded-full" style="width:100%;background:linear-gradient(90deg,#f59e0b,#fde68a)"></div></div>'
+    + '<span id="ts-count" class="text-[10px] font-bold text-amber-200 shrink-0">0 / 3</span></div>'
+    + '<div id="ts-lens" class="relative w-full rounded-full overflow-hidden" style="aspect-ratio:1/1;border:3px solid rgba(253,230,138,.55);box-shadow:0 0 0 5px rgba(15,23,42,.85),0 0 34px rgba(56,189,248,.35),inset 0 0 60px rgba(2,6,23,.9);background:radial-gradient(circle at 50% 42%,#16264d 0%,#0a1130 55%,#05081a 100%);touch-action:none;cursor:grab">'
+    + '<div id="ts-field" class="absolute left-0 top-0" style="width:240%;height:240%"></div>'
+    + '<div class="absolute inset-0 pointer-events-none" style="background:radial-gradient(circle,transparent 58%,rgba(2,6,23,.55) 100%)"></div>'
+    + '<div class="absolute left-1/2 top-[8%] bottom-[8%] w-px bg-sky-200/15 pointer-events-none"></div>'
+    + '<div class="absolute top-1/2 left-[8%] right-[8%] h-px bg-sky-200/15 pointer-events-none"></div>'
+    + '</div>'
+    + '<div class="flex items-center gap-2 mt-3 px-1"><span class="text-[10px] font-bold text-sky-200 shrink-0">ピント</span>'
+    + '<input id="ts-focus" type="range" min="0" max="100" value="50" class="flex-1" style="accent-color:#f59e0b">'
+    + '<span class="text-[10px] text-sky-200/70 shrink-0">◀ 遠 ・ 近 ▶</span></div>'
+    + '<p class="text-center text-[10px] text-slate-300/80 mt-1.5">望遠鏡はドラッグで動くよ</p>';
+  stage.appendChild(wrap);
+  const lens = wrap.querySelector('#ts-lens'), field = wrap.querySelector('#ts-field');
+  const bar = wrap.querySelector('#ts-bar'), count = wrap.querySelector('#ts-count'), slider = wrap.querySelector('#ts-focus');
+  const stars = [];
+  for (let i = 0; i < 80; i++){
+    const s = document.createElement('div');
+    const sz = 2 + Math.random() * 3.5;
+    s.style.cssText = 'position:absolute;border-radius:9999px;background:#e0f2fe;left:' + (2 + Math.random() * 96) + '%;top:' + (2 + Math.random() * 96) + '%;width:' + sz + 'px;height:' + sz + 'px;pointer-events:none';
+    field.appendChild(s);
+    stars.push({ el:s, depth: Math.random() * 100 });
   }
-  place();
-  gameCleanup = ()=>{ alive = false; stage.innerHTML = ''; };
+  const tgt = document.createElement('div');
+  tgt.textContent = '✦';
+  tgt.style.cssText = 'position:absolute;color:#fde68a;font-size:34px;line-height:1;transform:translate(-50%,-50%);cursor:pointer;user-select:none;text-shadow:0 0 12px #f59e0b,0 0 30px #f59e0b';
+  field.appendChild(tgt);
+  const T = { depth:50, limit:8000, until:0, focused:false };
+  let panX = 29.2, panY = 29.2, focus = 50;
+  function applyPan(){ field.style.transform = 'translate(' + (-panX) + '%,' + (-panY) + '%)'; }
+  function blurFor(d){ return Math.min(7, Math.abs(d - focus) / 5); }
+  function applyFocus(){
+    stars.forEach(o=>{ const b = blurFor(o.depth); o.el.style.filter = 'blur(' + b.toFixed(1) + 'px)'; o.el.style.opacity = String(Math.max(0.25, 1 - b / 9)); });
+    const d = Math.abs(T.depth - focus);
+    tgt.style.filter = 'blur(' + blurFor(T.depth).toFixed(1) + 'px)';
+    const inf = d <= 9;
+    tgt.style.textShadow = inf ? '0 0 16px #fbbf24,0 0 44px #f59e0b,0 0 70px #f59e0b' : '0 0 12px #f59e0b,0 0 30px #f59e0b';
+    if (inf && !T.focused){ T.focused = true; setLine(r.speaker, r.color, '見えた！ 金色の目印の星、いまタップ！'); }
+    if (!inf) T.focused = false;
+  }
+  function spawn(){
+    T.depth = 5 + Math.random() * 90;
+    T.limit = [8000, 6500, 5200][round] || 5200;
+    T.until = performance.now() + T.limit;
+    T.focused = false;
+    tgt.style.left = (8 + Math.random() * 84) + '%';
+    tgt.style.top = (8 + Math.random() * 84) + '%';
+    tgt.style.display = 'block';
+    applyFocus();
+  }
+  let drag = null;
+  lens.addEventListener('pointerdown', e=>{ drag = { x:e.clientX, y:e.clientY, px:panX, py:panY }; try { lens.setPointerCapture(e.pointerId); } catch(err){} });
+  lens.addEventListener('pointermove', e=>{
+    if (!drag) return;
+    const w = lens.clientWidth || 300;
+    panX = Math.max(0, Math.min(58.33, drag.px - (e.clientX - drag.x) / w * 41.67));
+    panY = Math.max(0, Math.min(58.33, drag.py - (e.clientY - drag.y) / w * 41.67));
+    applyPan();
+  });
+  const endDrag = ()=>{ drag = null; };
+  lens.addEventListener('pointerup', endDrag); lens.addEventListener('pointercancel', endDrag);
+  slider.addEventListener('input', ()=>{ focus = Number(slider.value); applyFocus(); });
+  tgt.addEventListener('pointerdown', e=>{
+    e.stopPropagation();
+    if (!alive) return;
+    if (Math.abs(T.depth - focus) > 9){ tgt.classList.add('shake'); setTimeout(()=>tgt.classList.remove('shake'), 380); setLine(r.speaker, r.color, 'まだぼんやりしてる……ピントを動かしてみて'); return; }
+    round++; count.textContent = round + ' / 3';
+    tgt.style.display = 'none';
+    if (round >= 3){ alive = false; roomCleared('bridge'); return; }
+    setLine(r.speaker, r.color, 'そう、その星！ あと' + (3 - round) + '回探して。（' + (round + 1) + ' / 3）');
+    spawn();
+  });
+  const timer = setInterval(()=>{
+    if (!alive) return;
+    const left = T.until - performance.now();
+    bar.style.width = Math.max(0, left / T.limit * 100) + '%';
+    if (left <= 0){ setLine(r.speaker, r.color, 'あっ、雲に隠れちゃった……次の星を探そう'); spawn(); }
+  }, 100);
+  setLine(r.speaker, r.color, '望遠鏡をのぞいてみて。ドラッグで空を動かして、ピントを合わせると星がくっきり見えるよ。金色の目印の星を見つけたらタップ！');
+  applyPan(); spawn();
+  gameCleanup = ()=>{ alive = false; clearInterval(timer); stage.innerHTML = ''; };
 }
 
 /* ===== 談話室：クマ神経衰弱 ===== */

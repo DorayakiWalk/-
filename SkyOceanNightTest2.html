@@ -771,7 +771,7 @@
             <iframe id="interior-frame" title="船内探検" style="width:100%;height:100%;border:0;display:block;" allow="autoplay"></iframe>
         </div>
         <div id="dive-video-wrap" style="position:fixed;inset:0;z-index:600;display:none;background:#000;pointer-events:auto;">
-            <video id="dive-video" style="width:100%;height:100%;object-fit:cover;object-position:12% 50%;animation:nt2-clip-pan 11s ease-in-out infinite alternate;display:block;" playsinline preload="auto"></video>
+            <video id="dive-video" style="width:100%;height:100%;object-fit:cover;object-position:12% 50%;display:block;" playsinline preload="auto"></video>
             <div style="position:absolute;right:10px;bottom:10px;color:#fff;font-size:11px;opacity:.8;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px;">タップでスキップ</div>
         </div>
         <div id="story-confirm" style="position:fixed;inset:0;z-index:560;display:none;align-items:center;justify-content:center;background:rgba(2,6,23,.45);pointer-events:auto;">
@@ -21848,7 +21848,29 @@ function buildSantaSleigh() {
                 }, 60);
             };
             let finished = false;
+            // 🎬 パン設定（ビュワーで本人が調整した値・2026-12-04）：再生位置と連動して動かす
+            const CLIP_PAN = {
+                dive_before: { start: 30, end: 90, dur: 8, mode: 'loop' },
+                dive_after: { start: 30, end: 88, dur: 11, mode: 'alt' },
+                ep18_map: { start: 12, end: 88, dur: 11, mode: 'alt' },
+                ep18_cream: { start: 12, end: 88, dur: 11, mode: 'alt' }
+            };
+            let panCfg = CLIP_PAN.ep18_map;
+            Object.keys(CLIP_PAN).forEach((k) => { if (srcUrl.indexOf(k) >= 0) panCfg = CLIP_PAN[k]; });
+            let panRaf = 0;
+            const panTick = () => {
+                if (finished) return;
+                const t = vid.currentTime || 0;
+                const d = Math.max(0.1, panCfg.dur);
+                let p;
+                if (panCfg.mode === 'once') p = Math.min(1, t / d);
+                else if (panCfg.mode === 'loop') p = (t % d) / d;
+                else { const cyc = d * 2; const tt = t % cyc; p = tt <= d ? tt / d : 1 - (tt - d) / d; }
+                vid.style.objectPosition = (panCfg.start + (panCfg.end - panCfg.start) * p).toFixed(1) + '% 50%';
+                panRaf = requestAnimationFrame(panTick);
+            };
             const cleanup = () => {
+                if (panRaf) cancelAnimationFrame(panRaf);
                 vid.removeEventListener('ended', finish);
                 vid.removeEventListener('error', fallback);
                 wrap.removeEventListener('click', skip);
@@ -21893,7 +21915,7 @@ function buildSantaSleigh() {
             try { pauseAllBgm(); } catch (e) {}
             vid.muted = false;
             vid.src = srcUrl;
-            vid.style.animationDuration = (srcUrl.indexOf('dive_before') >= 0) ? '8s' : '11s'; // 最初のダイブだけスクロールを早めに（ユーザー指定）
+            panTick();
             wrap.style.display = 'block';
             const p = vid.play();
             if (p && p.catch) p.catch(() => {

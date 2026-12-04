@@ -784,6 +784,7 @@
             </div>
         </div>
         <div id="errand-cargo" style="position:fixed;left:10px;top:calc(10.4rem + env(safe-area-inset-top));z-index:40;display:none;background:rgba(2,6,23,.85);border:1px solid rgba(244,114,182,.55);border-radius:999px;padding:5px 12px;color:#fff;font-size:12px;font-weight:900;box-shadow:0 6px 18px rgba(0,0,0,.35);">🧺 どら焼き ×1　🧰 工具箱 ×1</div>
+        <div id="story-cover" style="position:fixed;inset:0;z-index:445;background:#000;display:none;pointer-events:none;"></div>
         <div id="story-dialogue" style="position:fixed;inset:0;z-index:450;display:none;pointer-events:none;">
             <div id="story-dialogue-bg" style="position:absolute;inset:0;background-image:url('image/town_dusk.jpg');background-size:cover;background-position:center;display:none;"></div>
             <div id="story-chat" style="position:absolute;left:50%;top:7.3rem;transform:translateX(-50%);width:min(88vw,430px);max-height:54vh;overflow-y:auto;display:none;flex-direction:column;gap:8px;padding:2px;scrollbar-width:none;pointer-events:none;"></div>
@@ -3356,7 +3357,7 @@
             const pill = document.getElementById('delivery-goal-pill');
             if (!pill) return;
             const act = state.delivery.active;
-            if (!act || !state.gameStarted) {
+            if (!act || !state.gameStarted || window.__storyMode) {
                 pill.classList.add('hidden');
                 pill.classList.remove('flex');
                 return;
@@ -14678,6 +14679,7 @@ function buildSantaSleigh() {
             if (window.__storyFreeze) return; // ストーリー会話・場面の表示中は出さない
             if (typeof storyDialogueState !== 'undefined' && storyDialogueState.open) return; // チャット中は出さない（突風SEも鳴らさない）
             if (typeof errandDora !== 'undefined' && ((errandDora.active && !errandDora.done) || (errandTools.active && !errandTools.done))) return; // お届け中は圏外告知OFF（ユーザー指定 2026-12-04）
+            if (window.__storyMode) return; // イベント中は圏外告知OFF
             playGustImpactSE();
 
             const banner = document.getElementById('out-of-sanctuary-banner');
@@ -14976,6 +14978,7 @@ function buildSantaSleigh() {
                 state.currentOverlapRentalOwner = null;
                 return 'sanctuary';
             }
+            if (window.__storyMode) { state.currentOverlapRentalOwner = null; return null; } // イベント中はレンタル開始しない
             const visibleAllies = getVisibleRentalRoutes();
             let firstMatch = null;
             for (const ally of visibleAllies) {
@@ -20931,12 +20934,15 @@ function buildSantaSleigh() {
             banterState.token++;
             if (!storyDialogueState.open) { const el = document.getElementById('story-dialogue'); if (el) el.style.display = 'none'; }
         }
+        // 🖤 場面カバー：場面表示中はゲーム画面（船）を覆い、切り替えの隙間に映り込まないようにする
+        function setStoryCover(on) { const c = document.getElementById('story-cover'); if (c) c.style.display = on ? 'block' : 'none'; }
         function openStoryDialogue(lines, onDone, opts) {
             dismissBanter();
             storyDialogueState.lines = lines || []; storyDialogueState.idx = 0; storyDialogueState.onDone = onDone || null;
             storyDialogueState.open = true;
             storyDialogueState.openedAt = performance.now();
             window.__storyFreeze = !!(opts && opts.freeze);
+            if (opts && opts.ground) setStoryCover(true);
             const el = document.getElementById('story-dialogue');
             if (el) el.style.display = 'block';
             const bg = document.getElementById('story-dialogue-bg');
@@ -20956,6 +20962,7 @@ function buildSantaSleigh() {
         }
         function closeStoryDialogue() {
             storyDialogueState.open = false;
+            setStoryCover(false);
             window.__storyFreeze = false;
             const el = document.getElementById('story-dialogue');
             if (el) el.style.display = 'none';
@@ -21268,7 +21275,8 @@ function buildSantaSleigh() {
                 advState.confirmArmed = false; // 同上：離れて戻った時だけ再プレイ案内を出す
                 openStoryDialogue(ISLAND_LINES, () => {
                     awardCoinsChunked(500, '浮遊島到達');
-                    showToast('🍋 クロノ・シトラスを発見！ 報酬 500G（物語はつづく）');
+                    showToast('🍋 クロノ・シトラスを発見！ 報酬 500G');
+                    setTimeout(() => { try { finishEp18Event(); } catch (e) {} }, 2000);
                 }, { ground: true });
             }
         }
@@ -21631,6 +21639,7 @@ function buildSantaSleigh() {
         }
         function openInteriorFrame() {
             interiorState.open = true;
+            setStoryCover(true);
             window.__storyFreeze = true;
             // BGMは大空海側が一貫して鳴らす（船内探索は埋め込み時BGMを持たない）
             const wrap = document.getElementById('interior-frame-wrap');
@@ -21648,6 +21657,7 @@ function buildSantaSleigh() {
             const wrap = document.getElementById('interior-frame-wrap');
             if (wrap) { wrap.style.visibility = 'hidden'; wrap.style.pointerEvents = 'none'; }
             interiorState.open = false;
+            setStoryCover(false);
             window.__storyFreeze = false;
             state.pointerActive = false; state.steerPointerId = null; state.wheelPadDragging = false; state.steerInputX = 0;
             try { playActiveBgm(); } catch (e) {}
@@ -21852,6 +21862,45 @@ function buildSantaSleigh() {
             clearTimeout(replayAsk.timer);
             replayAsk.timer = setTimeout(() => closeReplayAsk(false), 20000);
         }
+        function despawnAccidentsForStory() {
+            try {
+                if (typeof accidentState !== 'undefined' && accidentState.list) {
+                    accidentState.list.forEach((A) => {
+                        if (A.rig && A.rig.group) { try { scene.remove(A.rig.group); } catch (e) {} }
+                        A.rig = null; A.dead = true;
+                    });
+                    accidentState.list = [];
+                }
+                if (typeof hideAccidentPill === 'function') hideAccidentPill();
+            } catch (e) {}
+        }
+        function resetStoryChain() {
+            // イベント中に立った柱・拠点を全部片付け、物語を最初から順番に辿れる状態に戻す（残るのは入り口の柱だけ）
+            try { if (diveState.rig) scene.remove(diveState.rig); } catch (e) {}
+            diveState.rig = null; diveState.ring = null; diveState.label = null;
+            diveState.placed = false; diveState.announced = false; diveState.storyPlayed = false; diveState.clearedOnce = false; diveState.armed = true;
+            [errandDora, errandTools].forEach((e) => {
+                try { if (e.rig) scene.remove(e.rig); } catch (err) {}
+                e.rig = null; e.ring = null; e.ring2 = null; e.pillar = null; e.labelSprite = null; e.markMesh = null;
+                e.active = false; e.done = false; e.baseShown = false; e.confirmArmed = false; e.banterShown = {}; e.drop = null;
+            });
+            try { updateCargoHud(); } catch (e) {}
+            mapScenePlayed = false;
+            try { if (interiorState.rig) scene.remove(interiorState.rig); } catch (e) {}
+            interiorState.rig = null; interiorState.ring = null; interiorState.label = null;
+            interiorState.placed = false; interiorState.done = false; interiorState.boardingShown = false;
+            try { if (advState.rig) scene.remove(advState.rig); } catch (e) {}
+            advState.rig = null; advState.ring = null; advState.pillar = null; advState.label = null;
+            advState.active = false; advState.done = false; advState.baseShown = false; advState.confirmArmed = false; advState.banterShown = {};
+        }
+        function finishEp18Event() {
+            // イベント終了：柱を片付けて原点へワープし、通常プレイに復帰する（ユーザー指定）
+            resetStoryChain();
+            window.__storyMode = false;
+            ep18State.entered = false;
+            try { warpToOwnGPSAndSyncWeather(false, { skipSeedBonus: true }); } catch (e) {}
+            showToast('🏠 原点に帰還！ イベントクリア。入り口の柱から、最初から再プレイできます');
+        }
         function updateEp18Gate(dt, elapsed) {
             if (!state.ep18EventEnabled && !ep18DebugUnlock) { if (ep18State.placed) removeEp18Pillar(); return; }
             if (!ep18State.placed) {
@@ -21866,6 +21915,8 @@ function buildSantaSleigh() {
                 if (ep18HasCard()) {
                     ep18State.entered = true;
                     removeEp18Pillar();
+                    window.__storyMode = true; // イベント中は通常機能OFF
+                    despawnAccidentsForStory();
                     showToast('🎬 限定ミッション入場！');
                 } else {
                     askEp18Youtube();
@@ -21977,6 +22028,7 @@ function buildSantaSleigh() {
             const cleanup = () => {
                 if (panRaf) cancelAnimationFrame(panRaf);
                 window.__storyFreeze = false;
+                setStoryCover(false);
                 vid.removeEventListener('ended', finish);
                 vid.removeEventListener('error', fallback);
                 wrap.removeEventListener('click', skip);
@@ -22018,6 +22070,7 @@ function buildSantaSleigh() {
             window.addEventListener('pointerdown', skip, true);
             window.addEventListener('touchstart', skip, true);
             window.__storyFreeze = true; // 動画の間は船を止める（呼び出し側の設定に依存しない）
+            setStoryCover(true);
             const keepBgm = !!(opts && opts.muteKeepBgm); // 搭乗シーン用：動画の音は0、ゲームBGMを優先（ユーザー指定 2026-12-04）
             if (!keepBgm) {
                 window.__bgmHold = true;
@@ -22053,6 +22106,8 @@ function buildSantaSleigh() {
             if (document.readyState === 'complete') kick();
             else window.addEventListener('load', kick);
         })();
+        // 🖼️ 場面背景画像の事前読み込み（切り替え時に素のゲーム画面が見えないように）
+        ['image/town_dusk.jpg', 'image/Deck.jpg', 'image/bridge_departure.jpg'].forEach((u) => { const im = new Image(); im.src = u; });
         function openDiveFrame() {
             hideDiveCine();
             diveState.phase = 'game';
@@ -22902,9 +22957,8 @@ function buildSantaSleigh() {
 
             // 🧚 ギルド受付気球・空路ブイ・配達矢印・道中アクシデントの毎フレーム更新
             {
-                updateAccident(dt, elapsed);
+                if (!window.__storyMode) { updateAccident(dt, elapsed); updateChase(dt, elapsed); } // イベント中は通常機能OFF（ユーザー指定）
                 updateDiveEvent(dt, elapsed);
-                updateChase(dt, elapsed);
                 updateSweatDrops(dt);
             }
 

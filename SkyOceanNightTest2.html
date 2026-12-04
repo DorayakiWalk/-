@@ -21034,7 +21034,19 @@ function buildSantaSleigh() {
                 const pd = document.getElementById('radial-wheel-pad');
                 if (!pd) return;
                 const r = pd.getBoundingClientRect();
-                if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) advanceStoryDialogue();
+                if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+                    advanceStoryDialogue();
+                    // 会話中は背景レイヤー（z-450）がパッドを覆い、パッド自身のpointerdownが届かずハンドルが無反応になる。
+                    // ここで操舵も武装させ、ドラッグでノブが追従するようにする（ダイブ後のチャットで毎回起きていた無反応の根本対策・ユーザー報告 2026-12-05）
+                    if (!state.pointerActive) {
+                        state.pointerActive = true;
+                        state.steerPointerId = e.pointerId;
+                        state.steerLastSeenAt = performance.now();
+                        state.wheelPadDragging = true;
+                        state.pointerStartX = r.left + r.width / 2;
+                        state.pointerStartY = r.top + r.height / 2;
+                    }
+                }
             }, true);
             const sk = document.getElementById('story-dialogue-skip');
             if (sk) sk.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); closeStoryDialogue(); });
@@ -21886,11 +21898,11 @@ function buildSantaSleigh() {
                         const bx = (Math.random() - 0.5) * 10, by = 82 + (Math.random() - 0.5) * 10, bz = (Math.random() - 0.5) * 10;
                         base[i * 3] = bx; base[i * 3 + 1] = by; base[i * 3 + 2] = bz;
                         pos[i * 3] = bx; pos[i * 3 + 1] = by; pos[i * 3 + 2] = bz;
-                        vel.push({ x: (Math.random() - 0.5) * 7, y: 3.5 + Math.random() * 6.5, z: (Math.random() - 0.5) * 7 });
+                        vel.push({ x: (Math.random() - 0.5) * 4.5, y: 2.5 + Math.random() * 4.5, z: (Math.random() - 0.5) * 4.5 });
                     }
                     const sg = new THREE.BufferGeometry();
                     sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-                    const pts = new THREE.Points(sg, new THREE.PointsMaterial({ size: 5, map: getSparkTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xfff3c4 }));
+                    const pts = new THREE.Points(sg, new THREE.PointsMaterial({ size: 5.5, map: getSparkTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff }));
                     pts.frustumCulled = false;
                     g.add(pts);
                     holder.burst = { points: pts, vel, base, start: performance.now() };
@@ -21935,14 +21947,16 @@ function buildSantaSleigh() {
                 return false;
             }
             // 消滅中：輝きを増しながら少し大きくなって昇り、粒子を舞わせて1.6秒で消える。完了したら true
-            const p = Math.min(1, (performance.now() - holder.vanishStart) / 1600);
+            const p = Math.min(1, (performance.now() - holder.vanishStart) / 2600);
             const ic = holder.icon;
             ic.rotation.y = elapsed * 0.5;
             ic.position.y = 82 + p * 3;
-            const s = 1 + p * 0.5; ic.scale.set(s, s, 1);
-            ic.material.opacity = 1 - p;
-            ic.material.color.setRGB(1 + p * 2, 1 + p * 2, 1 + p * 1.6);
-            if (holder.sparks) holder.sparks.material.opacity = (1 - p) * 0.9;
+            const s = 1 + p * 0.35; ic.scale.set(s, s, 1);
+            // 前半は白く輝きを増すだけ、後半でゆっくり透けて消える（ユーザー指定：ゆっくり白く輝いて消える）
+            const fadeP = p < 0.45 ? 0 : (p - 0.45) / 0.55;
+            ic.material.opacity = 1 - fadeP;
+            ic.material.color.setRGB(1 + p * 3.2, 1 + p * 3.2, 1 + p * 3.2);
+            if (holder.sparks) holder.sparks.material.opacity = (1 - fadeP) * 0.9;
             if (holder.burst) {
                 const bp = holder.burst, age = (performance.now() - bp.start) / 1000;
                 const arr = bp.points.geometry.attributes.position.array;
@@ -21953,7 +21967,7 @@ function buildSantaSleigh() {
                     arr[i * 3 + 2] = bp.base[i * 3 + 2] + v.z * age + Math.cos(age * 2.6 + i) * 0.6;
                 }
                 bp.points.geometry.attributes.position.needsUpdate = true;
-                bp.points.material.opacity = Math.max(0, 1 - p);
+                bp.points.material.opacity = Math.max(0, 1 - (p < 0.45 ? 0 : (p - 0.45) / 0.55));
             }
             if (p >= 1) {
                 ic.visible = false;

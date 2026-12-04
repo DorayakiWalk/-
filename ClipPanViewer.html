@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>クリップ パン調整ビュワー</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:#0b1026; color:#f1f5f9; font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; padding:10px 10px 30px; }
+  h1 { font-size:15px; margin:4px 2px 8px; color:#fcd34d; letter-spacing:.06em; }
+  .note { font-size:11px; color:#94a3b8; margin:0 2px 10px; line-height:1.5; }
+  .clips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .clips button { flex:1; min-width:70px; padding:9px 4px; border-radius:10px; border:1px solid #475569; background:#1e293b; color:#e2e8f0; font-size:12px; font-weight:700; }
+  .clips button.on { background:#b45309; border-color:#f59e0b; color:#fff7ed; }
+  #stage { position:relative; width:min(92vw, 380px); aspect-ratio:9/19.5; max-height:62vh; margin:0 auto; background:#000; border:2px solid rgba(245,158,11,.55); border-radius:14px; overflow:hidden; }
+  #vid { width:100%; height:100%; object-fit:cover; display:block; }
+  #posBadge { position:absolute; left:8px; top:8px; background:rgba(0,0,0,.55); color:#fde68a; font-size:11px; font-weight:700; padding:3px 9px; border-radius:999px; }
+  .row { display:flex; align-items:center; gap:8px; margin:9px 2px; }
+  .row label { font-size:12px; width:86px; shrink:0; color:#cbd5e1; }
+  .row input[type=range] { flex:1; accent-color:#f59e0b; height:28px; }
+  .row input[type=number] { width:58px; padding:6px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#fff; font-size:13px; text-align:center; }
+  .transport { display:flex; align-items:center; gap:8px; margin:10px 2px 2px; }
+  #btnPlay { width:52px; padding:10px 0; border-radius:10px; border:none; background:#f59e0b; color:#1c1005; font-size:15px; font-weight:800; }
+  #seek { flex:1; accent-color:#38bdf8; height:28px; }
+  #timeLabel { font-size:11px; color:#94a3b8; width:74px; text-align:right; font-variant-numeric:tabular-nums; }
+  select { padding:8px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#fff; font-size:13px; }
+  #summary { width:100%; min-height:86px; background:#111827; color:#e5e7eb; border:1px solid #374151; border-radius:10px; padding:8px; font-size:12px; line-height:1.6; }
+  #btnCopy { width:100%; margin-top:8px; padding:12px; border-radius:12px; border:none; background:#0ea5e9; color:#fff; font-size:14px; font-weight:800; }
+  .secTitle { font-size:12px; color:#fcd34d; margin:14px 2px 2px; font-weight:700; }
+</style>
+</head>
+<body>
+<h1>🎬 クリップ パン調整ビュワー</h1>
+<p class="note">ゲーム内と同じ「画面いっぱい（cover）」表示で、パンの開始位置・終了位置・速さを調整できます。再生位置（時間）と連動してパンするので、シークしながら「この瞬間にどこが見えるか」を確かめられます。決まったら下の設定をコピーして大福に送ってください。</p>
+
+<div class="clips" id="clipBtns"></div>
+
+<div id="stage">
+  <video id="vid" playsinline preload="auto" loop></video>
+  <div id="posBadge">位置 12%</div>
+</div>
+
+<div class="transport">
+  <button id="btnPlay">▶</button>
+  <input type="range" id="seek" min="0" max="100" step="0.05" value="0">
+  <span id="timeLabel">0.0 / 0.0s</span>
+</div>
+
+<div class="secTitle">パンの調整</div>
+<div class="row"><label>開始位置 %</label><input type="range" id="rgStart" min="0" max="100" step="1"><input type="number" id="numStart" min="0" max="100" step="1"></div>
+<div class="row"><label>終了位置 %</label><input type="range" id="rgEnd" min="0" max="100" step="1"><input type="number" id="numEnd" min="0" max="100" step="1"></div>
+<div class="row"><label>移動時間 秒</label><input type="range" id="rgDur" min="3" max="20" step="0.5"><input type="number" id="numDur" min="3" max="20" step="0.5"></div>
+<div class="row"><label>動き方</label>
+  <select id="selMode">
+    <option value="alt">往復（行って戻る）</option>
+    <option value="once">片道（端で止まる）</option>
+    <option value="loop">片道ループ（端から先頭へ）</option>
+  </select>
+</div>
+
+<div class="secTitle">設定（全クリップ分）</div>
+<textarea id="summary" readonly></textarea>
+<button id="btnCopy">📋 設定をコピーする</button>
+
+<script>
+const CLIPS = [
+  { key:'dive_before', label:'ダイブ前', src:'image/ep18_dive_before.mp4', def:{ start:12, end:88, dur:8,  mode:'alt' } },
+  { key:'dive_after',  label:'ダイブ後', src:'image/ep18_dive_after.mp4',  def:{ start:12, end:88, dur:11, mode:'alt' } },
+  { key:'map',         label:'地図',     src:'image/ep18_map.mp4',         def:{ start:12, end:88, dur:11, mode:'alt' } },
+  { key:'cream',       label:'クリーム', src:'image/ep18_cream.mp4',       def:{ start:12, end:88, dur:11, mode:'alt' } }
+];
+const LS_KEY = 'clip_pan_settings_v1';
+let settings = {};
+try { settings = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch(e) { settings = {}; }
+CLIPS.forEach(c => { if (!settings[c.key]) settings[c.key] = Object.assign({}, c.def); });
+
+let cur = CLIPS[0];
+const vid = document.getElementById('vid');
+const seek = document.getElementById('seek');
+const timeLabel = document.getElementById('timeLabel');
+const posBadge = document.getElementById('posBadge');
+let seeking = false;
+
+function saveSettings(){ try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch(e){} refreshSummary(); }
+function refreshSummary(){
+  const modeJa = { alt:'往復', once:'片道（端で停止）', loop:'片道ループ' };
+  document.getElementById('summary').value = CLIPS.map(c => {
+    const s = settings[c.key];
+    return c.label + '（' + c.key + '）： ' + s.start + '% → ' + s.end + '% ／ ' + s.dur + '秒 ／ ' + modeJa[s.mode];
+  }).join('\n');
+}
+function bindPair(rgId, numId, onChange){
+  const rg = document.getElementById(rgId), num = document.getElementById(numId);
+  rg.addEventListener('input', () => { num.value = rg.value; onChange(parseFloat(rg.value)); });
+  num.addEventListener('input', () => { rg.value = num.value; onChange(parseFloat(num.value) || 0); });
+  return { set(v){ rg.value = v; num.value = v; } };
+}
+const pStart = bindPair('rgStart','numStart', v => { settings[cur.key].start = v; saveSettings(); });
+const pEnd   = bindPair('rgEnd','numEnd',     v => { settings[cur.key].end = v; saveSettings(); });
+const pDur   = bindPair('rgDur','numDur',     v => { settings[cur.key].dur = v; saveSettings(); });
+document.getElementById('selMode').addEventListener('change', (e) => { settings[cur.key].mode = e.target.value; saveSettings(); });
+
+function loadClip(c){
+  cur = c;
+  document.querySelectorAll('#clipBtns button').forEach(b => b.classList.toggle('on', b.dataset.key === c.key));
+  const s = settings[c.key];
+  pStart.set(s.start); pEnd.set(s.end); pDur.set(s.dur);
+  document.getElementById('selMode').value = s.mode;
+  vid.src = c.src;
+  vid.currentTime = 0;
+  vid.pause();
+  document.getElementById('btnPlay').textContent = '▶';
+  refreshSummary();
+}
+const btns = document.getElementById('clipBtns');
+CLIPS.forEach(c => {
+  const b = document.createElement('button');
+  b.textContent = c.label; b.dataset.key = c.key;
+  b.addEventListener('click', () => loadClip(c));
+  btns.appendChild(b);
+});
+
+const btnPlay = document.getElementById('btnPlay');
+btnPlay.addEventListener('click', () => {
+  if (vid.paused) { vid.play(); btnPlay.textContent = '⏸'; }
+  else { vid.pause(); btnPlay.textContent = '▶'; }
+});
+vid.addEventListener('play', () => btnPlay.textContent = '⏸');
+vid.addEventListener('pause', () => btnPlay.textContent = '▶');
+vid.addEventListener('loadedmetadata', () => { seek.max = vid.duration || 100; });
+seek.addEventListener('pointerdown', () => seeking = true);
+seek.addEventListener('pointerup', () => seeking = false);
+seek.addEventListener('input', () => { if (isFinite(vid.duration)) vid.currentTime = parseFloat(seek.value); });
+
+function panPos(){
+  const s = settings[cur.key];
+  const t = vid.currentTime || 0;
+  const dur = Math.max(0.1, s.dur);
+  let p;
+  if (s.mode === 'once') p = Math.min(1, t / dur);
+  else if (s.mode === 'loop') p = (t % dur) / dur;
+  else { const cyc = dur * 2; const tt = t % cyc; p = tt <= dur ? tt / dur : 1 - (tt - dur) / dur; }
+  return s.start + (s.end - s.start) * p;
+}
+function tick(){
+  const pos = panPos();
+  vid.style.objectPosition = pos.toFixed(1) + '% 50%';
+  posBadge.textContent = '位置 ' + pos.toFixed(0) + '%';
+  if (!seeking && isFinite(vid.duration)) {
+    seek.value = vid.currentTime;
+    timeLabel.textContent = vid.currentTime.toFixed(1) + ' / ' + vid.duration.toFixed(1) + 's';
+  }
+  requestAnimationFrame(tick);
+}
+document.getElementById('btnCopy').addEventListener('click', async () => {
+  const txt = document.getElementById('summary').value;
+  try { await navigator.clipboard.writeText(txt); document.getElementById('btnCopy').textContent = '✅ コピーしました'; }
+  catch(e) { const ta = document.getElementById('summary'); ta.select(); document.execCommand('copy'); document.getElementById('btnCopy').textContent = '✅ コピーしました'; }
+  setTimeout(() => document.getElementById('btnCopy').textContent = '📋 設定をコピーする', 1600);
+});
+
+loadClip(CLIPS[0]);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

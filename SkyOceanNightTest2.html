@@ -21591,22 +21591,25 @@ function buildSantaSleigh() {
             { id: DIVE_CH.miumaro, emo: 'default', name: 'みうまろ', text: '私はデッキで星読みの準備をします。夜の航路に備えて' },
             { id: DIVE_CH.yukamaro, emo: 'fun', name: 'ゆかまろ', text: 'よーし、皆で船に戻ろう！ 船内探索、しゅっぱーつ！' }
         ];
-        const interiorState = { open: false, done: false, placed: false, x: 0, z: 0, rig: null, ring: null, label: null, armed: true, pendingUnlocks: [] };
-        function interiorFrameUrl() { return 'ShipInterior.html?from=skyocean&v=6'; }
+        const interiorState = { open: false, done: false, placed: false, x: 0, z: 0, rig: null, ring: null, label: null, armed: true, pendingUnlocks: [], boardingShown: false };
+        function interiorFrameUrl() { return 'ShipInterior.html?from=skyocean&v=7'; }
         (function preloadInteriorFrame() {
             const fr = document.getElementById('interior-frame');
             if (fr) fr.src = interiorFrameUrl();
         })();
         function startInteriorStage() {
-            openStoryDialogue(INTERIOR_INTRO_LINES, () => { openInteriorFrame(); }, { ground: true, freeze: true });
+            openStoryDialogue(INTERIOR_INTRO_LINES, () => { enterInteriorWithBoarding(); }, { ground: true, freeze: true });
+        }
+        // 🚢 搭乗シーンは大空海側で再生してから船内探索を開く（初回のみ・音量0でBGM優先）
+        function enterInteriorWithBoarding() {
+            if (interiorState.boardingShown) { openInteriorFrame(); return; }
+            interiorState.boardingShown = true;
+            window.__storyFreeze = true;
+            playDiveClip('image/intro_boarding.mp4', () => { openInteriorFrame(); }, { muteKeepBgm: true });
         }
         function openInteriorFrame() {
             interiorState.open = true;
             window.__storyFreeze = true;
-            // 🚢 船内側へ「表示した」合図：乗り込み動画をこのタイミングで再生させる（裏読み込み中に消費させない）
-            const sendShown = () => { try { const fr = document.getElementById('interior-frame'); if (fr && fr.contentWindow) fr.contentWindow.postMessage({ source: 'skyocean-parent', type: 'interiorShown' }, '*'); } catch (e) {} };
-            sendShown();
-            setTimeout(sendShown, 800);
             // BGMは大空海側が一貫して鳴らす（船内探索は埋め込み時BGMを持たない）
             const wrap = document.getElementById('interior-frame-wrap');
             if (wrap) { wrap.style.visibility = 'visible'; wrap.style.pointerEvents = 'auto'; }
@@ -21674,7 +21677,7 @@ function buildSantaSleigh() {
             if (!interiorState.armed && d > 45) interiorState.armed = true;
             if (interiorState.armed && d <= 20 && !storyDialogueState.open) {
                 interiorState.armed = false;
-                openInteriorFrame();
+                enterInteriorWithBoarding();
             }
         }
         window.addEventListener('message', (ev) => {
@@ -21833,7 +21836,7 @@ function buildSantaSleigh() {
         const DIVE_CLIP_AFTER = 'image/ep18_dive_after.mp4';
         // 仮アニメ再生：終わったら onDone()。クリップが無い/読めない場合は onDone(true) で
         // テキスト演出にフォールバックする。タップでスキップ可。
-        function playDiveClip(srcUrl, onDone) {
+        function playDiveClip(srcUrl, onDone, opts) {
             const wrap = document.getElementById('dive-video-wrap');
             const vid = document.getElementById('dive-video');
             if (!wrap || !vid) { onDone(true); return; }
@@ -21918,9 +21921,12 @@ function buildSantaSleigh() {
             window.addEventListener('pointerdown', skip, true);
             window.addEventListener('touchstart', skip, true);
             window.__storyFreeze = true; // 動画の間は船を止める（呼び出し側の設定に依存しない）
-            window.__bgmHold = true;
-            try { pauseAllBgm(); } catch (e) {}
-            vid.muted = false;
+            const keepBgm = !!(opts && opts.muteKeepBgm); // 搭乗シーン用：動画の音は0、ゲームBGMを優先（ユーザー指定 2026-12-04）
+            if (!keepBgm) {
+                window.__bgmHold = true;
+                try { pauseAllBgm(); } catch (e) {}
+            }
+            vid.muted = keepBgm;
             vid.src = srcUrl;
             panTick();
             let revealed = false;
@@ -21939,7 +21945,7 @@ function buildSantaSleigh() {
         }
         // 🎬 ストーリー動画の事前読み込み：ページ表示後、裏で1本ずつキャッシュに入れる（再生時の真っ暗防止）
         (function preloadStoryClips() {
-            const urls = ['image/ep18_dive_before.mp4', 'image/ep18_dive_after.mp4', 'image/ep18_map.mp4', 'image/ep18_cream.mp4', 'image/ep18_bridge.mp4'];
+            const urls = ['image/ep18_dive_before.mp4', 'image/ep18_dive_after.mp4', 'image/ep18_map.mp4', 'image/ep18_cream.mp4', 'image/ep18_bridge.mp4', 'image/intro_boarding.mp4'];
             let i = 0;
             const next = () => {
                 if (i >= urls.length) return;

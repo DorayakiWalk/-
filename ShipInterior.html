@@ -244,13 +244,18 @@ function startStars(){
   wrap.innerHTML =
     '<div class="flex items-center gap-2 mb-2 px-1"><span class="text-[10px] font-bold text-sky-200 shrink-0">星の滞在</span>'
     + '<div class="flex-1 h-2 rounded-full bg-white/10 overflow-hidden"><div id="ts-bar" class="h-full rounded-full" style="width:100%;background:linear-gradient(90deg,#f59e0b,#fde68a)"></div></div>'
-    + '<span id="ts-count" class="text-[10px] font-bold text-amber-200 shrink-0">0 / 3</span></div>'
+    + '</div>'
     + '<div id="ts-lens" class="relative w-full rounded-full overflow-hidden" style="aspect-ratio:1/1;border:3px solid rgba(253,230,138,.55);box-shadow:0 0 0 5px rgba(15,23,42,.85),0 0 34px rgba(56,189,248,.35),inset 0 0 60px rgba(2,6,23,.9);background:radial-gradient(circle at 50% 42%,#16264d 0%,#0a1130 55%,#05081a 100%);touch-action:none;cursor:grab">'
     + '<div id="ts-field" class="absolute left-0 top-0" style="width:240%;height:240%;transform-origin:0 0"></div>'
     + '<div class="absolute inset-0 pointer-events-none" style="background:radial-gradient(circle,transparent 58%,rgba(2,6,23,.55) 100%)"></div>'
     + '<div class="absolute left-1/2 top-[8%] bottom-[8%] w-px bg-sky-200/15 pointer-events-none"></div>'
     + '<div class="absolute top-1/2 left-[8%] right-[8%] h-px bg-sky-200/15 pointer-events-none"></div>'
     + '<div id="ts-arrow" class="pointer-events-none" style="position:absolute;display:none;color:#fde68a;font-size:19px;text-shadow:0 0 10px #f59e0b;transform:translate(-50%,-50%)">➤</div>'
+    + '</div>'
+    + '<div class="flex justify-center gap-3 mt-2.5">'
+    + '<div class="ts-stamp" style="width:46px;height:46px;border-radius:9999px;border:2px dashed rgba(253,230,138,.5);background:rgba(255,255,255,.04);display:flex;align-items:center;justify-content:center;font-size:24px;color:rgba(253,230,138,.4)">☆</div>'
+    + '<div class="ts-stamp" style="width:46px;height:46px;border-radius:9999px;border:2px dashed rgba(253,230,138,.5);background:rgba(255,255,255,.04);display:flex;align-items:center;justify-content:center;font-size:24px;color:rgba(253,230,138,.4)">☆</div>'
+    + '<div class="ts-stamp" style="width:46px;height:46px;border-radius:9999px;border:2px dashed rgba(253,230,138,.5);background:rgba(255,255,255,.04);display:flex;align-items:center;justify-content:center;font-size:24px;color:rgba(253,230,138,.4)">☆</div>'
     + '</div>'
     + '<div id="ts-guide" class="mt-2 text-center text-[11px] font-bold text-amber-100/95" style="text-shadow:0 1px 6px rgba(0,0,0,.85);min-height:1rem">…</div>'
     + '<div class="flex items-center gap-2 mt-1.5 px-1"><span class="text-[10px] font-bold text-sky-200 shrink-0">ピント</span>'
@@ -259,7 +264,7 @@ function startStars(){
     + '<p class="text-center text-[10px] text-slate-300/80 mt-1">ドラッグで移動／ピンチでピント調整</p>';
   stage.appendChild(wrap);
   const lens = wrap.querySelector('#ts-lens'), field = wrap.querySelector('#ts-field');
-  const bar = wrap.querySelector('#ts-bar'), count = wrap.querySelector('#ts-count'), slider = wrap.querySelector('#ts-focus');
+  const bar = wrap.querySelector('#ts-bar'), slider = wrap.querySelector('#ts-focus');
   const guide = wrap.querySelector('#ts-guide'), arrow = wrap.querySelector('#ts-arrow');
 
   /* 星雲 */
@@ -298,14 +303,73 @@ function startStars(){
   tgt.textContent = '✦';
   tgt.style.cssText = 'position:absolute;color:#fde68a;font-size:34px;line-height:1;transform:translate(-50%,-50%);cursor:pointer;user-select:none;text-shadow:0 0 12px #f59e0b,0 0 30px #f59e0b';
   field.appendChild(tgt);
-  const T = { depth:50, x:50, y:50, limit:8000, until:0, focused:false };
+  const T = { depth:50, x:50, y:50, limit:8000, until:0, focused:false, caught:false };
   /* 移動とズーム */
+  const stamps = [...wrap.querySelectorAll('.ts-stamp')];
+  let AC = null;
+  function ac(){ if (!AC){ try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){} } if (AC && AC.state === 'suspended') AC.resume(); return AC; }
+  function tone(f0, f1, delay, dur, type, vol){
+    const c = ac(); if (!c) return;
+    const t = c.currentTime + delay;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function se(kind){
+    if (kind === 'focus'){ tone(1318, 1318, 0, 0.09, 'sine', 0.10); tone(1975, 1975, 0.05, 0.12, 'sine', 0.07); }
+    else if (kind === 'catch'){ tone(880, 880, 0, 0.1, 'triangle', 0.16); tone(1174, 1174, 0.06, 0.1, 'triangle', 0.16); tone(1568, 1568, 0.12, 0.16, 'triangle', 0.15); }
+    else if (kind === 'stamp'){ tone(523, 392, 0, 0.13, 'sine', 0.18); }
+    else if (kind === 'miss'){ tone(165, 110, 0, 0.16, 'triangle', 0.10); }
+    else if (kind === 'timeout'){ tone(659, 330, 0, 0.35, 'sine', 0.09); }
+    else if (kind === 'fanfare'){ [523, 659, 784, 1046].forEach((f, i)=>tone(f, f, i * 0.09, 0.22, 'triangle', 0.16)); tone(1568, 1568, 0.38, 0.3, 'sine', 0.10); }
+  }
+  function flyStar(fromRect, idx, done){
+    const wr = wrap.getBoundingClientRect(), sr = stamps[idx].getBoundingClientRect();
+    const fly = document.createElement('div'); fly.textContent = '✦';
+    fly.style.cssText = 'position:absolute;z-index:30;color:#fde68a;font-size:34px;line-height:1;pointer-events:none;text-shadow:0 0 14px #f59e0b,0 0 34px #f59e0b;left:' + (fromRect.left + fromRect.width / 2 - wr.left) + 'px;top:' + (fromRect.top + fromRect.height / 2 - wr.top) + 'px;transform:translate(-50%,-50%)';
+    wrap.appendChild(fly);
+    const dx = (sr.left + sr.width / 2) - (fromRect.left + fromRect.width / 2), dy = (sr.top + sr.height / 2) - (fromRect.top + fromRect.height / 2);
+    const anim = fly.animate([
+      { transform:'translate(-50%,-50%) scale(1)', opacity:1 },
+      { transform:'translate(calc(-50% + ' + (dx * 0.5) + 'px), calc(-50% + ' + (dy * 0.5 - 36) + 'px)) scale(1.18)', opacity:1, offset:0.45 },
+      { transform:'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px)) scale(0.5)', opacity:0.9 }
+    ], { duration:680, easing:'cubic-bezier(.5,0,.8,.4)' });
+    anim.onfinish = ()=>{ fly.remove(); done(); };
+  }
+  function fillStamp(idx){
+    const s = stamps[idx];
+    s.textContent = '★'; s.style.color = '#fbbf24'; s.style.border = '2px solid rgba(251,191,36,.85)';
+    s.style.textShadow = '0 0 12px #f59e0b,0 0 26px #f59e0b'; s.style.background = 'rgba(245,158,11,.16)';
+    s.animate([{ transform:'scale(1)' }, { transform:'scale(1.35)' }, { transform:'scale(1)' }], { duration:380, easing:'ease-out' });
+    se('stamp');
+  }
+  function celebrate(){
+    setLine(r.speaker, r.color, '全部のスタンプがそろった！ 星読み、かんぺきだね！');
+    se('fanfare');
+    stamps.forEach((s, i)=>{ setTimeout(()=>{ s.animate([{ transform:'translateY(0)' }, { transform:'translateY(-13px)' }, { transform:'translateY(0)' }], { duration:460, easing:'ease-out' }); }, i * 140); });
+    const wr = wrap.getBoundingClientRect(), sr = stamps[1].getBoundingClientRect();
+    const cx = sr.left + sr.width / 2 - wr.left, cy = sr.top + sr.height / 2 - wr.top;
+    for (let i = 0; i < 16; i++){
+      const sp = document.createElement('div'); sp.textContent = i % 3 ? '✦' : '★';
+      sp.style.cssText = 'position:absolute;z-index:31;pointer-events:none;color:#fde68a;font-size:' + (11 + Math.random() * 10) + 'px;left:' + cx + 'px;top:' + cy + 'px;transform:translate(-50%,-50%);text-shadow:0 0 10px #f59e0b';
+      wrap.appendChild(sp);
+      const ang = Math.random() * Math.PI * 2, dist = 55 + Math.random() * 85;
+      const a = sp.animate([
+        { transform:'translate(-50%,-50%) scale(.6)', opacity:1 },
+        { transform:'translate(calc(-50% + ' + (Math.cos(ang) * dist) + 'px), calc(-50% + ' + (Math.sin(ang) * dist - 24) + 'px)) scale(1.1) rotate(' + (Math.random() * 160 - 80) + 'deg)', opacity:0 }
+      ], { duration:900 + Math.random() * 450, easing:'cubic-bezier(.2,.7,.3,1)' });
+      a.onfinish = ()=>sp.remove();
+    }
+    setTimeout(()=>{ if (alive){ alive = false; roomCleared('bridge'); } }, 1550);
+  }
   let L = 300, tx = 0, ty = 0, focus = 50;
   function measure(){ L = lens.clientWidth || 300; }
   function clampView(){ const F = 2.4 * L; tx = Math.max(-(F - L), Math.min(0, tx)); ty = Math.max(-(F - L), Math.min(0, ty)); }
   function applyView(){ field.style.transform = 'translate(' + tx + 'px,' + ty + 'px)'; }
   const ptrs = new Map(); let pinch = null;
-  lens.addEventListener('pointerdown', e=>{ try { lens.setPointerCapture(e.pointerId); } catch(err){} ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY }); pinch = null; });
+  lens.addEventListener('pointerdown', e=>{ ac(); try { lens.setPointerCapture(e.pointerId); } catch(err){} ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY }); pinch = null; });
   lens.addEventListener('pointermove', e=>{
     if (!ptrs.has(e.pointerId)) return;
     const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
@@ -330,7 +394,7 @@ function startStars(){
     halo.style.opacity = String(Math.max(0, 1 - d / 42));
     const inf = d <= 9;
     tgt.style.textShadow = inf ? '0 0 16px #fbbf24,0 0 44px #f59e0b,0 0 70px #f59e0b' : '0 0 12px #f59e0b,0 0 30px #f59e0b';
-    if (inf && !T.focused){ T.focused = true; setLine(r.speaker, r.color, '見えた！ 金色の目印の星、いまタップ！'); }
+    if (inf && !T.focused){ T.focused = true; se('focus'); setLine(r.speaker, r.color, '見えた！ 金色の目印の星、いまタップ！'); }
     if (!inf) T.focused = false;
   }
   slider.addEventListener('input', ()=>{ focus = Number(slider.value); applyFocus(); });
@@ -339,7 +403,7 @@ function startStars(){
     T.x = 8 + Math.random() * 84; T.y = 8 + Math.random() * 84;
     T.limit = [8000, 6500, 5200][round] || 5200;
     T.until = performance.now() + T.limit;
-    T.focused = false;
+    T.focused = false; T.caught = false;
     tgt.style.left = T.x + '%'; tgt.style.top = T.y + '%';
     halo.style.left = T.x + '%'; halo.style.top = T.y + '%';
     tgt.style.display = 'block'; halo.style.display = 'block';
@@ -347,24 +411,29 @@ function startStars(){
   }
   tgt.addEventListener('pointerdown', e=>{
     e.stopPropagation();
-    if (!alive) return;
-    if (Math.abs(T.depth - focus) > 9){ tgt.classList.add('shake'); setTimeout(()=>tgt.classList.remove('shake'), 380);
+    if (!alive || T.caught) return;
+    if (Math.abs(T.depth - focus) > 9){ tgt.classList.add('shake'); setTimeout(()=>tgt.classList.remove('shake'), 380); se('miss');
       setLine(r.speaker, r.color, focus < T.depth ? 'まだぼんやり……ピントはもっと「近」寄りみたい' : 'まだぼんやり……ピントはもっと「遠」寄りみたい'); return; }
-    round++; count.textContent = round + ' / 3';
+    T.caught = true; se('catch');
+    const fromRect = tgt.getBoundingClientRect();
     tgt.style.display = 'none'; halo.style.display = 'none';
-    if (round >= 3){ alive = false; roomCleared('bridge'); return; }
-    setLine(r.speaker, r.color, 'そう、その星！ あと' + (3 - round) + '回探して。（' + (round + 1) + ' / 3）');
-    spawn();
+    const idx = round;
+    flyStar(fromRect, idx, ()=>{
+      fillStamp(idx); round++;
+      if (round >= 3){ celebrate(); return; }
+      setLine(r.speaker, r.color, 'そう、その星！ あと' + (3 - round) + '回探して。（' + (round + 1) + ' / 3）');
+      spawn();
+    });
   });
   /* ガイド（方角・ピント・滞在バー・流れ星） */
   const DIRS = ['右', '右下', '下', '左下', '左', '左上', '上', '右上'];
   let nextShoot = performance.now() + 4000;
   const timer = setInterval(()=>{
-    if (!alive) return;
+    if (!alive || T.caught) return;
     const now = performance.now();
     const left = T.until - now;
     bar.style.width = Math.max(0, left / T.limit * 100) + '%';
-    if (left <= 0){ setLine(r.speaker, r.color, 'あっ、雲に隠れちゃった……次の星を探そう'); spawn(); return; }
+    if (left <= 0){ se('timeout'); setLine(r.speaker, r.color, 'あっ、雲に隠れちゃった……次の星を探そう'); spawn(); return; }
     const px = T.x / 100 * 2.4 * L, py = T.y / 100 * 2.4 * L;
     const sx = tx + px, sy = ty + py;
     const vis = sx >= -12 && sx <= L + 12 && sy >= -12 && sy <= L + 12;

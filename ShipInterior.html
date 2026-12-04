@@ -124,7 +124,7 @@ const ROOMS = {
     intro:'……クマさん、ならべたの。おそろい、さがして……？ めくって、同じクマさんをそろえて',
     clear:'……！ ぜんぶ、おそろい……ふわふわ……ありがとう' },
   engine: { name:'機関室', icon:'⚙️', bg:'image/engine_room.jpg', bgFallback:'image/Inside.png', clip:'image/intro_engine.mp4', filter:'', speaker:'ひまり', color:'#fcd34d', char:'himari',
-    intro:'機関の調律を手伝ってちょうだい。針が緑の帯を通る瞬間に「止める」を押すの。3つの計器、全部そろえて',
+    intro:'機関の調律を手伝ってちょうだい。大きな圧力計の針が、緑の帯を通る瞬間に「止める」を押すの。3段階、全部そろえて',
     clear:'ピッタリですわ……！ 機関の唸りが、歌みたいに整いましたわ' }
 };
 let clears = {}; try { clears = JSON.parse(localStorage.getItem('ship_interior_clears_v1') || '{}'); } catch(e) { clears = {}; }
@@ -577,46 +577,173 @@ function startMemory(){
 function startGauges(){
   const stage = document.getElementById('room-stage');
   const r = ROOMS.engine;
-  let alive = true, locked = 0;
-  const wrap = document.createElement('div');
-  wrap.className = 'absolute inset-x-0 top-[11%] mx-auto w-[88%] max-w-sm glass rounded-3xl p-4 space-y-4';
-  const meters = [];
-  for (let i = 0; i < 3; i++){
-    const zone = 12 + Math.random() * 64;
-    const row = document.createElement('div');
-    row.innerHTML = '<p class="text-[10px] font-bold text-amber-200/90 mb-1">計器 ' + 'ABC'[i] + '</p>'
-      + '<div class="relative h-4 rounded-full bg-white/10 overflow-hidden">'
-      + '<div class="absolute top-0 h-full" style="left:' + zone + '%;width:14%;background:rgba(52,211,153,.55)"></div>'
-      + '<div class="mk absolute top-0 h-full w-1.5 bg-red-400 rounded" style="left:50%"></div></div>';
-    const btn = document.createElement('button');
-    btn.className = 'pin mt-2 w-full py-2 rounded-xl bg-amber-400/80 text-slate-900 font-bold text-xs';
-    btn.textContent = '止める';
-    row.appendChild(btn);
-    wrap.appendChild(row);
-    const mt = { mk: row.querySelector('.mk'), btn, zone, speed: 0.0011 + i * 0.00045, phase: Math.random() * 6.28, locked:false, pos:50 };
-    btn.addEventListener('click', ()=>{
-      if (!alive || mt.locked) return;
-      if (mt.pos >= mt.zone - 1 && mt.pos <= mt.zone + 15){
-        mt.locked = true; locked++;
-        mt.mk.style.background = '#34d399'; btn.textContent = '✔ 整った'; btn.disabled = true; btn.classList.add('opacity-60');
-        if (locked >= 3){ alive = false; setTimeout(()=>roomCleared('engine'), 400); }
-        else setLine(r.speaker, r.color, 'いいですわ、その調子！ あと' + (3 - locked) + 'つ');
-      } else {
-        mt.mk.classList.add('shake'); setTimeout(()=>mt.mk.classList.remove('shake'), 380);
-        setLine(r.speaker, r.color, 'あら、そこじゃないみたい。緑の帯の真ん中を狙って');
-      }
-    });
-    meters.push(mt);
+  let alive = true;
+  /* --- 効果音（この部屋専用） --- */
+  let AC = null;
+  function ac(){ if (!AC){ try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){} } if (AC && AC.state === 'suspended') AC.resume(); return AC; }
+  function tone(f0, f1, dur, type, vol, delay){
+    const c = ac(); if (!c) return; const t = c.currentTime + (delay || 0);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
   }
+  function noiseBurst(dur, freq, vol){
+    const c = ac(); if (!c) return; const t = c.currentTime;
+    const len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const s = c.createBufferSource(); s.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(300, t + dur); f.Q.value = 0.8;
+    const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(c.destination); s.start(t);
+  }
+  function gse(kind){
+    if (kind === 'stop'){ tone(1900, 900, 0.07, 'square', 0.10); tone(170, 90, 0.13, 'sine', 0.28); }
+    else if (kind === 'lock'){ tone(240, 120, 0.16, 'square', 0.16); noiseBurst(0.55, 1400, 0.22); tone(1318, 1318, 0.12, 'sine', 0.07, 0.04); }
+    else if (kind === 'fail'){ tone(150, 105, 0.22, 'sawtooth', 0.11); }
+    else if (kind === 'fanfare'){ [523, 659, 784, 1046].forEach((fq, i)=>tone(fq, fq, 0.18, 'triangle', 0.13, i * 0.09)); }
+  }
+  /* --- 真鍮の圧力計（SVG） --- */
+  const P = (v, rad)=>{ const a = (-120 + v * 2.4) * Math.PI / 180; return [150 + rad * Math.sin(a), 150 - rad * Math.cos(a)]; };
+  const arcD = (v0, v1, rad)=>{ const p0 = P(v0, rad), p1 = P(v1, rad); return 'M ' + p0[0].toFixed(1) + ' ' + p0[1].toFixed(1) + ' A ' + rad + ' ' + rad + ' 0 0 1 ' + p1[0].toFixed(1) + ' ' + p1[1].toFixed(1); };
+  let ticks = '', nums = '';
+  for (let v = 0; v <= 100; v += 2){
+    const major = v % 10 === 0, p0 = P(v, major ? 102 : 108), p1 = P(v, 116);
+    ticks += '<line x1="' + p0[0].toFixed(1) + '" y1="' + p0[1].toFixed(1) + '" x2="' + p1[0].toFixed(1) + '" y2="' + p1[1].toFixed(1) + '" stroke="' + (major ? '#e8e4d8' : 'rgba(232,228,216,.45)') + '" stroke-width="' + (major ? 3 : 1.5) + '"/>';
+    if (v % 20 === 0){ const pn = P(v, 86); nums += '<text x="' + pn[0].toFixed(1) + '" y="' + pn[1].toFixed(1) + '" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="700" fill="#e8e4d8">' + v + '</text>'; }
+  }
+  let screws = '';
+  [[55,55,-30],[245,55,20],[55,245,55],[245,245,-65]].forEach(s=>{
+    screws += '<g transform="rotate(' + s[2] + ' ' + s[0] + ' ' + s[1] + ')"><circle cx="' + s[0] + '" cy="' + s[1] + '" r="6.5" fill="url(#ggBrass)" stroke="#57400c" stroke-width="1.5"/><line x1="' + (s[0]-4.5) + '" y1="' + s[1] + '" x2="' + (s[0]+4.5) + '" y2="' + s[1] + '" stroke="#57400c" stroke-width="1.8"/></g>';
+  });
+  const wrap = document.createElement('div');
+  wrap.className = 'absolute inset-x-0 top-[2%] mx-auto w-[92%] max-w-[350px]';
+  wrap.innerHTML =
+    '<div class="flex items-center justify-center gap-2 mb-1">'
+    + '<span class="text-[10px] font-bold text-amber-200/90">調律</span>'
+    + '<span class="gg-pip" style="font-size:15px;color:rgba(255,255,255,.25)">●</span>'
+    + '<span class="gg-pip" style="font-size:15px;color:rgba(255,255,255,.25)">●</span>'
+    + '<span class="gg-pip" style="font-size:15px;color:rgba(255,255,255,.25)">●</span>'
+    + '</div>'
+    + '<div id="gg-box" class="relative mx-auto" style="width:min(80vw,300px);cursor:pointer">'
+    + '<svg viewBox="0 0 300 300" class="w-full block" style="filter:drop-shadow(0 14px 22px rgba(0,0,0,.55))">'
+    + '<defs>'
+    + '<radialGradient id="ggBrass" cx="38%" cy="30%" r="80%"><stop offset="0%" stop-color="#f7e08a"/><stop offset="45%" stop-color="#d4a017"/><stop offset="78%" stop-color="#8a6410"/><stop offset="100%" stop-color="#5e430a"/></radialGradient>'
+    + '<radialGradient id="ggFace" cx="50%" cy="42%" r="75%"><stop offset="0%" stop-color="#26334e"/><stop offset="60%" stop-color="#141c2e"/><stop offset="100%" stop-color="#0a0f1e"/></radialGradient>'
+    + '</defs>'
+    + '<circle cx="150" cy="150" r="148" fill="#3a2c07"/>'
+    + '<circle cx="150" cy="150" r="144" fill="url(#ggBrass)"/>'
+    + '<circle cx="150" cy="150" r="128" fill="#0d1424"/>'
+    + '<circle cx="150" cy="150" r="124" fill="url(#ggFace)"/>'
+    + screws
+    + '<path d="' + arcD(0, 5, 110) + '" stroke="rgba(248,113,113,.45)" stroke-width="9" fill="none"/>'
+    + '<path d="' + arcD(95, 100, 110) + '" stroke="rgba(248,113,113,.45)" stroke-width="9" fill="none"/>'
+    + '<path id="gg-zone-glow" stroke="rgba(52,211,153,.16)" stroke-width="19" fill="none" stroke-linecap="round"/>'
+    + '<path id="gg-zone" stroke="rgba(52,211,153,.92)" stroke-width="10" fill="none" stroke-linecap="round"/>'
+    + ticks + nums
+    + '<text x="150" y="202" text-anchor="middle" font-size="11" letter-spacing="3" fill="#94a3b8">PRESSURE</text>'
+    + '<text x="150" y="220" text-anchor="middle" font-size="9" fill="#7d8aa5">キュンキュン機関</text>'
+    + '<g id="gg-needle">'
+    + '<polygon points="145,150 155,150 152.5,180 147.5,180" fill="#94a3b8"/>'
+    + '<polygon points="146.8,150 153.2,150 150.9,52 149.1,52" fill="#e2e8f0"/>'
+    + '<polygon points="149.1,52 150.9,52 150.35,38 149.65,38" fill="#ef4444"/>'
+    + '</g>'
+    + '<circle cx="150" cy="150" r="12" fill="url(#ggBrass)" stroke="#57400c" stroke-width="2"/>'
+    + '<line x1="143" y1="150" x2="157" y2="150" stroke="#57400c" stroke-width="2"/>'
+    + '<ellipse cx="116" cy="90" rx="88" ry="50" fill="#ffffff" opacity="0.055" transform="rotate(-18 116 90)"/>'
+    + '</svg>'
+    + '<div id="gg-steam" class="absolute inset-0 pointer-events-none"></div>'
+    + '</div>'
+    + '<button id="gg-btn" class="pin mt-3 w-full py-3.5 rounded-2xl font-bold text-base text-amber-950" style="background:linear-gradient(180deg,#fde68a,#f59e0b 55%,#d97706);box-shadow:0 6px 18px rgba(245,158,11,.35),inset 0 1px 0 rgba(255,255,255,.7)">止める</button>'
+    + '<p class="text-center text-[10px] text-slate-300/85 mt-2">圧力計をタップしても止められるよ</p>';
   stage.appendChild(wrap);
-  setLine(r.speaker, r.color, '針が左右に揺れているでしょう？ 緑の帯を通る瞬間に「止める」を押して');
-  const t0 = performance.now();
+  const needle = wrap.querySelector('#gg-needle');
+  const zonePath = wrap.querySelector('#gg-zone'), zoneGlow = wrap.querySelector('#gg-zone-glow');
+  const pips = Array.from(wrap.querySelectorAll('.gg-pip'));
+  const box = wrap.querySelector('#gg-box'), btn = wrap.querySelector('#gg-btn');
+  /* --- ゲーム進行 --- */
+  const STAGES = [ { w:24, speed:0.0016 }, { w:17, speed:0.0022 }, { w:12, speed:0.0029 } ];
+  let stageIdx = 0, zone = 30, mode = 'sweep', sweepT = Math.random() * 2000;
+  let x = 50, vel = 0, pressV = 50, pressDir = 1, settleT = 0;
+  function newZone(){
+    const w = STAGES[stageIdx].w;
+    zone = 10 + Math.random() * (80 - w);
+    zonePath.setAttribute('d', arcD(zone, zone + w, 110));
+    zoneGlow.setAttribute('d', arcD(zone, zone + w, 110));
+  }
+  function steamBurst(){
+    const layer = wrap.querySelector('#gg-steam');
+    for (let i = 0; i < 14; i++){
+      const d = document.createElement('div');
+      const sz = 10 + Math.random() * 16, leftSide = i % 2 === 0;
+      d.style.cssText = 'position:absolute;border-radius:9999px;background:radial-gradient(circle,rgba(255,255,255,.95),rgba(255,255,255,0) 70%);filter:blur(1px);width:' + sz + 'px;height:' + sz + 'px;left:' + (leftSide ? 5 + Math.random() * 10 : 85 - Math.random() * 10) + '%;top:' + (56 + Math.random() * 24) + '%';
+      layer.appendChild(d);
+      const dx = (leftSide ? -1 : 1) * (18 + Math.random() * 30), dy = -(26 + Math.random() * 46);
+      d.animate([{ transform:'translate(0,0) scale(.6)', opacity:.9 }, { transform:'translate(' + dx + 'px,' + dy + 'px) scale(2.1)', opacity:0 }], { duration:650 + Math.random() * 450, easing:'cubic-bezier(.2,.7,.3,1)' }).onfinish = ()=>d.remove();
+    }
+  }
+  function resumeSweep(){
+    const sp = STAGES[stageIdx].speed;
+    const s = Math.max(-1, Math.min(1, (pressV - 50) / 48));
+    let th = Math.asin(s); if (pressDir < 0) th = Math.PI - th;
+    sweepT = th / sp; mode = 'sweep';
+  }
+  function judge(){
+    const w = STAGES[stageIdx].w;
+    if (pressV >= zone && pressV <= zone + w){
+      mode = 'locked';
+      gse('lock'); steamBurst();
+      pips[stageIdx].style.color = '#34d399'; pips[stageIdx].style.textShadow = '0 0 10px rgba(52,211,153,.9)';
+      zonePath.animate([{ opacity:1 }, { opacity:.35 }, { opacity:1 }], { duration:480, iterations:2 });
+      if (stageIdx >= 2){
+        setLine(r.speaker, r.color, '全部そろいましたわ……！');
+        gse('fanfare');
+        setTimeout(()=>{ if (alive) roomCleared('engine'); }, 950);
+      } else {
+        setLine(r.speaker, r.color, stageIdx === 0 ? 'カチッ……！ 決まりましたわ' : 'お見事！ あと1つですわ');
+        stageIdx++;
+        setTimeout(()=>{ if (!alive) return; newZone(); setLine(r.speaker, r.color, stageIdx === 1 ? '2段階目。帯が狭くなりますわ、よく見て' : '最終段階。針も速いですわよ……落ち着いて、呼吸を合わせて'); resumeSweep(); }, 1050);
+      }
+    } else {
+      mode = 'shake';
+      gse('fail');
+      box.animate([{ transform:'translateX(0)' }, { transform:'translateX(-6px)' }, { transform:'translateX(5px)' }, { transform:'translateX(-3px)' }, { transform:'translateX(0)' }], { duration:340 });
+      if (pressV < zone) setLine(r.speaker, r.color, zone - pressV <= 6 ? '惜しい！ もう少し右（圧が高め）で止めて' : 'まだ左すぎますわ。針がもっと右へ来たところで');
+      else setLine(r.speaker, r.color, pressV - (zone + w) <= 6 ? '惜しい！ 行き過ぎですわ、もう少し左で' : '右へ行き過ぎですわ。帯はもっと左にありますの');
+      setTimeout(()=>{ if (alive && mode === 'shake') resumeSweep(); }, 680);
+    }
+  }
+  function press(){
+    if (!alive || mode !== 'sweep') return;
+    pressV = x; pressDir = Math.cos(sweepT * STAGES[stageIdx].speed) >= 0 ? 1 : -1;
+    mode = 'settle'; settleT = 0;
+    gse('stop');
+    btn.animate([{ transform:'scale(1)' }, { transform:'scale(.95)' }, { transform:'scale(1)' }], { duration:180 });
+  }
+  btn.addEventListener('click', press);
+  box.addEventListener('pointerdown', press);
+  newZone();
+  setLine(r.speaker, r.color, '大きな圧力計ですわ。針が緑の帯を通る瞬間に止めてくださいな。まずは1段階目');
+  let last = performance.now();
   (function loop(now){
     if (!alive) return;
-    const t = (now || performance.now()) - t0;
-    meters.forEach(mt=>{ if (mt.locked) return; mt.pos = 50 + 47 * Math.sin(t * mt.speed + mt.phase); mt.mk.style.left = mt.pos + '%'; });
+    const t = now || performance.now(), dt = Math.min(50, t - last); last = t;
+    if (mode === 'sweep'){
+      sweepT += dt;
+      const sp = STAGES[stageIdx].speed;
+      x = 50 + 48 * Math.sin(sweepT * sp);
+      vel = 48 * Math.cos(sweepT * sp) * sp * 16.7;
+    } else if (mode === 'settle'){
+      const k = dt / 16.7;
+      vel = (vel + (pressV - x) * 0.055 * k) * Math.pow(0.86, k);
+      x += vel * k;
+      settleT += dt;
+      if ((Math.abs(pressV - x) < 0.35 && Math.abs(vel) < 0.06) || settleT > 1100) judge();
+    }
+    needle.setAttribute('transform', 'rotate(' + (-120 + x * 2.4).toFixed(2) + ' 150 150)');
     requestAnimationFrame(loop);
-  })(t0);
+  })(performance.now());
   gameCleanup = ()=>{ alive = false; stage.innerHTML = ''; };
 }
 

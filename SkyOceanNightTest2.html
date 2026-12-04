@@ -762,6 +762,9 @@
         <div id="dive-frame-wrap" style="position:fixed;inset:0;z-index:500;visibility:hidden;pointer-events:none;background:#0b193c;">
             <iframe id="dive-frame" title="SKY DIVE CATCH!" style="width:100%;height:100%;border:0;display:block;" allow="autoplay"></iframe>
         </div>
+        <div id="interior-frame-wrap" style="position:fixed;inset:0;z-index:500;visibility:hidden;pointer-events:none;background:#0b193c;">
+            <iframe id="interior-frame" title="船内探検" style="width:100%;height:100%;border:0;display:block;" allow="autoplay"></iframe>
+        </div>
         <div id="dive-video-wrap" style="position:fixed;inset:0;z-index:600;display:none;background:#000;pointer-events:auto;">
             <video id="dive-video" style="width:100%;height:100%;object-fit:contain;display:block;" playsinline preload="auto"></video>
             <div style="position:absolute;right:10px;bottom:10px;color:#fff;font-size:11px;opacity:.8;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px;">タップでスキップ</div>
@@ -21358,6 +21361,108 @@ function buildSantaSleigh() {
                 try { startAdventure(); } catch (e) {}
             }, { ground: true, bg: 'image/Deck.jpg' });
         }
+        // 🚢 船内探索（ShipInterior）をストーリーに接続：地図の場面の後、船に戻って3部屋を巡る
+        const INTERIOR_INTRO_LINES = [
+            { id: DIVE_CH.takamaro, emo: 'default', name: 'たかまろ', text: '航路は決まったな。出航前に、船の最終点検をしておこう' },
+            { id: DIVE_CH.himari, emo: 'default', name: 'ひまり', text: '機関の調律は任せてちょうだい。完璧に仕上げますわ' },
+            { id: DIVE_CH.miumaro, emo: 'default', name: 'みうまろ', text: '私はデッキで星読みの準備をします。夜の航路に備えて' },
+            { id: DIVE_CH.yukamaro, emo: 'fun', name: 'ゆかまろ', text: 'よーし、皆で船に戻ろう！ 船内探索、しゅっぱーつ！' }
+        ];
+        const interiorState = { open: false, done: false, placed: false, x: 0, z: 0, rig: null, ring: null, label: null, armed: true, sakurakoPending: false };
+        function interiorFrameUrl() { return 'ShipInterior.html?from=skyocean&v=1'; }
+        (function preloadInteriorFrame() {
+            const fr = document.getElementById('interior-frame');
+            if (fr) fr.src = interiorFrameUrl();
+        })();
+        function startInteriorStage() {
+            openStoryDialogue(INTERIOR_INTRO_LINES, () => { openInteriorFrame(); }, { ground: true });
+        }
+        function openInteriorFrame() {
+            interiorState.open = true;
+            window.__storyFreeze = true;
+            try { pauseAllBgm(); } catch (e) {}
+            const wrap = document.getElementById('interior-frame-wrap');
+            if (wrap) { wrap.style.visibility = 'visible'; wrap.style.pointerEvents = 'auto'; }
+        }
+        function interiorClearsAll() {
+            try {
+                const fr = document.getElementById('interior-frame');
+                const raw = (fr && fr.contentWindow) ? fr.contentWindow.localStorage.getItem('ship_interior_clears_v1') : null;
+                const c = raw ? JSON.parse(raw) : {};
+                return !!(c.bridge && c.saloon && c.engine);
+            } catch (e) { return false; }
+        }
+        function closeInteriorFrame(completed) {
+            const wrap = document.getElementById('interior-frame-wrap');
+            if (wrap) { wrap.style.visibility = 'hidden'; wrap.style.pointerEvents = 'none'; }
+            interiorState.open = false;
+            window.__storyFreeze = false;
+            state.pointerActive = false; state.steerPointerId = null; state.wheelPadDragging = false; state.steerInputX = 0;
+            try { playActiveBgm(); } catch (e) {}
+            if (interiorState.sakurakoPending) {
+                interiorState.sakurakoPending = false;
+                showToast('📖 仲間図鑑に さくらこちゃん を登録しました！');
+            }
+            if (completed && !interiorState.done) {
+                interiorState.done = true;
+                if (interiorState.rig) interiorState.rig.visible = false;
+                showToast('🚢 船内探索コンプリート！');
+                playBridgeScene();
+            } else if (!interiorState.done) {
+                showToast('🚢 船内探索の続きは、金の光柱から再開できます');
+                placeInteriorPoint();
+            }
+        }
+        function placeInteriorPoint() {
+            if (interiorState.placed) { if (interiorState.rig) interiorState.rig.visible = true; interiorState.armed = false; return; }
+            interiorState.x = state.shipX + 18;
+            interiorState.z = state.shipZ + 58;
+            const g = new THREE.Group();
+            const pillar = new THREE.Mesh(
+                new THREE.CylinderGeometry(3, 3, 150, 12, 1, true),
+                new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+            );
+            pillar.position.y = 75;
+            g.add(pillar);
+            const ring = new THREE.Mesh(
+                new THREE.TorusGeometry(11, 1.1, 10, 42),
+                new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+            );
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = 2.2;
+            g.add(ring);
+            g.position.set(interiorState.x, 0, interiorState.z);
+            scene.add(g);
+            const lab = makeTextSprite('🚢 船内探索');
+            lab.position.y = 36; g.add(lab);
+            interiorState.label = lab;
+            interiorState.rig = g; interiorState.ring = ring;
+            interiorState.placed = true; interiorState.armed = false;
+        }
+        function updateInteriorPoint(dt, elapsed) {
+            if (!interiorState.placed || interiorState.done || interiorState.open) return;
+            if (interiorState.ring) interiorState.ring.rotation.z = elapsed * 0.7;
+            const d = Math.hypot(state.shipX - interiorState.x, state.shipZ - interiorState.z);
+            if (!interiorState.armed && d > 45) interiorState.armed = true;
+            if (interiorState.armed && d <= 20 && !storyDialogueState.open) {
+                interiorState.armed = false;
+                openInteriorFrame();
+            }
+        }
+        window.addEventListener('message', (ev) => {
+            const d = ev.data || {};
+            if (!d || d.source !== 'ship-interior') return;
+            if (d.type === 'shipInteriorClear' && d.room === 'saloon') {
+                const already = (typeof storyUnlockedChars === 'object') && !!storyUnlockedChars[DIVE_CH.sakurako];
+                if (!already && typeof window.unlockStoryChars === 'function') {
+                    window.unlockStoryChars([DIVE_CH.sakurako]).then((ok) => { if (ok) interiorState.sakurakoPending = true; });
+                }
+            } else if (d.type === 'shipInteriorAllClear') {
+                if (interiorState.open) closeInteriorFrame(true);
+            } else if (d.type === 'shipInteriorClose') {
+                if (interiorState.open) closeInteriorFrame(interiorClearsAll());
+            }
+        });
         function maybePlayMapScene() {
             if (mapScenePlayed) return;
             if (!(errandDora.done && errandTools.done)) return;
@@ -21368,7 +21473,7 @@ function buildSantaSleigh() {
                 playDiveClip('image/ep18_map.mp4', () => {
                     openStoryDialogue(MAP_SCENE_LINES, () => {
                         showToast('🗺️ クロノ・シトラスの手がかりを得た！');
-                        startBearScene();
+                        startInteriorStage();
                     }, { ground: true });
                 });
             });
@@ -21468,6 +21573,7 @@ function buildSantaSleigh() {
                 }
             }
             try { updateErrand(dt, elapsed); } catch (e) {}
+            try { updateInteriorPoint(dt, elapsed); } catch (e) {}
             try { updateAdventure(dt, elapsed); } catch (e) {}
         }
         function showDiveCine(emoji, text, sub) {
@@ -21679,7 +21785,7 @@ function buildSantaSleigh() {
             }
 
             // 🪂 ダイブゲーム中は本体を一時停止（iframeが全面を覆う）
-            if (diveState.open) return;
+            if (diveState.open || interiorState.open) return;
 
             // 約1分（60秒）ごとに現実の日時から月齢・次の満月を再計算
             moonCalcTick += dt;

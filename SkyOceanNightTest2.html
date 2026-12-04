@@ -13183,6 +13183,9 @@ function buildSantaSleigh() {
         state.xmasEventStart = '';
         state.xmasEventEnd = '';
         state.xmasCardKey = '';
+        state.ep18EventEnabled = false;
+        state.ep18YoutubeUrl = '';
+        state.ep18CardKey = '';
         state.xmasSleighUnlocked = false;
         let xmasUnlockCelebrated = false;
         try { xmasUnlockCelebrated = localStorage.getItem('skyocean_xmas_celebrated') === '1'; } catch (e) {}
@@ -16176,6 +16179,23 @@ function buildSantaSleigh() {
                             <input id="input-xmas-card-key" type="text" placeholder="カード名 or ID" disabled class="w-28 bg-slate-950 border border-rose-400/50 rounded px-1.5 py-0.5 font-mono text-rose-200 text-[10px]">
                         </div>
                         <p class="text-[9px] text-slate-400 leading-snug">期間内に対象カードを持つプレイヤーはログインでクリスマスモード（現状はソリのみ）が解放され、デフォルトONになります。期間かカードが空なら解放されません。</p>
+                    </div>
+
+                    <div class="flex flex-col gap-1.5 bg-white/5 rounded-lg p-2">
+                        <span class="text-[10px] font-bold text-amber-200 border-b border-white/10 pb-1">🎬 第18話 限定ミッション（イベント開放）</span>
+                        <div class="flex items-center justify-between text-[10px] text-amber-100">
+                            <span>イベント開放</span>
+                            <input id="input-ep18-enabled" type="checkbox" disabled class="w-4 h-4 accent-amber-500">
+                        </div>
+                        <div class="flex items-center justify-between text-[10px] text-amber-100">
+                            <span>YouTubeリンク</span>
+                            <input id="input-ep18-youtube" type="text" placeholder="https://youtu.be/..." disabled class="w-28 bg-slate-950 border border-amber-400/50 rounded px-1.5 py-0.5 font-mono text-amber-200 text-[10px]">
+                        </div>
+                        <div class="flex items-center justify-between text-[10px] text-amber-100">
+                            <span>対象カード（名前 or ID）</span>
+                            <input id="input-ep18-card-key" type="text" placeholder="カード名 or ID" disabled class="w-28 bg-slate-950 border border-amber-400/50 rounded px-1.5 py-0.5 font-mono text-amber-200 text-[10px]">
+                        </div>
+                        <p class="text-[9px] text-slate-400 leading-snug">開放すると聖域の近くに光の柱が出現します。近づくとYouTubeへ案内され、動画最後のQRで対象カードを入手したプレイヤーだけが限定ミッションに入場できます。</p>
                     </div>
 
                     <div class="flex flex-col gap-1.5 bg-white/5 rounded-lg p-2">
@@ -21030,6 +21050,8 @@ function buildSantaSleigh() {
             replayAsk.yes = onYes; replayAsk.no = onNo;
             window.__storyFreeze = true;
             document.getElementById('story-confirm-text').textContent = title + '　もう一度再生しますか？';
+            document.getElementById('story-confirm-yes').textContent = 'もう一度プレイ';
+            document.getElementById('story-confirm-no').textContent = 'やめておく';
             ov.style.display = 'flex';
             clearTimeout(replayAsk.timer);
             replayAsk.timer = setTimeout(() => closeReplayAsk(false), 20000);
@@ -21783,8 +21805,79 @@ function buildSantaSleigh() {
             updateOneErrand(errandDora, dt, elapsed);
             updateOneErrand(errandTools, dt, elapsed);
         }
+        // 🎬 第18話イベント開放ゲート：管理者設定ONの時だけ聖域近くに光の柱が出現する。
+        // 柱に近づくとYouTubeへ案内 → 動画最後のQRで限定カード入手 → カード所持で柱から入場（ユーザー設計 2026-12-04）
+        const ep18State = { placed: false, x: 0, z: 0, rig: null, ring: null, label: null, armed: true, entered: false, wentYoutube: false };
+        function ep18HasCard() {
+            const key = (state.ep18CardKey || '').trim();
+            if (!key) return false;
+            return !!((state.vaultCardIds && state.vaultCardIds[key]) || (state.claimedCardKeys && state.claimedCardKeys[key]));
+        }
+        function placeEp18Pillar() {
+            ep18State.x = state.shipX - 40;
+            ep18State.z = state.shipZ - 95;
+            const g = new THREE.Group();
+            const pillar = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 170, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+            pillar.position.y = 85; g.add(pillar);
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(12, 1.2, 10, 42), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+            ring.rotation.x = Math.PI / 2; ring.position.y = 2.2; g.add(ring);
+            g.position.set(ep18State.x, 0, ep18State.z);
+            scene.add(g);
+            const lab = makeTextSprite('🎬 限定ミッション');
+            lab.position.y = 38; g.add(lab);
+            ep18State.label = lab; ep18State.rig = g; ep18State.ring = ring; ep18State.placed = true;
+        }
+        function removeEp18Pillar() {
+            if (ep18State.rig) { try { scene.remove(ep18State.rig); } catch (e) {} ep18State.rig = null; }
+            ep18State.placed = false;
+        }
+        function askEp18Youtube() {
+            const ov = document.getElementById('story-confirm');
+            if (!ov || replayAsk.open) return;
+            replayAsk.open = true;
+            replayAsk.yes = () => {
+                ep18State.wentYoutube = true;
+                if (state.ep18YoutubeUrl) window.open(state.ep18YoutubeUrl, '_blank');
+            };
+            replayAsk.no = null;
+            window.__storyFreeze = true;
+            document.getElementById('story-confirm-text').textContent = '🎬 限定ミッション：第18話をYouTubeで観て、最後のQRコードで限定カードを手に入れよう！ カードを持っていると、この柱からミッションに入場できる。';
+            document.getElementById('story-confirm-yes').textContent = 'YouTubeを開く';
+            document.getElementById('story-confirm-no').textContent = 'あとで';
+            ov.style.display = 'flex';
+            clearTimeout(replayAsk.timer);
+            replayAsk.timer = setTimeout(() => closeReplayAsk(false), 20000);
+        }
+        function updateEp18Gate(dt, elapsed) {
+            if (!state.ep18EventEnabled) { if (ep18State.placed) removeEp18Pillar(); return; }
+            if (!ep18State.placed) {
+                placeEp18Pillar();
+                showToast('🎬 限定ミッションの光の柱が出現！ 近づいてみよう');
+            }
+            if (ep18State.ring) ep18State.ring.rotation.z = elapsed * 0.7;
+            const d = Math.hypot(state.shipX - ep18State.x, state.shipZ - ep18State.z);
+            if (!ep18State.armed && d > 45) ep18State.armed = true;
+            if (ep18State.armed && d <= 20 && !storyDialogueState.open && !replayAsk.open) {
+                ep18State.armed = false;
+                if (ep18HasCard()) {
+                    ep18State.entered = true;
+                    removeEp18Pillar();
+                    showToast('🎬 限定ミッション入場！');
+                } else {
+                    askEp18Youtube();
+                }
+            }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden || !ep18State.wentYoutube || ep18State.entered) return;
+            if (ep18HasCard()) {
+                ep18State.wentYoutube = false;
+                showToast('🎴 限定カードを確認！ 光の柱に近づくとミッションに入場できる');
+            }
+        });
         function updateDiveEvent(dt, elapsed) {
             if (!state.gameStarted || tutorialActive) return;
+            if (!ep18State.entered) { updateEp18Gate(dt, elapsed); return; } // 入場前はゲートだけ（物語は始まらない）
             if (!diveState.placed) {
                 placeDivePoint();
                 if (!diveState.announced) {
@@ -23538,6 +23631,9 @@ function buildSantaSleigh() {
                 'input-xmas-start',
                 'input-xmas-end',
                 'input-xmas-card-key',
+                'input-ep18-enabled',
+                'input-ep18-youtube',
+                'input-ep18-card-key',
                 'input-admin-gift-url',
                 'btn-admin-load-gift',
                 'btn-reset-save',
@@ -24280,6 +24376,21 @@ function buildSantaSleigh() {
                     const xk = document.getElementById('input-xmas-card-key');
                     if (xk && xk.value !== cfg.xmasCardKey) xk.value = cfg.xmasCardKey;
                 }
+                if (typeof cfg.ep18EventEnabled === 'boolean') {
+                    state.ep18EventEnabled = cfg.ep18EventEnabled;
+                    const ee = document.getElementById('input-ep18-enabled');
+                    if (ee) ee.checked = cfg.ep18EventEnabled;
+                }
+                if (typeof cfg.ep18YoutubeUrl === 'string') {
+                    state.ep18YoutubeUrl = cfg.ep18YoutubeUrl;
+                    const ey = document.getElementById('input-ep18-youtube');
+                    if (ey && ey.value !== cfg.ep18YoutubeUrl) ey.value = cfg.ep18YoutubeUrl;
+                }
+                if (typeof cfg.ep18CardKey === 'string') {
+                    state.ep18CardKey = cfg.ep18CardKey;
+                    const ek = document.getElementById('input-ep18-card-key');
+                    if (ek && ek.value !== cfg.ep18CardKey) ek.value = cfg.ep18CardKey;
+                }
                 if (typeof refreshXmasUnlock === 'function') refreshXmasUnlock();
                 if (cfg.cardImageOverrides && typeof cfg.cardImageOverrides === 'object') {
                     settingsCardOverrides = cfg.cardImageOverrides;
@@ -24391,6 +24502,40 @@ function buildSantaSleigh() {
                 state.xmasCardKey = (e.target.value || '').trim();
                 e.target.value = state.xmasCardKey;
                 saveXmasEventSettings();
+            });
+
+            const ep18EnabledInput = document.getElementById('input-ep18-enabled');
+            const ep18YoutubeInput = document.getElementById('input-ep18-youtube');
+            const ep18CardInput = document.getElementById('input-ep18-card-key');
+            async function saveEp18EventSettings() {
+                try {
+                    await setDoc(globalSkyOceanRef, {
+                        ep18EventEnabled: state.ep18EventEnabled === true,
+                        ep18YoutubeUrl: state.ep18YoutubeUrl || '',
+                        ep18CardKey: state.ep18CardKey || '',
+                        updatedAt: Date.now()
+                    }, { merge: true });
+                    showToast('🎬 第18話イベント設定をグローバル更新しました');
+                } catch (err) {
+                    showToast('⚠️ 第18話イベント設定の保存に失敗しました');
+                }
+            }
+            if (ep18EnabledInput) ep18EnabledInput.addEventListener('change', (e) => {
+                if (!state.isAdminUser) { e.target.checked = state.ep18EventEnabled === true; return; }
+                state.ep18EventEnabled = e.target.checked === true;
+                saveEp18EventSettings();
+            });
+            if (ep18YoutubeInput) ep18YoutubeInput.addEventListener('change', (e) => {
+                if (!state.isAdminUser) { e.target.value = state.ep18YoutubeUrl || ''; return; }
+                state.ep18YoutubeUrl = (e.target.value || '').trim();
+                e.target.value = state.ep18YoutubeUrl;
+                saveEp18EventSettings();
+            });
+            if (ep18CardInput) ep18CardInput.addEventListener('change', (e) => {
+                if (!state.isAdminUser) { e.target.value = state.ep18CardKey || ''; return; }
+                state.ep18CardKey = (e.target.value || '').trim();
+                e.target.value = state.ep18CardKey;
+                saveEp18EventSettings();
             });
 
             const windEffectChk = document.getElementById('chk-admin-wind-effect');

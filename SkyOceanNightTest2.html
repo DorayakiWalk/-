@@ -21341,68 +21341,121 @@ function buildSantaSleigh() {
             if (cb) cb(solved);
         }
         document.getElementById('btn-bear-giveup')?.addEventListener('click', () => closeBearPuzzle(false));
-        // 🍰 Scene 18「クリーム」：台本の2行→拭き取りゲーム→ラテ開放→船内探索へ
+        // 🍰 Scene 18「クリーム」：台本の2行→拭き取りゲーム（2ラウンド制＋おかわり＋くすぐり反応＋コンボ）→ラテ開放→船内探索へ
         const CREAM_SCENE_LINES = [
             { id: DIVE_CH.yukamaro, emo: 'fun', name: 'ゆかまろ', text: '美味しい〜！ おかわりある？' },
             { id: DIVE_CH.takamaro, emo: 'default', name: 'たかまろ', text: '口の周りにクリームがついているよ' }
         ];
-        const creamState = { active: false, spots: [], left: 0, rubbing: false };
+        const creamState = { active: false, spots: [], left: 0, rubbing: false, round: 1, combo: 0, lastCleanAt: 0, tickle: 0, giggleUntil: 0, raf: 0, t0: 0 };
         function setCreamComment(t) { const c = document.getElementById('cream-comment'); if (c) c.textContent = t; }
+        function creamSetFace(emo) {
+            const face = document.getElementById('cream-face');
+            if (!face) return;
+            let fu = '';
+            if (typeof getCharacterFace === 'function') fu = getCharacterFace(DIVE_CH.yukamaro, emo) || getCharacterFace(DIVE_CH.yukamaro, 'joy') || getCharacterFace(DIVE_CH.yukamaro, 'default') || '';
+            face.src = fu || 'image/yukamaro_dive.png';
+        }
         function startCreamScene() {
             openStoryDialogue(CREAM_SCENE_LINES, () => { startCreamGame(); }, { ground: true });
         }
         function startCreamGame() {
             const m = document.getElementById('cream-modal');
             if (!m) { finishCreamScene(); return; }
-            creamState.active = true; creamState.spots = []; creamState.left = 3; creamState.rubbing = false;
+            creamState.active = true; creamState.round = 1; creamState.combo = 0; creamState.lastCleanAt = 0; creamState.tickle = 0; creamState.giggleUntil = 0; creamState.rubbing = false;
             window.__storyFreeze = true;
-            const face = document.getElementById('cream-face');
-            const fu = (typeof getCharacterFace === 'function') ? (getCharacterFace(DIVE_CH.yukamaro, 'joy') || getCharacterFace(DIVE_CH.yukamaro, 'fun') || getCharacterFace(DIVE_CH.yukamaro, 'default') || '') : '';
-            if (face) face.src = fu || 'image/yukamaro_dive.png';
+            creamSetFace('joy');
+            setCreamComment('たかまろ「（ハンカチで、優しく拭いてやってくれ）」');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+            syncBottomControllerVisibility();
+            creamSetupRound(1);
+            creamState.t0 = performance.now();
+            const sway = (t) => {
+                if (!creamState.active) return;
+                const w = document.getElementById('cream-face-wrap');
+                if (w && !creamState.rubbing && performance.now() > creamState.giggleUntil) {
+                    const s = Math.sin((t - creamState.t0) / 900);
+                    w.style.transform = 'rotate(' + (s * 2.2).toFixed(2) + 'deg) translateX(' + (s * 4).toFixed(1) + 'px)';
+                }
+                creamState.raf = requestAnimationFrame(sway);
+            };
+            creamState.raf = requestAnimationFrame(sway);
+        }
+        function creamSetupRound(round) {
+            creamState.round = round;
+            creamState.spots = [];
             const spotsEl = document.getElementById('cream-spots');
+            if (!spotsEl) return;
             spotsEl.innerHTML = '';
-            const defs = [{ x: 50, y: 73, s: 21 }, { x: 35, y: 64, s: 16 }, { x: 65, y: 64, s: 16 }];
+            const defs = round === 1
+                ? [{ x: 50, y: 73, s: 21 }, { x: 35, y: 64, s: 16 }, { x: 65, y: 64, s: 16 }]
+                : [{ x: 50, y: 73, s: 19 }, { x: 35, y: 64, s: 15 }, { x: 65, y: 64, s: 15 }, { x: 50, y: 53, s: 13 }, { x: 43, y: 84, s: 13 }];
             defs.forEach((df) => {
                 const sp = document.createElement('div');
                 sp.style.cssText = 'position:absolute;border-radius:9999px;background:radial-gradient(circle,rgba(255,255,255,.98) 30%,rgba(255,251,235,.75) 62%,rgba(255,251,235,0) 78%);left:' + df.x + '%;top:' + df.y + '%;width:' + df.s + '%;height:' + df.s + '%;transform:translate(-50%,-50%);pointer-events:none;filter:drop-shadow(0 1px 2px rgba(120,72,20,.35))';
                 spotsEl.appendChild(sp);
                 creamState.spots.push({ el: sp, x: df.x, y: df.y, r: df.s / 2 + 5, rub: 0, done: false });
             });
-            setCreamComment('たかまろ「（ハンカチで、優しく拭いてやってくれ）」');
-            m.classList.remove('hidden');
-            m.classList.add('flex');
-            syncBottomControllerVisibility();
+            creamState.left = defs.length;
         }
         function creamPoint(e) {
             const w = document.getElementById('cream-face-wrap');
             const r = w.getBoundingClientRect();
             return { x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100 };
         }
+        function creamGiggle() {
+            creamState.giggleUntil = performance.now() + 650;
+            setCreamComment('ゆかまろ「く、くすぐったい〜！」');
+            creamSetFace('fun');
+            const w = document.getElementById('cream-face-wrap');
+            if (w) w.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(0)' }], { duration: 320, iterations: 2 });
+            creamState.spots.forEach((sp) => {
+                if (sp.done) return;
+                sp.x = Math.max(12, Math.min(88, sp.x + (Math.random() * 10 - 5)));
+                sp.y = Math.max(12, Math.min(90, sp.y + (Math.random() * 8 - 4)));
+                sp.el.style.left = sp.x + '%'; sp.el.style.top = sp.y + '%';
+            });
+            setTimeout(() => { if (creamState.active) creamSetFace('joy'); }, 900);
+        }
         function creamRub(e, mult) {
             if (!creamState.active || !creamState.rubbing) return;
             const p = creamPoint(e);
+            let hit = false;
             creamState.spots.forEach((sp) => {
                 if (sp.done) return;
                 const d = Math.hypot(p.x - sp.x, p.y - sp.y);
                 if (d <= sp.r) {
+                    hit = true;
                     sp.rub = Math.min(1, sp.rub + 0.10 * (mult || 1));
                     sp.el.style.opacity = String(1 - sp.rub);
                     if (sp.rub >= 1) {
                         sp.done = true;
                         sp.el.remove();
                         creamState.left--;
-                        if (typeof chaseBeep === 'function') { try { chaseBeep(1318, 0.09); } catch (err) {} }
-                        creamSparkle(p);
-                        if (creamState.left <= 0) { setCreamComment('ゆかまろ「えへへ、きれいになった！ ありがとう♪」'); setTimeout(() => closeCreamGame(true), 800); }
+                        const now = performance.now();
+                        creamState.combo = (now - creamState.lastCleanAt < 1600) ? creamState.combo + 1 : 1;
+                        creamState.lastCleanAt = now;
+                        if (typeof chaseBeep === 'function') { try { chaseBeep(1150 + creamState.combo * 110, 0.09); } catch (err) {} }
+                        creamSparkle(p, creamState.combo);
+                        if (creamState.left <= 0) creamRoundDone();
+                        else if (creamState.combo >= 2) setCreamComment('れんぞく ' + creamState.combo + '！ その調子！');
                         else setCreamComment('あと ' + creamState.left + 'か所、クリームが残ってる！');
                     }
                 }
             });
+            if (!hit && performance.now() > creamState.giggleUntil + 1200) {
+                const dc = Math.hypot(p.x - 50, p.y - 50);
+                if (dc < 47) {
+                    creamState.tickle += (mult || 1);
+                    if (creamState.tickle >= 26) { creamState.tickle = 0; creamGiggle(); }
+                }
+            }
         }
-        function creamSparkle(p) {
+        function creamSparkle(p, combo) {
             const w = document.getElementById('cream-face-wrap');
             if (!w) return;
-            for (let i = 0; i < 6; i++) {
+            const n = Math.min(10, 5 + (combo || 1));
+            for (let i = 0; i < n; i++) {
                 const s = document.createElement('div');
                 s.textContent = '✦';
                 s.style.cssText = 'position:absolute;pointer-events:none;color:#fde68a;font-size:' + (10 + Math.random() * 8) + 'px;left:' + p.x + '%;top:' + p.y + '%;transform:translate(-50%,-50%);text-shadow:0 0 8px #f59e0b;z-index:5';
@@ -21411,10 +21464,36 @@ function buildSantaSleigh() {
                 s.animate([{ transform: 'translate(-50%,-50%) scale(.6)', opacity: 1 }, { transform: 'translate(calc(-50% + ' + (Math.cos(ang) * dist) + 'px), calc(-50% + ' + (Math.sin(ang) * dist) + 'px)) scale(1.1)', opacity: 0 }], { duration: 520, easing: 'ease-out' }).onfinish = () => s.remove();
             }
         }
+        function creamRoundDone() {
+            if (creamState.round === 1) {
+                setCreamComment('ゆかまろ「もぐもぐ……おかわり〜！」');
+                creamSetFace('fun');
+                const w = document.getElementById('cream-face-wrap');
+                if (w) {
+                    const cake = document.createElement('div');
+                    cake.textContent = '🍰';
+                    cake.style.cssText = 'position:absolute;left:50%;bottom:-6%;transform:translateX(-50%) scale(.4);font-size:44px;pointer-events:none;z-index:6;opacity:0';
+                    w.appendChild(cake);
+                    cake.animate([{ opacity: 0, transform: 'translateX(-50%) translateY(10px) scale(.4)' }, { opacity: 1, transform: 'translateX(-50%) translateY(0) scale(1.1)', offset: .35 }, { opacity: 1, transform: 'translateX(-50%) translateY(0) scale(1)', offset: .7 }, { opacity: 0, transform: 'translateX(-50%) translateY(-8px) scale(.7)' }], { duration: 950, easing: 'ease-out' }).onfinish = () => cake.remove();
+                }
+                setTimeout(() => {
+                    if (!creamState.active) return;
+                    creamSetFace('joy');
+                    setCreamComment('たかまろ「……また付いているじゃないか」（呆れつつ、嬉しそう）');
+                    creamSetupRound(2);
+                }, 1050);
+            } else {
+                setCreamComment('ゆかまろ「えへへ、きれいになった！ ありがとう♪」');
+                setTimeout(() => closeCreamGame(true), 900);
+            }
+        }
         function closeCreamGame(cleaned) {
             const m = document.getElementById('cream-modal');
             if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
             creamState.active = false;
+            if (creamState.raf) cancelAnimationFrame(creamState.raf);
+            const w = document.getElementById('cream-face-wrap');
+            if (w) w.style.transform = '';
             window.__storyFreeze = false;
             syncBottomControllerVisibility();
             if (cleaned) showToast('🍰 クリーム、きれいに取れた！');

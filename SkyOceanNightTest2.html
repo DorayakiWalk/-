@@ -16729,6 +16729,28 @@ function buildSantaSleigh() {
             if (windRing.beam) windRing.beam.visible = false;
         }
         function updateWindRing(dt, elapsed) {
+            // 🎈 帰還フェーズ開始を検知したら、帰路上の2個の結晶を進路へ寄せて置き直す（帰還のストレス軽減）
+            try {
+                const curPhase = (typeof chaseMission !== 'undefined' && chaseMission.active) ? chaseMission.phase : '';
+                if (curPhase === 'return' && windRing._lastChasePhase !== 'return') {
+                    const gR = getGoalBiasTarget();
+                    if (gR) {
+                        const dxR = gR.x - state.shipX, dzR = gR.z - state.shipZ;
+                        const gdR = Math.hypot(dxR, dzR);
+                        if (gdR > 90) {
+                            const sorted = etherCrystals.slice().sort((a, b) => (Math.hypot(b.wx + state.airFlowX - state.shipX, b.wz + state.airFlowZ - state.shipZ)) - (Math.hypot(a.wx + state.airFlowX - state.shipX, a.wz + state.airFlowZ - state.shipZ)));
+                            [0.35, 0.7].forEach((fr, i) => {
+                                const cr = sorted[i];
+                                if (!cr) return;
+                                const jx = (Math.random() - 0.5) * 22, jz = (Math.random() - 0.5) * 22;
+                                cr.wx = state.shipX + dxR * fr + jx - state.airFlowX;
+                                cr.wz = state.shipZ + dzR * fr + jz - state.airFlowZ;
+                            });
+                        }
+                    }
+                }
+                windRing._lastChasePhase = curPhase;
+            } catch (e) {}
             // 降下オフセットの追従（どの状態でも必ず巡航高度へ戻れるように先に処理する）
             windRing.diveY += ((windRing.diveTarget || 0) - windRing.diveY) * Math.min(1, dt * 2.0);
             if (Math.abs(windRing.diveY) < 0.02 && !windRing.diveTarget) windRing.diveY = 0;
@@ -16749,7 +16771,8 @@ function buildSantaSleigh() {
             if (d < 15) {
                 windRing.boostUntil = elapsed + 3.5;
                 hideWindRing();
-                windRing.nextAt = elapsed + (getGoalBiasTarget() ? 26 + Math.random() * 20 : 50 + Math.random() * 35);
+                const isReturn = (typeof chaseMission !== 'undefined' && chaseMission.active && chaseMission.phase === 'return');
+                windRing.nextAt = elapsed + (isReturn ? 14 + Math.random() * 10 : (getGoalBiasTarget() ? 26 + Math.random() * 20 : 50 + Math.random() * 35));
                 if (!windRing.hinted) { windRing.hinted = true; showToast('🌀 風の輪！ しばらく加速＆スタミナ消費なし'); }
                 return;
             }
@@ -23691,7 +23714,9 @@ function buildSantaSleigh() {
                     let rd = 160 + Math.random() * 280;
                     let ra = state.heading + (Math.random() - 0.5) * 1.1;
                     const goalB = getGoalBiasTarget();
-                    if (goalB && Math.random() < 0.5) {
+                    // 🎈 荷物お届け（帰還）フェーズはバイアスを強め、帰り道で回復しやすくする（ストレス軽減）
+                    const biasP = (typeof chaseMission !== 'undefined' && chaseMission.active && chaseMission.phase === 'return') ? 0.85 : 0.5;
+                    if (goalB && Math.random() < biasP) {
                         const gd = Math.hypot(goalB.x - state.shipX, goalB.z - state.shipZ);
                         if (gd > 60) {
                             ra = Math.atan2(-(goalB.x - state.shipX), -(goalB.z - state.shipZ)) + (Math.random() - 0.5) * 0.7;

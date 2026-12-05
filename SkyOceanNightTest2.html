@@ -1189,6 +1189,8 @@
                     <span id="map-fragment-label" class="ml-auto text-amber-300 font-mono font-bold text-[10px]">📜断片 0/24</span>
                 </div>
 
+                <div id="windring-record-line" class="w-full text-[10px] text-sky-200/90 bg-slate-950/65 px-2 py-1 rounded-lg border border-white/10">🌀 風の輪の記録：まだなし</div>
+
                 <div class="w-full bg-slate-950/85 border border-amber-400/35 rounded-xl p-2.5 text-[11px] text-amber-100 flex flex-col gap-1">
                     <div class="flex items-center justify-between border-b border-white/10 pb-1">
                         <span id="map-info-category" class="px-2 py-0.5 rounded bg-amber-500/30 text-amber-200 font-bold text-[10px]">🗺️ 海図情報</span>
@@ -16643,8 +16645,35 @@ function buildSantaSleigh() {
         }
 
         // 🌀 雲の上リング（風の輪）：通常飛行でも出現し、潜ると短時間加速＆スタミナ消費なし。目的地への進路に優先出現（改善プランv3 フェーズ2）
-        const windRing = { pool: [], course: [], idx: 0, courseStart: 0, nextAt: 55, boostUntil: -1, hinted: false, diveY: 0, climbRate: 13, baseOpacity: 0.95, wasNear: false, descending: false, _prevDiveY: 0, _climbSet: false, _lastChasePhase: '' };
+        const windRing = { pool: [], course: [], idx: 0, courseStart: 0, nextAt: 55, boostUntil: -1, hinted: false, diveY: 0, climbRate: 13, baseOpacity: 0.95, wasNear: false, descending: false, _prevDiveY: 0, _climbSet: false, _lastChasePhase: '', rollT: 0, rollAdd: 0, wasDiving: false, boostVis: 0, streaks: null, streakMat: null, streakItems: [] };
         const WIND_CHAIN_ALTS = [40, 36, 32, 28]; // コースの奥ほど少し深く（ただし雲の帯＝雲層36±7の内側に収め、最下層が地面に潜らない範囲に）
+        // 🌀 風の輪の記録（海図タブに表示・端末に保存）
+        let windRingRec = { passes: 0, courses: 0, best: 0 };
+        try { const wr = JSON.parse(localStorage.getItem('skyocean_windring_records_v1') || 'null'); if (wr) windRingRec = Object.assign(windRingRec, wr); } catch (e) {}
+        function saveWindRingRec() {
+            try { localStorage.setItem('skyocean_windring_records_v1', JSON.stringify(windRingRec)); } catch (e) {}
+            const el = document.getElementById('windring-record-line');
+            if (el) el.textContent = `🌀 風の輪の記録：通算 ${windRingRec.passes} 回通過 ／ コース制覇 ${windRingRec.courses} 回 ／ 最多 ${windRingRec.best} 連`;
+        }
+        function buildWindStreaks() {
+            const grp = new THREE.Group();
+            const geo = new THREE.PlaneGeometry(0.32, 7);
+            geo.rotateX(-Math.PI / 2);
+            const mat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+            const items = [];
+            for (let i = 0; i < 22; i++) {
+                const m = new THREE.Mesh(geo, mat);
+                m.position.set((Math.random() < 0.5 ? -1 : 1) * (5 + Math.random() * 12), -5 + Math.random() * 12, -30 + Math.random() * 60);
+                grp.add(m);
+                items.push(m);
+            }
+            grp.visible = false;
+            scene.add(grp);
+            windRing.streaks = grp;
+            windRing.streakMat = mat;
+            windRing.streakItems = items;
+        }
+        saveWindRingRec();
         function buildWindRingUnit() {
             // 追跡の雲リングと同じ「雲パフ」構成（雲シェーダーを共有）。前後に層を重ねて厚みを持たせる
             const mat = cloudMat.clone();
@@ -16808,6 +16837,40 @@ function buildSantaSleigh() {
                     u.mat.uniforms.uGlobalOpacity.value = windRing.baseOpacity;
                 }
             });
+            // 🌀 バレルロール（潜れた瞬間のアクロバット）
+            if (windRing.rollT > 0) {
+                windRing.rollT = Math.max(0, windRing.rollT - dt);
+                const p = 1 - windRing.rollT / 0.85;
+                const e2 = p * p * (3 - 2 * p);
+                windRing.rollAdd = Math.PI * 2 * e2;
+                if (windRing.rollT === 0) windRing.rollAdd = 0;
+            }
+            // 💨 ブースト中の視界と流線（本当に速くなっている時だけの演出）
+            const boosting = elapsed < windRing.boostUntil;
+            windRing.boostVis += ((boosting ? 1 : 0) - windRing.boostVis) * Math.min(1, dt * 3);
+            if (state.gameStarted && !(typeof chaseState !== 'undefined' && chaseState.active)) {
+                const fovT = boosting ? 66 : 58;
+                if (Math.abs(camera.fov - fovT) > 0.05) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
+            }
+            if (!windRing.streaks && state.gameStarted) buildWindStreaks();
+            if (windRing.streaks) {
+                windRing.streaks.visible = windRing.boostVis > 0.02;
+                if (windRing.streaks.visible) {
+                    windRing.streaks.position.copy(shipGroup.position);
+                    windRing.streaks.rotation.y = state.heading;
+                    windRing.streakMat.opacity = 0.32 * windRing.boostVis;
+                    windRing.streakItems.forEach(m => {
+                        m.position.z += dt * 60 * windRing.boostVis;
+                        if (m.position.z > 32) { m.position.z = -32; m.position.x = (Math.random() < 0.5 ? -1 : 1) * (5 + Math.random() * 12); m.position.y = -5 + Math.random() * 12; }
+                    });
+                }
+            }
+            // 🔔 巡航高度に戻りきった合図（小さな2音）
+            if (windRing.diveY < -6) windRing.wasDiving = true;
+            if (windRing.wasDiving && windRing.diveY > -0.5 && !windRing.course.length) {
+                windRing.wasDiving = false;
+                try { chaseBeep(784, 0.16); setTimeout(() => { try { chaseBeep(1046, 0.26); } catch (e) {} }, 95); } catch (e) {}
+            }
             if (blocked) {
                 if (windRing.course.length) endWindCourse(false);
                 return;
@@ -16824,14 +16887,28 @@ function buildSantaSleigh() {
                     fadeWindRing(target.unit);
                     windRing.idx++;
                     windRing.wasNear = false;
+                    windRing.rollT = 0.85;
+                    windRingRec.passes++;
+                    saveWindRingRec();
+                    try { chaseBeep(1318, 0.12); } catch (e) {}
                     const isReturn = (typeof chaseMission !== 'undefined' && chaseMission.active && chaseMission.phase === 'return');
                     if (windRing.idx >= windRing.course.length) {
-                        const wasLong = windRing.course.length >= 3;
+                        const courseLen = windRing.course.length;
+                        const wasLong = courseLen >= 3;
                         windRing.boostUntil = elapsed + (wasLong ? 6 : 3.5);
                         endWindCourse(false);
                         windRing.nextAt = elapsed + (isReturn ? 16 + Math.random() * 10 : 42 + Math.random() * 25);
-                        if (wasLong) showToast('🌀 コース制覇！ 深く潜り抜けた！（長めの加速）');
-                        else if (!windRing.hinted) { windRing.hinted = true; showToast('🌀 風の輪！ しばらく加速＆スタミナ消費なし'); }
+                        windRingRec.courses++;
+                        if (courseLen > windRingRec.best) windRingRec.best = courseLen;
+                        saveWindRingRec();
+                        try { chaseBeep(1568, 0.2); } catch (e) {}
+                        if (state.gameMode === 'test') showToast('🛠️ [TEST] コース制覇！（テストモード中のため種は反映されません）');
+                        else {
+                            state.territorySeeds += 1;
+                            if (typeof updateSeedUI === 'function') updateSeedUI();
+                            if (typeof updateFooterButtonStates === 'function') updateFooterButtonStates();
+                            showToast(wasLong ? '🌀 コース制覇！ 深く潜り抜けた！ 🌱種+1' : '🌀 コース制覇！ 🌱種+1');
+                        }
                     } else {
                         windRing.boostUntil = elapsed + 3.5;
                         showToast(`🌀 潜れた！ 次はもっと深い（${windRing.idx + 1}/${windRing.course.length}）`);
@@ -16841,6 +16918,7 @@ function buildSantaSleigh() {
                 if ((windRing.wasNear && targetDist > 26) || targetDist > 340 || elapsed - windRing.courseStart > 75) {
                     // ❌ 高さが合わず通り過ぎた／離れすぎた：コース終了
                     const missed = windRing.wasNear && targetDist > 26;
+                    if (windRing.idx > windRingRec.best) { windRingRec.best = windRing.idx; saveWindRingRec(); }
                     endWindCourse(true);
                     windRing.nextAt = elapsed + 25 + Math.random() * 15;
                     if (missed) showToast('🌫️ 高さが合わず、輪を潜り損ねた…');
@@ -22986,6 +23064,9 @@ function buildSantaSleigh() {
                         const ringDrainMult = (elapsed < windRing.boostUntil) ? 0 : 1;
                         if (windRing.descending) {
                             state.fuel = Math.min(100, state.fuel + 3.0 * dt);
+                        } else if ((GAME_ASSETS.shipCruiseAltitude + windRing.diveY) <= 45) {
+                            // ☁️ 低空（雲層付近）を飛んでいる間は微回復する（低空飛行の実利）
+                            state.fuel = Math.min(100, state.fuel + 2.0 * dt);
                         } else if (!tutorialActive && !window.__storyFreeze && !(typeof storyDialogueState !== 'undefined' && storyDialogueState.open)) state.fuel = Math.max(0, state.fuel - baseNetDrain * staminaWindMult * (inTailwindLane ? 0.6 : 1.0) * earlyLvDrainMult * ringDrainMult * dt); // 動画・場面・チャットの間はスタミナを減らさない（ユーザー報告 2026-12-04） // 🧚チュートリアル中はスタミナも減らない
                         if (state.fuel <= 0.2 && !state.exhaustedNotified) {
                             state.exhaustedNotified = true;
@@ -23305,7 +23386,7 @@ function buildSantaSleigh() {
             }
             shipGroup.rotation.y = state.heading;
             shipGroup.rotation.x = windPitchBack;
-            shipGroup.rotation.z = -state.steerInputX * 0.22 + Math.sin(elapsed * 1.4) * 0.03 + windRollJitter;
+            shipGroup.rotation.z = -state.steerInputX * 0.22 + Math.sin(elapsed * 1.4) * 0.03 + windRollJitter + (windRing.rollAdd || 0); // 🌀 風の輪を潜った直後はバレルロール
 
             const flapSpeed = canMove ? (state.inTerritory ? 3.6 : 4.2) : 1.2;
             const flap = Math.sin(elapsed * flapSpeed) * (inHeadwindZone ? 0.21 : 0.18);

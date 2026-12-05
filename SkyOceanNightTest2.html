@@ -16643,14 +16643,46 @@ function buildSantaSleigh() {
         }
 
         // 🌀 雲の上リング（風の輪）：通常飛行でも出現し、潜ると短時間加速＆スタミナ消費なし。目的地への進路に優先出現（改善プランv3 フェーズ2）
-        const windRing = { mesh: null, active: false, x: 0, z: 0, spawnAt: 0, nextAt: 55, boostUntil: -1, hinted: false };
+        const windRing = { mesh: null, mat: null, active: false, x: 0, z: 0, spawnAt: 0, nextAt: 55, boostUntil: -1, hinted: false };
+        function buildWindRingMesh() {
+            // 追跡の雲リングと同じ「雲パフ」 construction（雲シェーダーを共有し、本物の雲の輪にする）
+            const mat = cloudMat.clone();
+            mat.uniforms.uCloudTex = cloudUniforms.uCloudTex;
+            mat.uniforms.uCameraPos = cloudUniforms.uCameraPos;
+            mat.uniforms.uBaseColor = cloudUniforms.uBaseColor;
+            mat.uniforms.uShadeColor = cloudUniforms.uShadeColor;
+            mat.uniforms.uGlobalOpacity.value = 0.95;
+            const grp = new THREE.Group();
+            const puffGeo = new THREE.PlaneGeometry(1, 1);
+            const nP = 26;
+            for (let j = 0; j < nP; j++) {
+                const a = (j / nP) * Math.PI * 2;
+                const rr = 16 + (Math.random() * 0.5 - 0.25);
+                const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
+                const w = 11 + Math.random() * 3;
+                const l1 = new THREE.Mesh(puffGeo, mat);
+                l1.scale.set(w, w * 0.82, 1);
+                l1.position.set(px, py, (Math.random() - 0.5) * 1.2);
+                l1.rotation.z = Math.random() * Math.PI * 2;
+                grp.add(l1);
+                const l2 = new THREE.Mesh(puffGeo, mat);
+                l2.scale.set(w * 0.85, w * 0.7, 1);
+                l2.position.set(px, py, (Math.random() - 0.5) * 1.2);
+                l2.rotation.y = (Math.random() - 0.5) * 0.9;
+                l2.rotation.z = Math.random() * Math.PI * 2;
+                grp.add(l2);
+            }
+            grp.visible = false;
+            scene.add(grp);
+            windRing.mesh = grp;
+            windRing.mat = mat;
+        }
         function spawnWindRing(elapsed) {
             try {
-                if (!windRing.mesh) {
-                    windRing.mesh = new THREE.Mesh(new THREE.TorusGeometry(16, 0.9, 10, 40), new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.85, depthWrite: false }));
-                    windRing.mesh.visible = false;
-                    scene.add(windRing.mesh);
-                }
+                // ☁️ 雲の輪は「雲が発生できる空域」でだけ出す：実雲量が少ない空・clear_sea・台風中は出現しない（世界の嘘にしない）
+                const cover = (typeof effectiveCloudCover === 'function') ? effectiveCloudCover() : 55;
+                if (cover < 30 || state.weatherMode === 'clear_sea' || state.typhoonActive) { windRing.nextAt = elapsed + 30; return; }
+                if (!windRing.mesh) buildWindRingMesh();
                 const goalW = getGoalBiasTarget();
                 let bearing, dist = 115 + Math.random() * 45;
                 if (goalW) {
@@ -16694,8 +16726,8 @@ function buildSantaSleigh() {
                 return;
             }
             if (windRing.mesh) {
-                windRing.mesh.rotation.z = elapsed * 0.8;
-                windRing.mesh.material.opacity = 0.65 + Math.sin(elapsed * 2.4) * 0.2;
+                windRing.mesh.rotation.z = elapsed * 0.35;
+                if (windRing.mat) windRing.mat.uniforms.uGlobalOpacity.value = 0.85 + Math.sin(elapsed * 2.4) * 0.1;
             }
         }
 

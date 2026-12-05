@@ -16643,10 +16643,10 @@ function buildSantaSleigh() {
         }
 
         // 🌀 雲の上リング（風の輪）：通常飛行でも出現し、潜ると短時間加速＆スタミナ消費なし。目的地への進路に優先出現（改善プランv3 フェーズ2）
-        const windRing = { mesh: null, mat: null, beam: null, active: false, x: 0, z: 0, alt: 36, chain: 0, spawnAt: 0, nextAt: 55, boostUntil: -1, hinted: false, diveY: 0, diveTarget: 0, climbRate: 13, baseOpacity: 0.95, wasNear: false, _lastChasePhase: '', _prevTarget: 0 };
-        const WIND_CHAIN_ALTS = [36, 29, 22, 16]; // チェーンごとに少し深く（雲層→雲海の底へ）
-        function buildWindRingMesh() {
-            // 追跡の雲リングと同じ「雲パフ」構成（雲シェーダーを共有し、本物の雲の輪にする）
+        const windRing = { pool: [], course: [], idx: 0, courseStart: 0, nextAt: 55, boostUntil: -1, hinted: false, diveY: 0, climbRate: 13, baseOpacity: 0.95, wasNear: false, descending: false, _prevDiveY: 0, _climbSet: false, _lastChasePhase: '' };
+        const WIND_CHAIN_ALTS = [36, 29, 22, 16]; // コースの奥ほど少し深く（雲層→雲海の底へ）
+        function buildWindRingUnit() {
+            // 追跡の雲リングと同じ「雲パフ」構成（雲シェーダーを共有）。前後に層を重ねて厚みを持たせる
             const mat = cloudMat.clone();
             mat.uniforms.uCloudTex = cloudUniforms.uCloudTex;
             mat.uniforms.uCameraPos = cloudUniforms.uCameraPos;
@@ -16655,12 +16655,12 @@ function buildSantaSleigh() {
             mat.uniforms.uGlobalOpacity.value = 0.95;
             const grp = new THREE.Group();
             const puffGeo = new THREE.PlaneGeometry(1, 1);
-            const nP = 26;
+            const nP = 22;
             for (let j = 0; j < nP; j++) {
                 const a = (j / nP) * Math.PI * 2;
                 const rr = 16 + (Math.random() * 0.5 - 0.25);
                 const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
-                const w = 11 + Math.random() * 3;
+                const w = 12 + Math.random() * 3;
                 const l1 = new THREE.Mesh(puffGeo, mat);
                 l1.scale.set(w, w * 0.82, 1);
                 l1.position.set(px, py, (Math.random() - 0.5) * 1.2);
@@ -16673,74 +16673,69 @@ function buildSantaSleigh() {
                 l2.rotation.z = Math.random() * Math.PI * 2;
                 grp.add(l2);
             }
-            // 奥行きの厚み：後ろに大きなパフを8つ重ね、後方からでも薄く見えないようにする
+            // 厚み：前後に大きなパフの層を重ね、どの角度からでも薄く見えないようにする
             for (let j = 0; j < 8; j++) {
                 const a = (j / 8) * Math.PI * 2 + 0.39;
                 const w = 16 + Math.random() * 3;
                 const lb = new THREE.Mesh(puffGeo, mat);
                 lb.scale.set(w, w * 0.8, 1);
-                lb.position.set(Math.cos(a) * 16, Math.sin(a) * 16, -3.2);
+                lb.position.set(Math.cos(a) * 16, Math.sin(a) * 16, -3.4);
                 lb.rotation.z = Math.random() * Math.PI * 2;
                 grp.add(lb);
+                const lf = new THREE.Mesh(puffGeo, mat);
+                lf.scale.set(w * 0.9, w * 0.72, 1);
+                lf.position.set(Math.cos(a + 0.2) * 15, Math.sin(a + 0.2) * 15, 3.4);
+                lf.rotation.z = Math.random() * Math.PI * 2;
+                grp.add(lf);
             }
             grp.visible = false;
             scene.add(grp);
-            windRing.mesh = grp;
-            windRing.mat = mat;
-            // 巡航高度から輪の位置が分かるよう、輪から上へ細い光の柱を立てる
-            const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-            beam.visible = false;
-            scene.add(beam);
-            windRing.beam = beam;
+            return { mesh: grp, mat, animT: -1 };
         }
-        function spawnWindRing(elapsed, chainStep) {
+        function spawnWindRing(elapsed) {
             try {
-                // ☁️ 天気条件の見直し：雲が全く存在しない空（clear_sea・台風中）では出さないが、実天気が晴れでも「薄い雲の輪」として出せるようにし、濃さは実雲量に追従させる（遊べない日を作らない）
+                // ☁️ 天気：雲が全く存在しない空（clear_sea・台風中）では出さない。実天気が晴れでも「薄い雲の輪」として出せ、濃さは実雲量に追従（遊べない日を作らない）
                 const cover = (typeof effectiveCloudCover === 'function') ? effectiveCloudCover() : 55;
                 if (state.gameMode !== 'test' && (state.weatherMode === 'clear_sea' || state.typhoonActive)) { windRing.nextAt = elapsed + 30; return; }
-                if (!windRing.mesh) buildWindRingMesh();
+                if (!windRing.pool.length) { for (let i = 0; i < 4; i++) windRing.pool.push(buildWindRingUnit()); }
                 windRing.baseOpacity = state.gameMode === 'test' ? 0.95 : (cover >= 50 ? 0.95 : (cover >= 25 ? 0.85 : 0.62));
-                const step = chainStep || 0;
-                windRing.alt = WIND_CHAIN_ALTS[Math.min(step, WIND_CHAIN_ALTS.length - 1)];
+                // コースは最初から全リングを並べて出す（後出しにしない）。長さは1〜4（2〜3が多め）
+                const r = Math.random();
+                const n = r < 0.25 ? 1 : (r < 0.55 ? 2 : (r < 0.8 ? 3 : 4));
                 const goalW = getGoalBiasTarget();
-                let bearing, dist = step > 0 ? 78 + Math.random() * 22 : 80 + Math.random() * 35;
-                if (step > 0) {
-                    // チェーン継続：進路のほぼ真っ直ぐ先（少しだけ目的地へ寄せる）
-                    bearing = state.heading + (Math.random() - 0.5) * 0.3;
-                    if (goalW) {
-                        const gb = Math.atan2(-(goalW.x - state.shipX), -(goalW.z - state.shipZ));
-                        let db = gb - bearing; while (db > Math.PI) db -= Math.PI * 2; while (db < -Math.PI) db += Math.PI * 2;
-                        bearing += db * 0.35;
-                    }
-                } else if (goalW) {
-                    const gd = Math.hypot(goalW.x - state.shipX, goalW.z - state.shipZ);
-                    if (gd > 110) { bearing = Math.atan2(-(goalW.x - state.shipX), -(goalW.z - state.shipZ)) + (Math.random() - 0.5) * 0.35; dist = Math.min(dist, gd * 0.6); }
-                    else bearing = state.heading + (Math.random() - 0.5) * 0.8;
-                } else {
-                    bearing = state.heading + (Math.random() - 0.5) * 0.8;
+                let bearing = state.heading + (Math.random() - 0.5) * 0.5;
+                if (goalW) {
+                    const gb = Math.atan2(-(goalW.x - state.shipX), -(goalW.z - state.shipZ));
+                    let db = gb - bearing; while (db > Math.PI) db -= Math.PI * 2; while (db < -Math.PI) db += Math.PI * 2;
+                    bearing += db * 0.55;
                 }
-                windRing.x = state.shipX - Math.sin(bearing) * dist;
-                windRing.z = state.shipZ - Math.cos(bearing) * dist;
-                windRing.mesh.position.copy(getCurvedPosition(windRing.x, windRing.z, windRing.alt));
-                windRing.mesh.lookAt(getCurvedPosition(windRing.x - Math.sin(bearing), windRing.z - Math.cos(bearing), windRing.alt));
-                windRing.mesh.visible = true;
-                if (windRing.beam) {
-                    const bh = GAME_ASSETS.shipCruiseAltitude - windRing.alt;
-                    windRing.beam.scale.y = bh / 46;
-                    windRing.beam.position.copy(getCurvedPosition(windRing.x, windRing.z, (GAME_ASSETS.shipCruiseAltitude + windRing.alt) / 2));
-                    windRing.beam.visible = true;
+                let px = state.shipX, pz = state.shipZ;
+                windRing.course = [];
+                for (let i = 0; i < n; i++) {
+                    const dist = i === 0 ? 80 + Math.random() * 30 : 85 + Math.random() * 20;
+                    bearing += (Math.random() - 0.5) * 0.22;
+                    px = px - Math.sin(bearing) * dist;
+                    pz = pz - Math.cos(bearing) * dist;
+                    const alt = WIND_CHAIN_ALTS[i];
+                    const unit = windRing.pool[i];
+                    unit.mesh.position.copy(getCurvedPosition(px, pz, alt));
+                    unit.mesh.lookAt(getCurvedPosition(px - Math.sin(bearing), pz - Math.cos(bearing), alt));
+                    unit.mesh.scale.set(1, 1, 1);
+                    unit.mat.uniforms.uGlobalOpacity.value = windRing.baseOpacity;
+                    unit.mesh.visible = true;
+                    unit.animT = -1;
+                    windRing.course.push({ unit, x: px, z: pz, alt });
                 }
-                windRing.active = true;
+                windRing.idx = 0;
                 windRing.wasNear = false;
-                windRing.spawnAt = elapsed;
+                windRing.courseStart = elapsed;
             } catch (e) {}
         }
-        function hideWindRing(endChain) {
-            windRing.active = false;
-            windRing.diveTarget = 0;
-            if (endChain) windRing.chain = 0;
-            if (windRing.mesh) windRing.mesh.visible = false;
-            if (windRing.beam) windRing.beam.visible = false;
+        function fadeWindRing(unit) { if (unit.animT < 0) unit.animT = 0.16; } // 広がりながら消える相から開始
+        function endWindCourse(fadeRest) {
+            windRing.course.forEach((c, i) => { if (i >= windRing.idx && fadeRest) fadeWindRing(c.unit); else if (i >= windRing.idx) c.unit.mesh.visible = false; });
+            windRing.course = [];
+            windRing.idx = 0;
         }
         function updateWindRing(dt, elapsed) {
             // 🎈 帰還フェーズ開始を検知したら、帰路上の2個の結晶を進路へ寄せて置き直す（帰還のストレス軽減）
@@ -16765,71 +16760,86 @@ function buildSantaSleigh() {
                 }
                 windRing._lastChasePhase = curPhase;
             } catch (e) {}
-            // 降下オフセットの追従（どの状態でも必ず巡航高度へ戻れるように先に処理する）
-            // 巡航高度へ戻る時は「いまの深さから3.5秒で戻りきる」速度にし、高さがブースト残り時間の目安になるようにする
-            if (windRing.diveTarget === 0 && windRing._prevTarget !== 0 && windRing.diveY < -1) windRing.climbRate = Math.max(6, Math.abs(windRing.diveY) / 3.5);
-            windRing._prevTarget = windRing.diveTarget || 0;
-            if ((windRing.diveTarget || 0) > windRing.diveY) {
-                windRing.diveY = Math.min(windRing.diveTarget || 0, windRing.diveY + windRing.climbRate * dt);
+            const blocked = !state.gameStarted || tutorialActive || window.__storyMode || (typeof chaseState !== 'undefined' && chaseState.active) || state.anchored;
+            const target = (!blocked && windRing.idx < windRing.course.length) ? windRing.course[windRing.idx] : null;
+            // 🧲 吸い寄せ：対象リングに近づくほど、その高度へ引き寄せられる（近づくのが遅れると高度が合いきらず潜り損ねる）
+            let desiredDive = 0, targetDist = Infinity;
+            if (target) {
+                targetDist = Math.hypot(state.shipX - target.x, state.shipZ - target.z);
+                const pull = Math.max(0, Math.min(1, (85 - targetDist) / 65));
+                const e = pull * pull * (3 - 2 * pull);
+                desiredDive = -(GAME_ASSETS.shipCruiseAltitude - target.alt) * e;
+            }
+            if (desiredDive < windRing.diveY) {
+                windRing.diveY = Math.max(desiredDive, windRing.diveY - 30 * dt); // 降下は最大30/秒（吸い寄せの追従上限）
             } else {
-                windRing.diveY += ((windRing.diveTarget || 0) - windRing.diveY) * Math.min(1, dt * 2.0);
+                if (desiredDive === 0 && windRing.diveY < -1 && !windRing._climbSet) { windRing.climbRate = Math.max(6, Math.abs(windRing.diveY) / 3.5); windRing._climbSet = true; }
+                if (desiredDive !== 0) windRing._climbSet = false;
+                windRing.diveY = Math.min(desiredDive, windRing.diveY + windRing.climbRate * dt);
             }
-            if (Math.abs(windRing.diveY) < 0.02 && !windRing.diveTarget) windRing.diveY = 0;
-            if (!state.gameStarted || tutorialActive || window.__storyMode || (typeof chaseState !== 'undefined' && chaseState.active) || state.anchored) {
-                if (windRing.active) hideWindRing(true);
-                windRing.diveTarget = 0;
-                return;
-            }
-            if (!windRing.active) {
-                // チェーンの合間は低空をホールドして次の輪に備える
-                windRing.diveTarget = windRing.chain > 0 ? -20 : 0;
-                if (elapsed >= windRing.nextAt && state.speed > 0.18) spawnWindRing(elapsed, windRing.chain);
-                return;
-            }
-            const d = Math.hypot(state.shipX - windRing.x, state.shipZ - windRing.z);
-            // 🌀 近づくにつれて輪の高度へ自動降下する。降下の追従速度に上限があるため、遅れて向きを変えると降下が間に合わず潜り損ねる（駆け引き）
-            const diveDepth = GAME_ASSETS.shipCruiseAltitude - windRing.alt;
-            const farTarget = windRing.chain > 0 ? -14 : 0;
-            if (d >= 60) windRing.diveTarget = farTarget;
-            else if (d <= 20) windRing.diveTarget = -diveDepth;
-            else { const t = (60 - d) / 40; windRing.diveTarget = farTarget + (-diveDepth - farTarget) * (t * t * (3 - 2 * t)); }
-            const shipAlt = GAME_ASSETS.shipCruiseAltitude + windRing.diveY;
-            if (d < 16) windRing.wasNear = true;
-            if (d < 15 && Math.abs(shipAlt - windRing.alt) <= 9) {
-                // ✅ 高度が合って潜れた
-                const isReturn = (typeof chaseMission !== 'undefined' && chaseMission.active && chaseMission.phase === 'return');
-                if (windRing.chain >= WIND_CHAIN_ALTS.length - 1) {
-                    windRing.boostUntil = elapsed + 6;
-                    hideWindRing(true);
-                    windRing.nextAt = elapsed + (isReturn ? 16 + Math.random() * 10 : 42 + Math.random() * 25);
-                    showToast('🌀 チェーン達成！ 深く潜り抜けた！（長めの加速）');
+            if (Math.abs(windRing.diveY) < 0.02 && desiredDive === 0) { windRing.diveY = 0; windRing._climbSet = false; }
+            windRing.descending = windRing.diveY < windRing._prevDiveY - 0.002;
+            windRing._prevDiveY = windRing.diveY;
+            // 通過アニメ：しぼんで→広がって→消える
+            windRing.pool.forEach(u => {
+                if (u.animT < 0) return;
+                u.animT += dt;
+                const t = u.animT;
+                if (t < 0.16) {
+                    const k = t / 0.16;
+                    u.mesh.scale.setScalar(1 - 0.28 * k);
+                } else if (t < 0.62) {
+                    const k = (t - 0.16) / 0.46;
+                    u.mesh.scale.setScalar(0.72 + 0.85 * k);
+                    u.mat.uniforms.uGlobalOpacity.value = windRing.baseOpacity * (1 - k);
                 } else {
-                    windRing.boostUntil = elapsed + 3.5;
-                    windRing.chain++;
-                    hideWindRing(false);
-                    windRing.nextAt = elapsed + 0.6;
-                    if (!windRing.hinted) { windRing.hinted = true; showToast('🌀 風の輪！ しばらく加速＆スタミナ消費なし'); }
-                    else showToast(`🌀 ${windRing.chain + 1}連目へ！ 次はもっと深い`);
+                    u.animT = -1;
+                    u.mesh.visible = false;
+                    u.mesh.scale.set(1, 1, 1);
+                    u.mat.uniforms.uGlobalOpacity.value = windRing.baseOpacity;
                 }
+            });
+            if (blocked) {
+                if (windRing.course.length) endWindCourse(false);
                 return;
             }
-            if (windRing.wasNear && d > 26) {
-                // ❌ 高さが合わずに通り過ぎた（潜り損ね）
-                hideWindRing(true);
-                windRing.nextAt = elapsed + 25 + Math.random() * 15;
-                showToast('🌫️ 高さが合わず、輪を潜り損ねた…');
+            if (!windRing.course.length) {
+                if (elapsed >= windRing.nextAt && state.speed > 0.18) spawnWindRing(elapsed);
                 return;
             }
-            if (d > 340 || elapsed - windRing.spawnAt > 45) {
-                hideWindRing(true);
-                windRing.nextAt = elapsed + 20 + Math.random() * 20;
-                return;
+            if (target) {
+                const shipAlt = GAME_ASSETS.shipCruiseAltitude + windRing.diveY;
+                if (targetDist < 16) windRing.wasNear = true;
+                if (targetDist < 15 && Math.abs(shipAlt - target.alt) <= 9) {
+                    // ✅ 高度が合って潜れた：そのリングはアニメで消え、次のリングは既に見えている
+                    fadeWindRing(target.unit);
+                    windRing.idx++;
+                    windRing.wasNear = false;
+                    const isReturn = (typeof chaseMission !== 'undefined' && chaseMission.active && chaseMission.phase === 'return');
+                    if (windRing.idx >= windRing.course.length) {
+                        const wasLong = windRing.course.length >= 3;
+                        windRing.boostUntil = elapsed + (wasLong ? 6 : 3.5);
+                        endWindCourse(false);
+                        windRing.nextAt = elapsed + (isReturn ? 16 + Math.random() * 10 : 42 + Math.random() * 25);
+                        if (wasLong) showToast('🌀 コース制覇！ 深く潜り抜けた！（長めの加速）');
+                        else if (!windRing.hinted) { windRing.hinted = true; showToast('🌀 風の輪！ しばらく加速＆スタミナ消費なし'); }
+                    } else {
+                        windRing.boostUntil = elapsed + 3.5;
+                        showToast(`🌀 潜れた！ 次はもっと深い（${windRing.idx + 1}/${windRing.course.length}）`);
+                    }
+                    return;
+                }
+                if ((windRing.wasNear && targetDist > 26) || targetDist > 340 || elapsed - windRing.courseStart > 75) {
+                    // ❌ 高さが合わず通り過ぎた／離れすぎた：コース終了
+                    const missed = windRing.wasNear && targetDist > 26;
+                    endWindCourse(true);
+                    windRing.nextAt = elapsed + 25 + Math.random() * 15;
+                    if (missed) showToast('🌫️ 高さが合わず、輪を潜り損ねた…');
+                    return;
+                }
+                target.unit.mesh.rotation.z = elapsed * 0.35;
+                target.unit.mat.uniforms.uGlobalOpacity.value = windRing.baseOpacity * (0.92 + Math.sin(elapsed * 2.4) * 0.08);
             }
-            if (windRing.mesh) {
-                windRing.mesh.rotation.z = elapsed * 0.35;
-                if (windRing.mat) windRing.mat.uniforms.uGlobalOpacity.value = windRing.baseOpacity * (0.92 + Math.sin(elapsed * 2.4) * 0.08);
-            }
-            if (windRing.beam) windRing.beam.material.opacity = 0.10 + Math.sin(elapsed * 2.4) * 0.035;
         }
 
         // 🌱 空に浮かぶ種（シャボン玉に包まれてプカプカ浮く目に見える種：低確率で船の前方に出現し、触れると確定で種+1）
@@ -22962,9 +22972,12 @@ function buildSantaSleigh() {
                         staminaWindMult = Math.max(0.6, Math.min(2.0, staminaWindMult));
 
                         // 🌿 序盤（Lv1-2）は圏外の消耗を×0.7に緩和し、風の輪ブースト中は消耗しない（改善プランv3 フェーズ1/2）
+                        // ⬇️ 風の輪へ吸い寄せられて下降している間は、消費せず回復する
                         const earlyLvDrainMult = (troubleLevelByCount(state.troubleCount || 0) <= 2) ? 0.7 : 1.0;
                         const ringDrainMult = (elapsed < windRing.boostUntil) ? 0 : 1;
-                        if (!tutorialActive && !window.__storyFreeze && !(typeof storyDialogueState !== 'undefined' && storyDialogueState.open)) state.fuel = Math.max(0, state.fuel - baseNetDrain * staminaWindMult * (inTailwindLane ? 0.6 : 1.0) * earlyLvDrainMult * ringDrainMult * dt); // 動画・場面・チャットの間はスタミナを減らさない（ユーザー報告 2026-12-04） // 🧚チュートリアル中はスタミナも減らない
+                        if (windRing.descending) {
+                            state.fuel = Math.min(100, state.fuel + 3.0 * dt);
+                        } else if (!tutorialActive && !window.__storyFreeze && !(typeof storyDialogueState !== 'undefined' && storyDialogueState.open)) state.fuel = Math.max(0, state.fuel - baseNetDrain * staminaWindMult * (inTailwindLane ? 0.6 : 1.0) * earlyLvDrainMult * ringDrainMult * dt); // 動画・場面・チャットの間はスタミナを減らさない（ユーザー報告 2026-12-04） // 🧚チュートリアル中はスタミナも減らない
                         if (state.fuel <= 0.2 && !state.exhaustedNotified) {
                             state.exhaustedNotified = true;
                             showToast(`⚠️ 向かい風でスタミナが尽きました！「🌱開拓」で航路標を置くか「GPS」で${state.sanctuaryRadiusKm}km保護圏へ帰還しましょう`);

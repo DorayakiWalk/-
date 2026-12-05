@@ -10646,7 +10646,7 @@
         whalePitch.add(typhoonWhale3d);
         whalePitch.add(typhoonWhaleBlue);
         whalePivot.visible = false;
-        const whaleState = { mode: 'swim', breachT: 0, nextBreachAt: -1, toastShown: false, species: 'humpback', away: true };
+        const whaleState = { mode: 'swim', breachT: 0, nextBreachAt: -1, toastShown: false, species: 'humpback', away: true, diveT: 0, nextDiveAt: -1, diveDur: 16, splashedDown: false, splashedUp: false };
         // 台風クジラは2種からランダムに選ぶ：ザトウクジラ／シロナガスクジラ
         function whaleSetSpecies(sp) {
             whaleState.species = sp;
@@ -23706,8 +23706,53 @@ function buildSantaSleigh() {
                                 saveGameToLocal();
                             }
                         }
+                        // 🐋 深潜り：ときどき雲海の底へ大きく潜り、しばらくして別の場所で浮上する（見ている人がいる時だけ）
+                        if (whaleState.nextDiveAt < 0) whaleState.nextDiveAt = elapsed + 25;
+                        if (whaleState.mode === 'swim' && state.gameStarted && elapsed >= whaleState.nextDiveAt) {
+                            if (wDist < 560) {
+                                whaleState.mode = 'deepdive';
+                                whaleState.diveT = 0;
+                                whaleState.diveDur = 15 + Math.random() * 6;
+                                whaleState.splashedDown = false;
+                                whaleState.splashedUp = false;
+                            } else {
+                                whaleState.nextDiveAt = elapsed + 10;
+                            }
+                        }
                         let alt = swimAlt + Math.sin(elapsed * 0.5) * 1.5;
                         let pitch = 0, spd = 1, roll = 0;
+                        if (whaleState.mode === 'deepdive') {
+                            whaleState.diveT += dt;
+                            const t = whaleState.diveT, D = whaleState.diveDur, DEEP = 16;
+                            if (t < 3.5) {
+                                // 潜行：頭を下げて雲海へ沈む
+                                const p = t / 3.5, s = p * p * (3 - 2 * p);
+                                alt += (DEEP - swimAlt) * s;
+                                pitch = -0.52 * Math.sin(p * Math.PI);
+                                whaleSetBend(-0.2 * Math.sin(p * Math.PI));
+                                spd = 1.5;
+                                if (!whaleState.splashedDown && alt < GAME_ASSETS.cloudLayerAltitude + 2) { whaleState.splashedDown = true; spawnWhaleSplash(wx2, wz2, GAME_ASSETS.cloudLayerAltitude); }
+                            } else if (t < D - 3.5) {
+                                // 深泳：雲海の底を進む（渦の円盤の下で姿は隠れる）
+                                alt = DEEP + Math.sin(elapsed * 0.4) * 1.2;
+                                pitch = 0;
+                                whaleSetBend(0.05 * Math.sin(elapsed * 0.7));
+                                spd = 1.15;
+                            } else if (t < D) {
+                                // 浮上：頭を上げて雲海を突き破る
+                                const p = (t - (D - 3.5)) / 3.5, s = p * p * (3 - 2 * p);
+                                alt += (DEEP - swimAlt) * (1 - s);
+                                pitch = 0.46 * Math.sin(p * Math.PI);
+                                whaleSetBend(0.18 * Math.sin(p * Math.PI));
+                                spd = 1.5;
+                                if (!whaleState.splashedUp && alt > GAME_ASSETS.cloudLayerAltitude - 2) { whaleState.splashedUp = true; spawnWhaleSplash(wx2, wz2, GAME_ASSETS.cloudLayerAltitude); }
+                            } else {
+                                whaleState.mode = 'swim';
+                                whaleState.nextDiveAt = elapsed + 55 + Math.random() * 40;
+                                whaleSetBend(0);
+                                pitch = 0;
+                            }
+                        }
                         if (whaleState.mode === 'breach') {
                             // ブリーチング：Geminiデモ版の振り付けを導入（22秒ループデモの空中モーション準拠）。
                             // 深く潜る → 加速しながら65°へ構えて上昇 → 放物線で打ち上がり、ピッチを前に回しながら

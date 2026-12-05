@@ -2364,7 +2364,9 @@
             const chance = isFairyLuckActive()
                 ? GAME_ASSETS.fairySeedDropChance
                 : GAME_ASSETS.baseSeedDropChance;
-            return Math.random() < chance;
+            // 🌱 効率系の成長：レベルが上がると種の実りが少し良くなる（最大+4pt・改善プランv3 フェーズ3）
+            const lvBonus = Math.min(0.04, Math.max(0, troubleLevelByCount(state.troubleCount || 0) - 1) * 0.01);
+            return Math.random() < Math.min(0.95, chance + lvBonus);
         }
 
         function syncBottomControllerVisibility() {
@@ -16602,7 +16604,99 @@ function buildSantaSleigh() {
                 wx: Math.cos(ang) * rad,
                 wz: Math.sin(ang) * rad
             });
+            // ✨ 視認性の目印：結晶に淡い光の暈を重ね、遠くからでも見つけやすくする（改善プランv3 フェーズ1）
+            try {
+                const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: getSparkTexture(), color: isStarRelic ? 0xfcd34d : 0x67e8f9, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+                glow.scale.set(14, 14, 1);
+                mesh.add(glow);
+            } catch (e) {}
             crystalGroup.add(mesh);
+        }
+
+        // 🎯 現在の目的地（結晶や風の輪の出現を寄せる先）。なければ null（改善プランv3 フェーズ2）
+        function getGoalBiasTarget() {
+            try {
+                if (window.__storyMode) return null;
+                if (typeof chaseMission !== 'undefined' && chaseMission.active) {
+                    if (chaseMission.phase === 'search' && chaseState.bird) return { x: chaseState.bird.x, z: chaseState.bird.z };
+                    if (chaseMission.phase === 'return' && chaseMission.inst && !chaseMission.inst.dead) return { x: (chaseMission.inst.curX ?? chaseMission.inst.x), z: (chaseMission.inst.curZ ?? chaseMission.inst.z) };
+                }
+                if (typeof puzzleMission !== 'undefined' && puzzleMission.active) {
+                    let best = null, bestD = Infinity;
+                    puzzleMission.pieces.forEach(pc => { if (pc.got) return; const d = Math.hypot(pc.x - state.shipX, pc.z - state.shipZ); if (d < bestD) { bestD = d; best = pc; } });
+                    if (best) return { x: best.x, z: best.z };
+                }
+                if (typeof accidentState !== 'undefined' && accidentState.list) {
+                    let best = null, bestD = Infinity;
+                    accidentState.list.forEach(a => {
+                        if (!a || a.dead || a.phase === 'done') return;
+                        const ax = (a.curX !== undefined && a.curX !== null) ? a.curX : a.x;
+                        const az = (a.curZ !== undefined && a.curZ !== null) ? a.curZ : a.z;
+                        if (ax === undefined || ax === null || az === undefined || az === null) return;
+                        const d = Math.hypot(ax - state.shipX, az - state.shipZ);
+                        if (d < bestD) { bestD = d; best = { x: ax, z: az }; }
+                    });
+                    return best;
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        // 🌀 雲の上リング（風の輪）：通常飛行でも出現し、潜ると短時間加速＆スタミナ消費なし。目的地への進路に優先出現（改善プランv3 フェーズ2）
+        const windRing = { mesh: null, active: false, x: 0, z: 0, spawnAt: 0, nextAt: 55, boostUntil: -1, hinted: false };
+        function spawnWindRing(elapsed) {
+            try {
+                if (!windRing.mesh) {
+                    windRing.mesh = new THREE.Mesh(new THREE.TorusGeometry(16, 0.9, 10, 40), new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.85, depthWrite: false }));
+                    windRing.mesh.visible = false;
+                    scene.add(windRing.mesh);
+                }
+                const goalW = getGoalBiasTarget();
+                let bearing, dist = 115 + Math.random() * 45;
+                if (goalW) {
+                    const gd = Math.hypot(goalW.x - state.shipX, goalW.z - state.shipZ);
+                    if (gd > 130) { bearing = Math.atan2(-(goalW.x - state.shipX), -(goalW.z - state.shipZ)) + (Math.random() - 0.5) * 0.35; dist = Math.min(dist, gd * 0.7); }
+                    else bearing = state.heading + (Math.random() - 0.5) * 0.8;
+                } else {
+                    bearing = state.heading + (Math.random() - 0.5) * 0.8;
+                }
+                windRing.x = state.shipX - Math.sin(bearing) * dist;
+                windRing.z = state.shipZ - Math.cos(bearing) * dist;
+                windRing.mesh.position.copy(getCurvedPosition(windRing.x, windRing.z, GAME_ASSETS.shipCruiseAltitude));
+                windRing.mesh.lookAt(getCurvedPosition(windRing.x - Math.sin(bearing), windRing.z - Math.cos(bearing), GAME_ASSETS.shipCruiseAltitude));
+                windRing.mesh.visible = true;
+                windRing.active = true;
+                windRing.spawnAt = elapsed;
+            } catch (e) {}
+        }
+        function updateWindRing(dt, elapsed) {
+            if (!state.gameStarted || tutorialActive || window.__storyMode || (typeof chaseState !== 'undefined' && chaseState.active) || state.anchored) {
+                if (windRing.mesh && windRing.active) { windRing.mesh.visible = false; windRing.active = false; }
+                return;
+            }
+            if (!windRing.active) {
+                if (elapsed >= windRing.nextAt && state.speed > 0.18) spawnWindRing(elapsed);
+                return;
+            }
+            const d = Math.hypot(state.shipX - windRing.x, state.shipZ - windRing.z);
+            if (d < 15) {
+                windRing.boostUntil = elapsed + 3.5;
+                windRing.active = false;
+                if (windRing.mesh) windRing.mesh.visible = false;
+                windRing.nextAt = elapsed + (getGoalBiasTarget() ? 26 + Math.random() * 20 : 50 + Math.random() * 35);
+                if (!windRing.hinted) { windRing.hinted = true; showToast('🌀 風の輪！ しばらく加速＆スタミナ消費なし'); }
+                return;
+            }
+            if (d > 340 || elapsed - windRing.spawnAt > 45) {
+                windRing.active = false;
+                if (windRing.mesh) windRing.mesh.visible = false;
+                windRing.nextAt = elapsed + 20 + Math.random() * 20;
+                return;
+            }
+            if (windRing.mesh) {
+                windRing.mesh.rotation.z = elapsed * 0.8;
+                windRing.mesh.material.opacity = 0.65 + Math.sin(elapsed * 2.4) * 0.2;
+            }
         }
 
         // 🌱 空に浮かぶ種（シャボン玉に包まれてプカプカ浮く目に見える種：低確率で船の前方に出現し、触れると確定で種+1）
@@ -22705,7 +22799,8 @@ function buildSantaSleigh() {
                 const tutPark = tutorialActive && (tutorialStep === 0 || (tutIsMoveStep && !tutorialMoveArmed));
                 if (!fpsBaseRate) { fpsSampleSum += dt; if (++fpsSampleN >= 90) { const avgDt = fpsSampleSum / fpsSampleN; fpsBaseRate = [60, 90, 120].reduce((p, c) => Math.abs(c - 1 / avgDt) < Math.abs(p - 1 / avgDt) ? c : p); } }
                 const frameScale = fpsBaseRate ? Math.min(dt * fpsBaseRate, 3) : 1;
-                const groundStep = state.speed * GAME_ASSETS.groundSpeedFactor * zoneSpeedMult * windSpeedMult * (tutPark ? 0 : 1) * (window.__storyFreeze ? 0 : 1) * laneSpeedBoost * frameScale;
+                const windRingBoost = (elapsed < windRing.boostUntil) ? 1.6 : 1.0; // 🌀 風の輪ブースト中は×1.6（改善プランv3）
+                const groundStep = state.speed * GAME_ASSETS.groundSpeedFactor * zoneSpeedMult * windSpeedMult * (tutPark ? 0 : 1) * (window.__storyFreeze ? 0 : 1) * laneSpeedBoost * windRingBoost * frameScale;
                 const upperAirStep = groundStep * (GAME_ASSETS.upperAirSpeedMultiplier - 1.0);
 
                 state.shipX -= Math.sin(state.heading) * groundStep;
@@ -22733,7 +22828,10 @@ function buildSantaSleigh() {
                         }
                         staminaWindMult = Math.max(0.6, Math.min(2.0, staminaWindMult));
 
-                        if (!tutorialActive && !window.__storyFreeze && !(typeof storyDialogueState !== 'undefined' && storyDialogueState.open)) state.fuel = Math.max(0, state.fuel - baseNetDrain * staminaWindMult * (inTailwindLane ? 0.6 : 1.0) * dt); // 動画・場面・チャットの間はスタミナを減らさない（ユーザー報告 2026-12-04） // 🧚チュートリアル中はスタミナも減らない
+                        // 🌿 序盤（Lv1-2）は圏外の消耗を×0.7に緩和し、風の輪ブースト中は消耗しない（改善プランv3 フェーズ1/2）
+                        const earlyLvDrainMult = (troubleLevelByCount(state.troubleCount || 0) <= 2) ? 0.7 : 1.0;
+                        const ringDrainMult = (elapsed < windRing.boostUntil) ? 0 : 1;
+                        if (!tutorialActive && !window.__storyFreeze && !(typeof storyDialogueState !== 'undefined' && storyDialogueState.open)) state.fuel = Math.max(0, state.fuel - baseNetDrain * staminaWindMult * (inTailwindLane ? 0.6 : 1.0) * earlyLvDrainMult * ringDrainMult * dt); // 動画・場面・チャットの間はスタミナを減らさない（ユーザー報告 2026-12-04） // 🧚チュートリアル中はスタミナも減らない
                         if (state.fuel <= 0.2 && !state.exhaustedNotified) {
                             state.exhaustedNotified = true;
                             showToast(`⚠️ 向かい風でスタミナが尽きました！「🌱開拓」で航路標を置くか「GPS」で${state.sanctuaryRadiusKm}km保護圏へ帰還しましょう`);
@@ -23509,6 +23607,7 @@ function buildSantaSleigh() {
                 snowGeo.attributes.position.needsUpdate = true;
             }
 
+            updateWindRing(dt, elapsed);
             const cSpan = 700;
             etherCrystals.forEach(cr => {
                 const relX = cr.wx + state.airFlowX - state.shipX;
@@ -23522,8 +23621,17 @@ function buildSantaSleigh() {
 
                 if (state.gameStarted && Math.hypot(dx, dz) < 10.5) {
                     // テンポ改善：回収した結晶は船の前方に再配置する（進めば何かに当たる）
-                    const rd = 160 + Math.random() * 280;
-                    const ra = state.heading + (Math.random() - 0.5) * 1.1;
+                    // 🎯 目的地バイアス：約半分は「今の目的地の方向」へ寄せて再配置する（改善プランv3 フェーズ2）
+                    let rd = 160 + Math.random() * 280;
+                    let ra = state.heading + (Math.random() - 0.5) * 1.1;
+                    const goalB = getGoalBiasTarget();
+                    if (goalB && Math.random() < 0.5) {
+                        const gd = Math.hypot(goalB.x - state.shipX, goalB.z - state.shipZ);
+                        if (gd > 60) {
+                            ra = Math.atan2(-(goalB.x - state.shipX), -(goalB.z - state.shipZ)) + (Math.random() - 0.5) * 0.7;
+                            rd = Math.max(140, Math.min(430, gd * 0.55));
+                        }
+                    }
                     cr.wx = state.shipX - state.airFlowX - Math.sin(ra) * rd;
                     cr.wz = state.shipZ - state.airFlowZ - Math.cos(ra) * rd;
                     if (state.gameMode === 'test') {
@@ -23534,15 +23642,17 @@ function buildSantaSleigh() {
                     if (gotSeed) state.territorySeeds += 1;
                     updateFooterButtonStates();
                     const seedText = gotSeed ? ' / 🌱種+1獲得！' : ' (種なし)';
+                    // 💧 効率系の成長：レベルが上がると結晶の回復量が少し増える（最大+5・改善プランv3 フェーズ3）
+                    const crBonus = Math.min(5, Math.max(0, troubleLevelByCount(state.troubleCount || 0) - 1) * 1.25);
 
                     if (cr.isStarRelic) {
                         if (!unlockRandomStarFragment(`黄金の空中遺物(${seedText})`)) {
-                            state.fuel = Math.min(100, state.fuel + 40);
-                            showToast(`✨ 黄金の空中遺物を回収！（スタミナ+40%${seedText}）`);
+                            state.fuel = Math.min(100, state.fuel + 40 + crBonus);
+                            showToast(`✨ 黄金の空中遺物を回収！（スタミナ+${Math.round(40 + crBonus)}%${seedText}）`);
                         }
                     } else {
-                        state.fuel = Math.min(100, state.fuel + 30);
-                        showToast(`💧 蒼空エーテル結晶を回収！（スタミナ+30%${seedText}）`);
+                        state.fuel = Math.min(100, state.fuel + 30 + crBonus);
+                        showToast(`💧 蒼空エーテル結晶を回収！（スタミナ+${Math.round(30 + crBonus)}%${seedText}）`);
                     }
                 }
             });

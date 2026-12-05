@@ -8332,6 +8332,219 @@
         }
         cloudClusters.forEach((cl, i) => { cl.rank = cloudRankOrder[i]; });
 
+        // 🌊🐟🕊️ 低空の発見シリーズ：雲しぶき・飛び魚・渡り鳥（下降／低空飛行の楽しさ）
+        const lowAltLife = { spray: null, fish: [], fishTimer: 2.5, flock: null, flockTimer: 35, escortT: 0 };
+        function buildCloudSpray() {
+            const N = 90;
+            const pos = new Float32Array(N * 3);
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const mat = new THREE.PointsMaterial({ color: 0xf4faff, size: 2.4, transparent: true, opacity: 0, depthWrite: false });
+            const pts = new THREE.Points(geo, mat);
+            pts.visible = false;
+            pts.frustumCulled = false;
+            scene.add(pts);
+            lowAltLife.spray = { pts, pos, vel: new Float32Array(N * 3), life: new Float32Array(N), N, head: 0 };
+        }
+        function spawnCloudSpray(x, z, y, n, power) {
+            if (!lowAltLife.spray) buildCloudSpray();
+            const S = lowAltLife.spray;
+            for (let i = 0; i < n; i++) {
+                const idx = S.head; S.head = (S.head + 1) % S.N;
+                const c = getCurvedPosition(x + (Math.random() - 0.5) * 3, z + (Math.random() - 0.5) * 3, y + Math.random() * 1.5);
+                S.pos[idx * 3] = c.x; S.pos[idx * 3 + 1] = c.y; S.pos[idx * 3 + 2] = c.z;
+                const a = Math.random() * Math.PI * 2, r = (2 + Math.random() * 6) * (power || 1);
+                S.vel[idx * 3] = Math.cos(a) * r;
+                S.vel[idx * 3 + 1] = 3 + Math.random() * 6 * (power || 1);
+                S.vel[idx * 3 + 2] = Math.sin(a) * r;
+                S.life[idx] = 0.55 + Math.random() * 0.3;
+            }
+            S.pts.visible = true;
+        }
+        function updateCloudSpray(dt) {
+            const S = lowAltLife.spray;
+            if (!S || !S.pts.visible) return;
+            let alive = false;
+            for (let i = 0; i < S.N; i++) {
+                if (S.life[i] <= 0) continue;
+                alive = true;
+                S.life[i] -= dt;
+                S.vel[i * 3 + 1] -= 13 * dt;
+                S.pos[i * 3] += S.vel[i * 3] * dt;
+                S.pos[i * 3 + 1] += S.vel[i * 3 + 1] * dt;
+                S.pos[i * 3 + 2] += S.vel[i * 3 + 2] * dt;
+                if (S.life[i] <= 0) S.pos[i * 3 + 1] = -999;
+            }
+            S.pts.geometry.attributes.position.needsUpdate = true;
+            S.pts.material.opacity = 0.75;
+            if (!alive) S.pts.visible = false;
+        }
+        function buildFish() {
+            const g = new THREE.Group();
+            const mat = new THREE.MeshBasicMaterial({ color: 0xa9d9ff });
+            const body = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), mat);
+            body.scale.set(0.55, 0.5, 2.3);
+            g.add(body);
+            const tail = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.0, 4), mat);
+            tail.scale.set(0.18, 1, 1);
+            tail.rotation.x = Math.PI / 2;
+            tail.position.z = 1.55;
+            g.add(tail);
+            const finGeo = new THREE.PlaneGeometry(1.15, 0.42);
+            const finMat = new THREE.MeshBasicMaterial({ color: 0xdff2ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+            const finL = new THREE.Mesh(finGeo, finMat);
+            finL.position.set(-0.75, 0.05, -0.15);
+            finL.rotation.z = 0.5;
+            g.add(finL);
+            const finR = new THREE.Mesh(finGeo, finMat);
+            finR.position.set(0.75, 0.05, -0.15);
+            finR.rotation.z = -0.5;
+            g.add(finR);
+            g.visible = false;
+            scene.add(g);
+            return { mesh: g, t: 99, dur: 1.05, x: 0, z: 0, dirA: 0, len: 16, h: 9, baseY: 37 };
+        }
+        function updateFish(dt, elapsed, shipAlt) {
+            // 低空にいる時だけ、近くの雲海から飛び魚が跳ねる
+            lowAltLife.fishTimer -= dt;
+            if (shipAlt < 50 && lowAltLife.fishTimer <= 0) {
+                lowAltLife.fishTimer = 1.6 + Math.random() * 1.8;
+                const nF = 1 + Math.floor(Math.random() * 3);
+                for (let i = 0; i < nF; i++) {
+                    let f = lowAltLife.fish.find(f2 => f2.t >= f2.dur);
+                    if (!f && lowAltLife.fish.length < 9) { f = buildFish(); lowAltLife.fish.push(f); }
+                    if (!f) break;
+                    const a0 = Math.random() * Math.PI * 2, r0 = 13 + Math.random() * 26;
+                    f.x = state.shipX + Math.cos(a0) * r0;
+                    f.z = state.shipZ + Math.sin(a0) * r0;
+                    f.dirA = state.heading + (Math.random() - 0.5) * 1.6;
+                    f.len = 13 + Math.random() * 9;
+                    f.h = 7 + Math.random() * 4.5;
+                    f.baseY = GAME_ASSETS.cloudLayerAltitude + (Math.random() - 0.5) * 5;
+                    f.t = 0;
+                    f.mesh.visible = true;
+                    spawnCloudSpray(f.x, f.z, f.baseY, 4, 0.7);
+                }
+            }
+            lowAltLife.fish.forEach(f => {
+                if (f.t >= f.dur) { f.mesh.visible = false; return; }
+                f.t += dt;
+                const p = Math.min(1, f.t / f.dur);
+                const fx = f.x - Math.sin(f.dirA) * f.len * p;
+                const fz = f.z - Math.cos(f.dirA) * f.len * p;
+                const fy = f.baseY + Math.sin(p * Math.PI) * f.h;
+                f.mesh.position.copy(getCurvedPosition(fx, fz, fy));
+                f.mesh.rotation.set(0, 0, 0);
+                f.mesh.rotation.y = f.dirA;
+                f.mesh.rotation.x = Math.atan2(Math.cos(p * Math.PI) * Math.PI * f.h / f.dur, f.len / f.dur) * 0.9;
+                if (f.t >= f.dur) spawnCloudSpray(fx, fz, f.baseY, 4, 0.7);
+            });
+        }
+        function buildBird() {
+            const g = new THREE.Group();
+            const mat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+            const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), mat);
+            body.scale.set(0.6, 0.55, 2.0);
+            g.add(body);
+            const wingGeo = new THREE.PlaneGeometry(1.7, 0.5);
+            const wingMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, side: THREE.DoubleSide });
+            const wl = new THREE.Mesh(wingGeo, wingMat);
+            wl.position.x = -0.95;
+            const pivotL = new THREE.Group();
+            pivotL.add(wl);
+            g.add(pivotL);
+            const wr2 = new THREE.Mesh(wingGeo, wingMat);
+            wr2.position.x = 0.95;
+            const pivotR = new THREE.Group();
+            pivotR.add(wr2);
+            g.add(pivotR);
+            scene.add(g);
+            return { mesh: g, pivotL, pivotR, phase: Math.random() * 6.28, ox: 0, oz: 0, ob: 0 };
+        }
+        function updateFlock(dt, elapsed, shipAlt) {
+            const F = lowAltLife.flock;
+            if (!F) {
+                lowAltLife.flockTimer -= dt;
+                if (lowAltLife.flockTimer <= 0 && state.gameStarted) {
+                    const birds = [];
+                    const nB = 8;
+                    for (let i = 0; i < nB; i++) {
+                        const b = buildBird();
+                        const side = i % 2 === 0 ? 1 : -1;
+                        const rank = Math.ceil(i / 2);
+                        b.ox = side * rank * 3.4;
+                        b.oz = rank * 3.8;
+                        b.ob = rank * 0.9;
+                        birds.push(b);
+                    }
+                    const a0 = Math.random() * Math.PI * 2;
+                    lowAltLife.flock = {
+                        birds,
+                        x: state.shipX + Math.cos(a0) * 280,
+                        z: state.shipZ + Math.sin(a0) * 280,
+                        heading: Math.random() * Math.PI * 2,
+                        alt: 47 + Math.random() * 6,
+                        age: 0,
+                        rewarded: false
+                    };
+                    lowAltLife.escortT = 0;
+                }
+                return;
+            }
+            F.age += dt;
+            F.heading += Math.sin(elapsed * 0.05) * 0.12 * dt;
+            const spd = 11;
+            F.x -= Math.sin(F.heading) * spd * dt;
+            F.z -= Math.cos(F.heading) * spd * dt;
+            const dShip = Math.hypot(F.x - state.shipX, F.z - state.shipZ);
+            if (dShip > 720 || F.age > 170) {
+                F.birds.forEach(b => { scene.remove(b.mesh); });
+                lowAltLife.flock = null;
+                lowAltLife.flockTimer = 130 + Math.random() * 110;
+                return;
+            }
+            F.birds.forEach(b => {
+                const wx = F.x - Math.sin(F.heading) * b.oz + Math.cos(F.heading) * b.ox;
+                const wz = F.z - Math.cos(F.heading) * b.oz - Math.sin(F.heading) * b.ox;
+                const wy = F.alt + Math.sin(elapsed * 1.3 + b.phase) * 0.8 + b.ob * 0.3;
+                b.mesh.position.copy(getCurvedPosition(wx, wz, wy));
+                b.mesh.rotation.set(0, 0, 0);
+                b.mesh.rotation.y = F.heading;
+                const flap = Math.sin(elapsed * 9 + b.phase) * 0.55;
+                b.pivotL.rotation.z = flap;
+                b.pivotR.rotation.z = -flap;
+            });
+            // 🕊️ 寄り添って一緒に飛ぶと、ささやかな発見のご褒美
+            if (!F.rewarded && dShip < 30 && Math.abs(shipAlt - F.alt) < 15) {
+                lowAltLife.escortT += dt;
+                if (lowAltLife.escortT >= 5) {
+                    F.rewarded = true;
+                    if (state.gameMode === 'test') showToast('🛠️ [TEST] 渡り鳥と一緒に飛んだ！（テスト中のため種は反映されません）');
+                    else {
+                        state.territorySeeds += 1;
+                        if (typeof updateSeedUI === 'function') updateSeedUI();
+                        if (typeof updateFooterButtonStates === 'function') updateFooterButtonStates();
+                        showToast('🕊️ 渡り鳥と一緒に飛んだ！ 🌱種+1');
+                    }
+                }
+            } else {
+                lowAltLife.escortT = Math.max(0, lowAltLife.escortT - dt * 0.5);
+            }
+        }
+        function updateLowAltLife(dt, elapsed) {
+            if (!state.gameStarted || window.__storyMode) return;
+            const shipAlt = GAME_ASSETS.shipCruiseAltitude + (typeof windRing !== 'undefined' ? (windRing.diveY || 0) : 0);
+            // 💦 雲すれすれを飛ぶと、船の左右で雲しぶきが弾ける
+            if (shipAlt < 48 && (state.speed || 0) > 0.5) {
+                const rx = Math.cos(state.heading), rz = -Math.sin(state.heading);
+                const side = Math.random() < 0.5 ? 1 : -1;
+                spawnCloudSpray(state.shipX + rx * side * 5.5, state.shipZ + rz * side * 5.5, shipAlt - 3.5, 1, 0.8);
+            }
+            updateCloudSpray(dt);
+            updateFish(dt, elapsed, shipAlt);
+            updateFlock(dt, elapsed, shipAlt);
+        }
+
         // 🌀 台風：渦巻く雲の腕＋目壁リング。中心（半径TYPHOON_EYE_R内）には雲を置かず「台風の目」にする
         const TYPHOON_EYE_R = 85;
         const typhoonGroup = new THREE.Group();
@@ -23464,7 +23677,26 @@ function buildSantaSleigh() {
                     nearestCloudPos = cp;
                 }
                 if (d < 130) nearClouds.push({ d, cp });
+                // 🌊 低空ですり抜けると雲が左右に分かれる（下降の楽しさ・発見シリーズ）
+                const shipAltNow = GAME_ASSETS.shipCruiseAltitude + (typeof windRing !== 'undefined' ? (windRing.diveY || 0) : 0);
+                const partTarget = (state.gameStarted && shipAltNow < 52 && d < 34 && Math.abs(shipAltNow - cl.alt) < 20) ? 1 : 0;
+                cl.partK = (cl.partK || 0) + (partTarget - (cl.partK || 0)) * Math.min(1, dt * 3);
+                if (cl.partK > 0.02) {
+                    cl.parted = true;
+                    const rx = Math.cos(state.heading), rz = -Math.sin(state.heading);
+                    cl.mesh.children.forEach(pf => {
+                        if (pf.userData.bx === undefined) { pf.userData.bx = pf.position.x; pf.userData.bz = pf.position.z; }
+                        const lat = (wx + pf.userData.bx - state.shipX) * rx + (wz + pf.userData.bz - state.shipZ) * rz;
+                        const push = cl.partK * 11 * (lat >= 0 ? 1 : -1);
+                        pf.position.x = pf.userData.bx + rx * push;
+                        pf.position.z = pf.userData.bz + rz * push;
+                    });
+                } else if (cl.parted) {
+                    cl.parted = false;
+                    cl.mesh.children.forEach(pf => { if (pf.userData.bx !== undefined) { pf.position.x = pf.userData.bx; pf.position.z = pf.userData.bz; } });
+                }
             });
+            try { updateLowAltLife(dt, elapsed); } catch (e) {}
 
 
             // 📦 おつかい：配達気球・追い風レーン・目的ピルの毎フレーム更新

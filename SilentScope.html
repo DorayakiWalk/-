@@ -851,6 +851,7 @@
                     });
                 }
             }
+            buildStaticLayers();
         }
 
         function createNPC(isTarget, spec, win, speed) {
@@ -1146,6 +1147,13 @@
             }
         }
 
+        // 弾痕が残る面かどうか（建物の壁・窓・屋上看板のみ。空には残らない）
+        function isSurfacePoint(x, y) {
+            if (x >= WORLD_W / 2 - 95 && x <= WORLD_W / 2 + 95 && y >= state.rooftopY - 54 && y <= state.rooftopY - 30) return true;
+            if (x >= 96 && x <= WORLD_W - 96 && y >= state.rooftopY && y <= WORLD_H) return true;
+            return false;
+        }
+
         function fireWeapon() {
             if (state.phase !== 'playing' || state.ammo <= 0) return;
 
@@ -1248,7 +1256,9 @@
                 }
             } else {
                 sound.playImpact(false);
-                state.bulletHoles.push({ x: shotX, y: shotY });
+                if (isSurfacePoint(shotX, shotY)) {
+                    state.bulletHoles.push({ x: shotX, y: shotY });
+                }
                 spawnImpactParticles(shotX, shotY, '#cbd5e1', 10);
 
                 if (state.ammo <= 0) {
@@ -1876,15 +1886,30 @@
             }, { height: 74, y: 96, depthScale: 1 });
         }
 
-        // 遠距離から望遠で見たリアルな窓・室内描画（不自然な箱型パース線なし）
-        function drawRealisticWindow(c, w) {
+        // =====================================================================
+        // 静的レイヤー：建物・窓など動かない部分はミッション開始時に裏キャンバスへ
+        // 焼き付けて使い回す（毎フレーム描き直すのは人物・弾痕・粒子だけ）
+        // =====================================================================
+        const STATIC_PAD = 220;
+        let staticBackCanvas = null;
+        let staticFrontCanvas = null;
+        const lensCanvas = document.createElement('canvas');
+
+        function makeStaticCanvas() {
+            const cv = document.createElement('canvas');
+            cv.width = WORLD_W + STATIC_PAD * 2;
+            cv.height = WORLD_H + STATIC_PAD * 2;
+            return cv;
+        }
+
+        // 窓の背景（室内の奥側：照明・家具・暗幕）だけを描く
+        function drawWindowBack(c, w) {
             c.save();
             c.beginPath();
             c.rect(w.x, w.y, w.w, w.h);
             c.clip();
 
             if (w.lit) {
-                // 1. 室内の自然な照明グラデーション（上から下へ穏やかに落ちる光）
                 const roomGrad = c.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
                 roomGrad.addColorStop(0, w.palette.top);
                 roomGrad.addColorStop(0.55, w.palette.mid);
@@ -1892,16 +1917,13 @@
                 c.fillStyle = roomGrad;
                 c.fillRect(w.x, w.y, w.w, w.h);
 
-                // 天井の水平ライン照明（望遠越しに見える蛍光灯バー）
                 c.fillStyle = w.palette.lightBar;
                 c.globalAlpha = w.isDim ? 0.35 : 0.85;
                 c.fillRect(w.x + 12, w.y + 4, w.w - 24, 2.5);
                 c.globalAlpha = 1;
 
-                // 2. 奥の背景レイヤー（水平なオフィス家具・パーテーションの淡いシルエット）
                 c.fillStyle = 'rgba(15, 23, 42, 0.15)';
                 if (w.style === 0) {
-                    // オフィスパーテーションと奥の棚
                     c.fillRect(w.x + 6, w.y + w.h - 24, w.w - 12, 24);
                     c.fillStyle = 'rgba(15, 23, 42, 0.22)';
                     c.fillRect(w.x + 10, w.y + w.h - 36, 16, 12);
@@ -1910,13 +1932,11 @@
                         c.fillRect(w.x + 11, w.y + w.h - 35, 14, 9);
                     }
                 } else if (w.style === 1) {
-                    // 会議室ホワイトボード＆横長テーブルの奥影
                     c.fillStyle = 'rgba(248, 250, 252, 0.25)';
                     c.fillRect(w.x + 18, w.y + 20, 48, 22);
                     c.fillStyle = 'rgba(15, 23, 42, 0.18)';
                     c.fillRect(w.x + 14, w.y + w.h - 18, 56, 18);
                 } else {
-                    // ラウンジ本棚＆間接照明
                     c.fillRect(w.x + w.w - 22, w.y + 18, 16, w.h - 18);
                     c.fillStyle = 'rgba(251, 191, 36, 0.18)';
                     c.beginPath();
@@ -1924,13 +1944,11 @@
                     c.fill();
                 }
 
-                // 薄暗い部屋は室内に暗幕を重ねる（F1.4に開けると見やすくなる）
                 if (w.isDim) {
                     c.fillStyle = 'rgba(2, 6, 23, 0.56)';
                     c.fillRect(w.x, w.y, w.w, w.h);
                 }
             } else {
-                // 消灯部屋
                 const darkGrad = c.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
                 darkGrad.addColorStop(0, '#091020');
                 darkGrad.addColorStop(1, '#040812');
@@ -1938,29 +1956,29 @@
                 c.fillRect(w.x, w.y, w.w, w.h);
             }
 
-            // 3. この部屋に所属するNPCを奥→手前（depth降順）で描画
-            const roomNpcs = state.npcs.filter((n) => n.win === w).sort((a, b) => b.depth - a.depth);
-            for (const npc of roomNpcs) {
-                drawPerson(c, npc);
-            }
+            c.restore();
+        }
 
-            // 4. 窓際の手前レイヤー（低いデスク・観葉植物・上部ブラインド）
+        // 窓の前景（人物より手前：窓際デスク・ブラインド・サッシ・ガラス反射・フレーム）
+        function drawWindowFront(c, w) {
+            c.save();
+            c.beginPath();
+            c.rect(w.x, w.y, w.w, w.h);
+            c.clip();
+
             if (w.lit) {
                 c.fillStyle = 'rgba(15, 23, 42, 0.42)';
                 c.fillRect(w.x, w.y + w.h - 7, w.w, 7);
             }
 
-            // 上部ロールスクリーン／ブラインド
             c.fillStyle = 'rgba(15, 23, 42, 0.72)';
             c.fillRect(w.x, w.y, w.w, w.blindHeight);
             c.fillStyle = 'rgba(148, 163, 184, 0.18)';
             c.fillRect(w.x, w.y + w.blindHeight - 1, w.w, 1);
 
-            // 細い中央サッシ（高層ビル特有のガラス分割）
             c.fillStyle = 'rgba(30, 41, 59, 0.65)';
             c.fillRect(w.x + w.w * w.mullionX - 0.8, w.y, 1.6, w.h);
 
-            // 外窓ガラスの淡い夜空反射
             const refl = c.createLinearGradient(w.x, w.y, w.x + w.w, w.y + w.h);
             refl.addColorStop(0, 'rgba(186, 230, 253, 0.09)');
             refl.addColorStop(0.45, 'rgba(186, 230, 253, 0.02)');
@@ -1970,93 +1988,124 @@
 
             c.restore();
 
-            // 外壁の窓フレーム
             c.strokeStyle = '#293548';
             c.lineWidth = 2.0;
             c.strokeRect(w.x, w.y, w.w, w.h);
         }
 
-        function drawWorldScene(c) {
-            // 1. 夜空
-            const skyGrad = c.createLinearGradient(0, 0, 0, WORLD_H);
+        // 静的レイヤーの焼き付け（空・ビル・看板・窓の前後）
+        function buildStaticLayers() {
+            staticBackCanvas = makeStaticCanvas();
+            staticFrontCanvas = makeStaticCanvas();
+
+            const bc = staticBackCanvas.getContext('2d');
+            bc.translate(STATIC_PAD, STATIC_PAD);
+
+            const skyGrad = bc.createLinearGradient(0, 0, 0, WORLD_H);
             skyGrad.addColorStop(0, '#020617');
             skyGrad.addColorStop(0.28, '#0b142c');
             skyGrad.addColorStop(1, '#090d16');
-            c.fillStyle = skyGrad;
-            c.fillRect(-200, -200, WORLD_W + 400, WORLD_H + 400);
+            bc.fillStyle = skyGrad;
+            bc.fillRect(-STATIC_PAD, -STATIC_PAD, WORLD_W + STATIC_PAD * 2, WORLD_H + STATIC_PAD * 2);
 
             for (const st of state.bgStars) {
-                c.fillStyle = `rgba(226, 232, 240, ${st.alpha})`;
-                c.beginPath();
-                c.arc(st.x, st.y, st.r, 0, Math.PI * 2);
-                c.fill();
+                bc.fillStyle = `rgba(226, 232, 240, ${st.alpha})`;
+                bc.beginPath();
+                bc.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+                bc.fill();
             }
 
-            // 遠景ビル群
-            c.fillStyle = '#091122';
+            bc.fillStyle = '#091122';
             for (const b of state.bgBuildings) {
                 const topY = state.rooftopY + 120 - b.h;
-                c.fillRect(b.x, topY, b.w, b.h + 400);
+                bc.fillRect(b.x, topY, b.w, b.h + 400);
             }
 
-            // 2. 向かいの高層ビル外壁
             const bLeft = 96;
             const bWidth = WORLD_W - 192;
-            const bGrad = c.createLinearGradient(bLeft, state.rooftopY, bLeft + bWidth, state.rooftopY);
+            const bGrad = bc.createLinearGradient(bLeft, state.rooftopY, bLeft + bWidth, state.rooftopY);
             bGrad.addColorStop(0, '#141c2d');
             bGrad.addColorStop(0.5, '#1b2538');
             bGrad.addColorStop(1, '#0e1525');
-            c.fillStyle = bGrad;
-            c.fillRect(bLeft, state.rooftopY, bWidth, WORLD_H - state.rooftopY + 200);
+            bc.fillStyle = bGrad;
+            bc.fillRect(bLeft, state.rooftopY, bWidth, WORLD_H - state.rooftopY + STATIC_PAD);
 
-            // 水平のフロア目地ライン
-            c.strokeStyle = 'rgba(51, 65, 85, 0.35)';
-            c.lineWidth = 1;
+            bc.strokeStyle = 'rgba(51, 65, 85, 0.35)';
+            bc.lineWidth = 1;
             for (let y = state.rooftopY + 20; y < WORLD_H; y += 112) {
-                c.beginPath();
-                c.moveTo(bLeft, y);
-                c.lineTo(bLeft + bWidth, y);
-                c.stroke();
+                bc.beginPath();
+                bc.moveTo(bLeft, y);
+                bc.lineTo(bLeft + bWidth, y);
+                bc.stroke();
             }
 
-            c.strokeStyle = '#334155';
-            c.lineWidth = 3;
-            c.strokeRect(bLeft, state.rooftopY, bWidth, WORLD_H - state.rooftopY + 200);
+            bc.strokeStyle = '#334155';
+            bc.lineWidth = 3;
+            bc.strokeRect(bLeft, state.rooftopY, bWidth, WORLD_H - state.rooftopY + STATIC_PAD);
 
-            // 屋上ネオン看板
-            c.fillStyle = '#0f172a';
-            c.fillRect(WORLD_W / 2 - 95, state.rooftopY - 54, 190, 24);
-            c.strokeStyle = '#f43f5e';
-            c.lineWidth = 1.5;
-            c.strokeRect(WORLD_W / 2 - 95, state.rooftopY - 54, 190, 24);
-            c.fillStyle = '#fda4af';
-            c.font = '700 12px "JetBrains Mono", monospace';
-            c.textAlign = 'center';
-            c.fillText('APEX TOWER // 48F', WORLD_W / 2, state.rooftopY - 38);
+            bc.fillStyle = '#0f172a';
+            bc.fillRect(WORLD_W / 2 - 95, state.rooftopY - 54, 190, 24);
+            bc.strokeStyle = '#f43f5e';
+            bc.lineWidth = 1.5;
+            bc.strokeRect(WORLD_W / 2 - 95, state.rooftopY - 54, 190, 24);
+            bc.fillStyle = '#fda4af';
+            bc.font = '700 12px "JetBrains Mono", monospace';
+            bc.textAlign = 'center';
+            bc.fillText('APEX TOWER // 48F', WORLD_W / 2, state.rooftopY - 38);
 
-            // 3. 屋上NPC（奥→手前）＋手前フェンス
+            for (const w of state.windows) {
+                drawWindowBack(bc, w);
+            }
+
+            const fc = staticFrontCanvas.getContext('2d');
+            fc.translate(STATIC_PAD, STATIC_PAD);
+
+            fc.strokeStyle = '#475569';
+            fc.lineWidth = 1.5;
+            fc.beginPath();
+            fc.moveTo(bLeft, state.rooftopY - 10);
+            fc.lineTo(bLeft + bWidth, state.rooftopY - 10);
+            fc.stroke();
+            for (let fx = bLeft; fx <= bLeft + bWidth; fx += 20) {
+                fc.beginPath();
+                fc.moveTo(fx, state.rooftopY);
+                fc.lineTo(fx, state.rooftopY - 10);
+                fc.stroke();
+            }
+
+            for (const w of state.windows) {
+                drawWindowFront(fc, w);
+            }
+        }
+
+        function drawWorldScene(c) {
+            if (!staticBackCanvas || !staticFrontCanvas) buildStaticLayers();
+
+            // 1. 静的背景（焼き付け済み）
+            c.drawImage(staticBackCanvas, -STATIC_PAD, -STATIC_PAD);
+
+            // 2. 屋上NPC（奥→手前）
             const roofNpcs = state.npcs.filter((n) => n.isRoof).sort((a, b) => b.depth - a.depth);
             for (const npc of roofNpcs) {
                 drawPerson(c, npc);
             }
 
-            c.strokeStyle = '#475569';
-            c.lineWidth = 1.5;
-            c.beginPath();
-            c.moveTo(bLeft, state.rooftopY - 10);
-            c.lineTo(bLeft + bWidth, state.rooftopY - 10);
-            c.stroke();
-            for (let fx = bLeft; fx <= bLeft + bWidth; fx += 20) {
+            // 3. 室内NPC（窓ごとにクリップして奥→手前）
+            for (const w of state.windows) {
+                const roomNpcs = state.npcs.filter((n) => n.win === w).sort((a, b) => b.depth - a.depth);
+                if (roomNpcs.length === 0) continue;
+                c.save();
                 c.beginPath();
-                c.moveTo(fx, state.rooftopY);
-                c.lineTo(fx, state.rooftopY - 10);
-                c.stroke();
+                c.rect(w.x, w.y, w.w, w.h);
+                c.clip();
+                for (const npc of roomNpcs) {
+                    drawPerson(c, npc);
+                }
+                c.restore();
             }
 
-            // 4. 各窓の描画
-            for (const w of state.windows) {
-                drawRealisticWindow(c, w);
-            }
+            // 4. 静的前景（フェンス・窓の手前レイヤー・フレーム）
+            c.drawImage(staticFrontCanvas, -STATIC_PAD, -STATIC_PAD);
 
             // 5. 弾痕
             for (const hole of state.bulletHoles) {
@@ -2390,47 +2439,43 @@
             ctx.arc(centerX, centerY, scopeR, 0, Math.PI * 2);
             ctx.clip();
 
-            // 光学ボケ＋絞りによる明るさ（露出）変化
-            const filters = [];
-            if (state.focusBlur > 0.15) {
-                filters.push(`blur(${state.focusBlur.toFixed(1)}px)`);
-            }
-            if (Math.abs(ap.exposure) > 0.01) {
-                const bright = Math.max(0.45, 1 + ap.exposure);
-                filters.push(`brightness(${bright.toFixed(2)})`);
-            }
-            if (filters.length > 0) {
-                try {
-                    ctx.filter = filters.join(' ');
-                } catch (e) {}
-            }
-
             const lensScale = baseScale * state.zoom;
-            ctx.translate(centerX, centerY);
-            ctx.scale(lensScale, lensScale);
-            ctx.translate(-curAimX, -curAimY);
-            drawWorldScene(ctx);
+            if (state.focusBlur > 0.15) {
+                // ボケ表現：レンズ内を低解像度で描いて引き伸ばす（ctx.filterのblurは重いので使わない）
+                const k = Math.max(0.1, Math.min(1, 1 / (1 + state.focusBlur * 1.8)));
+                const lw = Math.max(2, Math.floor(scopeR * 2 * k));
+                const lh = Math.max(2, Math.floor(scopeR * 2 * k));
+                if (lensCanvas.width !== lw || lensCanvas.height !== lh) {
+                    lensCanvas.width = lw;
+                    lensCanvas.height = lh;
+                }
+                const lc = lensCanvas.getContext('2d');
+                lc.setTransform(1, 0, 0, 1, 0, 0);
+                lc.clearRect(0, 0, lw, lh);
+                lc.translate(lw / 2, lh / 2);
+                lc.scale(lensScale * k, lensScale * k);
+                lc.translate(-curAimX, -curAimY);
+                drawWorldScene(lc);
+                ctx.imageSmoothingEnabled = true;
+                ctx.drawImage(lensCanvas, centerX - scopeR, centerY - scopeR, scopeR * 2, scopeR * 2);
+            } else {
+                ctx.save();
+                ctx.translate(centerX, centerY);
+                ctx.scale(lensScale, lensScale);
+                ctx.translate(-curAimX, -curAimY);
+                drawWorldScene(ctx);
+                ctx.restore();
+            }
 
-            ctx.filter = 'none';
-
-            // 絞り込み時の物理減光オーバーレイ（ctx.filter非対応環境でも確実に効かせる）
+            // 絞りによる明るさ（露出）変化はオーバーレイで表現する
             if (ap.exposure < -0.05) {
-                ctx.fillStyle = `rgba(2, 6, 23, ${Math.abs(ap.exposure) * 0.55})`;
-                ctx.fillRect(-1000, -1000, 4000, 4000);
+                ctx.fillStyle = `rgba(2, 6, 23, ${(Math.abs(ap.exposure) * 0.9).toFixed(2)})`;
+                ctx.fillRect(centerX - scopeR, centerY - scopeR, scopeR * 2, scopeR * 2);
             } else if (ap.exposure > 0.05) {
-                // F1.4開放時のほのかな集光ブースト
-                ctx.fillStyle = `rgba(224, 242, 254, ${ap.exposure * 0.22})`;
-                ctx.fillRect(-1000, -1000, 4000, 4000);
+                ctx.fillStyle = `rgba(224, 242, 254, ${(ap.exposure * 0.35).toFixed(2)})`;
+                ctx.fillRect(centerX - scopeR, centerY - scopeR, scopeR * 2, scopeR * 2);
             }
             ctx.restore();
-
-            // 絞り切替直後の6枚羽根アイリス開閉アニメ
-            if (state.irisAnimTimer > 0) {
-                const t = state.irisAnimTimer / 0.28; // 1 -> 0
-                const pulse = Math.sin(t * Math.PI);
-                const openness = 1.0 - pulse * (1.0 - ap.irisOpen) * 0.65;
-                drawIrisBlades(centerX, centerY, scopeR, openness);
-            }
 
             // レンズ内の周辺減光（ビネット）
             const vig = ctx.createRadialGradient(centerX, centerY, scopeR * 0.6, centerX, centerY, scopeR);

@@ -855,7 +855,11 @@
                         flip: Math.random() < 0.5,
                         useFurn: Math.random() < 0.78,
                         useItems: Math.random() < 0.55,
-                        gradeF: (() => { const r = Math.random(); return r < 0.45 ? '' : r < 0.63 ? 'sepia(0.32) saturate(1.06) brightness(1.02)' : r < 0.82 ? 'hue-rotate(-14deg) saturate(0.82) brightness(1.04)' : 'sepia(0.16) hue-rotate(26deg) saturate(0.72) brightness(0.97)'; })()
+                        gradeF: (() => { const r = Math.random(); return r < 0.45 ? '' : r < 0.63 ? 'sepia(0.32) saturate(1.06) brightness(1.02)' : r < 0.82 ? 'hue-rotate(-14deg) saturate(0.82) brightness(1.04)' : 'sepia(0.16) hue-rotate(26deg) saturate(0.72) brightness(0.97)'; })(),
+                        cFlip: Math.random() < 0.5,
+                        cCovL: 0.9 + Math.pow(Math.random(), 1.6) * 0.45,
+                        cCovR: 0.9 + Math.pow(Math.random(), 1.6) * 0.45,
+                        cAlpha: 0.74 + Math.random() * 0.10
                     });
                 }
             }
@@ -2135,18 +2139,59 @@
 
         // 窓の前景（人物より手前：窓際デスク・ブラインド・サッシ・ガラス反射・フレーム）
         // 画像部屋のカーテンだけを別レイヤーに焼く（NPCの上に半透明で重ねて透け影を作る）
+        // カーテンは有機的な形なので、窓ごとに反転・開き具合・襞の陰影・濃さを変えて「同じ絵」の繰り返しを消す
         function drawWindowCurtain(c, w) {
             if (!roomImgReady(w)) return;
+            const img = ROOM_IMG_SETS[w.setIdx];
+            const SW = img.naturalWidth / 2, SH = img.naturalHeight / 2;
+            const stripSW = SW * 0.34;
             c.save();
             c.beginPath();
             c.rect(w.x, w.y, w.w, w.h);
             c.clip();
             c.filter = w.gradeF || 'none';
-            drawRoomQuad(c, ROOM_IMG_SETS[w.setIdx], 0, 0, w);
+            c.globalAlpha = w.cAlpha;
+            const blitStrip = (sx, dx, dw, mirror) => {
+                c.save();
+                c.beginPath();
+                c.rect(dx, w.y, dw, w.h);
+                c.clip();
+                if (mirror) {
+                    c.translate(dx + dw, 0);
+                    c.scale(-1, 1);
+                    c.drawImage(img, sx, 0, stripSW, SH, 0, w.y, dw, w.h);
+                } else {
+                    c.drawImage(img, sx, 0, stripSW, SH, dx, w.y, dw, w.h);
+                }
+                c.restore();
+            };
+            const dwL = w.w * 0.34 * w.cCovL, dwR = w.w * 0.34 * w.cCovR;
+            if (w.cFlip) {
+                blitStrip(SW - stripSW, w.x, dwL, true);
+                blitStrip(0, w.x + w.w - dwR, dwR, true);
+            } else {
+                blitStrip(0, w.x, dwL, false);
+                blitStrip(SW - stripSW, w.x + w.w - dwR, dwR, false);
+            }
             c.filter = 'none';
-            // 中央（ガラスと桟の範囲）を消して、カーテンのある左右だけ残す
-            c.globalCompositeOperation = 'destination-out';
-            c.fillRect(w.x + w.w * 0.34, w.y - 2, w.w * 0.32, w.h + 4);
+            c.globalAlpha = 1;
+            // 襞の陰影：帯の中に柔らかい縦の影をランダムに足して、折り目のパターンを窓ごとに変える
+            c.globalCompositeOperation = 'source-atop';
+            const zones = [[w.x, dwL], [w.x + w.w - dwR, dwR]];
+            for (const [zx, zw] of zones) {
+                const bands = 2 + Math.floor(Math.random() * 2);
+                for (let i = 0; i < bands; i++) {
+                    const bx = zx + Math.random() * Math.max(1, zw - 6);
+                    const bw = 3 + Math.random() * 4;
+                    const g = c.createLinearGradient(bx, 0, bx + bw, 0);
+                    const dark = Math.random() < 0.75;
+                    g.addColorStop(0, 'rgba(0,0,0,0)');
+                    g.addColorStop(0.5, dark ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.06)');
+                    g.addColorStop(1, 'rgba(0,0,0,0)');
+                    c.fillStyle = g;
+                    c.fillRect(bx, w.y, bw, w.h);
+                }
+            }
             c.globalCompositeOperation = 'source-over';
             c.restore();
         }
@@ -2411,7 +2456,7 @@
 
             // 3.5 カーテン（半透明で重ねる：裏にいる人物が透けて影に見える）
             if (staticCurtainCanvas) {
-                c.globalAlpha = 0.78;
+                c.globalAlpha = 1;
                 c.drawImage(staticCurtainCanvas, -STATIC_PAD, -STATIC_PAD);
                 c.globalAlpha = 1;
             }

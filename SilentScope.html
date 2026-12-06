@@ -355,6 +355,7 @@
                             <span id="dora-status" class="font-letter text-[11px] text-stone-700">ゲストプレイ中</span>
                             <button id="btn-dora-login" type="button" class="shrink-0 px-2.5 py-1.5 rounded bg-stone-900 text-amber-50 font-letter text-[10px] font-bold active:scale-95 transition">Googleでログイン</button>
                             <button id="btn-dora-logout" type="button" class="hidden shrink-0 px-2.5 py-1.5 rounded border border-stone-500 text-stone-600 font-letter text-[10px] font-bold active:scale-95 transition">ログアウト</button>
+                            <button id="btn-dora-rename" type="button" class="hidden shrink-0 px-2.5 py-1.5 rounded border border-stone-500 text-stone-600 font-letter text-[10px] font-bold active:scale-95 transition">✎ 名前変更</button>
                         </div>
                         <button id="btn-start-game" type="button" class="mt-2 w-full py-3.5 rounded-md bg-stone-900 hover:bg-stone-800 text-amber-50 font-typewriter font-bold text-sm tracking-[0.3em] shadow-lg active:scale-95 transition">
                             指令書ヲ開ク
@@ -1560,19 +1561,22 @@
         function doraLoggedIn() { return !!(dora && dora.state.user && dora.state.synced); }
         function renderDoraBar() {
         const addr = document.getElementById('env-addressee');
-        if (addr) addr.textContent = dora.user ? `― ${dora.name} 殿 ―` : '― 狙撃手 殿 ―';
+        if (addr) addr.textContent = doraLoggedIn() ? `― ${dora.state.name} 殿 ―` : '― 狙撃手 殿 ―';
             const st = document.getElementById('dora-status');
             if (!st) return;
             const loginBtn = document.getElementById('btn-dora-login');
             const logoutBtn = document.getElementById('btn-dora-logout');
+            const renameBtn = document.getElementById('btn-dora-rename');
             if (doraLoggedIn()) {
                 st.textContent = `${dora.state.name} ・ ${dora.state.coins.toLocaleString()}G ・ 無料あと${freePlaysLeft()}回`;
                 loginBtn.classList.add('hidden');
                 logoutBtn.classList.remove('hidden');
+                if (renameBtn) renameBtn.classList.remove('hidden');
             } else {
                 st.textContent = `ゲストプレイ中 ・ 無料あと${freePlaysLeft()}回`;
                 loginBtn.classList.remove('hidden');
                 logoutBtn.classList.add('hidden');
+                if (renameBtn) renameBtn.classList.add('hidden');
             }
         }
         function setBriefPlayCost(text, warn) {
@@ -1582,6 +1586,23 @@
             el.className = warn
                 ? 'mt-auto font-letter text-[11px] text-red-800 font-bold text-center pb-1.5'
                 : 'mt-auto font-letter text-[11px] text-stone-600 text-center pb-1.5';
+        }
+        let namePromptShown = false;
+        function doraNameMissing() { return doraLoggedIn() && (!dora.state.name || dora.state.name === 'スナイパー'); }
+        function promptDoraName(force) {
+            if (!doraLoggedIn() || !dora.setName) return;
+            const missing = doraNameMissing();
+            if (!missing && !force) return;
+            const input = prompt(missing ? 'アカウント名が未記入です。\n表示名を入力してください（10文字以内推奨）' : '新しいユーザー名を入力してください（10文字以内推奨）', missing ? '' : dora.state.name);
+            if (input !== null && input.trim() !== '') {
+                const clean = input.trim().substring(0, 20);
+                dora.setName(clean).then(() => renderDoraBar());
+            }
+        }
+        function maybePromptDoraName() {
+            if (namePromptShown || !doraNameMissing()) return;
+            namePromptShown = true;
+            setTimeout(() => promptDoraName(false), 900);
         }
         function renderBriefPlayCost() {
             const left = freePlaysLeft();
@@ -1677,6 +1698,7 @@
         window.ssDoraChanged = function () {
             renderDoraBar();
             renderBriefPlayCost();
+            maybePromptDoraName();
         };
         window.ssDoraSignedIn = async function () {
             if (!dora) return;
@@ -2240,6 +2262,7 @@
 
         document.getElementById('btn-dora-login').addEventListener('click', () => { if (dora) dora.login(); });
         document.getElementById('btn-dora-logout').addEventListener('click', () => { if (dora) dora.logout(); });
+        document.getElementById('btn-dora-rename').addEventListener('click', () => promptDoraName(true));
         document.getElementById('btn-archive-open').addEventListener('click', () => openArchive('title'));
         document.getElementById('btn-archive-open-result').addEventListener('click', () => openArchive('result'));
         document.getElementById('btn-archive-close').addEventListener('click', () => showPanel(archiveReturn));
@@ -4431,7 +4454,7 @@ const DORA_APP_ID = 'streamer-card-game';
 
 const bridge = {
     state: { user: null, name: '', coins: 0, synced: false },
-    login, logout, addCoins, saveArchive, loadArchive, publishRanking, fetchRankings
+    login, logout, addCoins, setName, saveArchive, loadArchive, publishRanking, fetchRankings
 };
 
 let app = null, auth = null, db = null, accRef = null, accUnsub = null, signedInUid = '';
@@ -4481,6 +4504,11 @@ async function login() {
 async function logout() {
     if (!auth) return;
     try { await signOut(auth); } catch (e) {}
+}
+
+async function setName(name) {
+    if (!bridge.state.user || !accRef) return false;
+    try { await updateDoc(accRef, { name }); bridge.state.name = name; notify(); return true; } catch (e) { return false; }
 }
 
 function addCoins(delta) {

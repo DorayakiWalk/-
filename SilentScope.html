@@ -848,7 +848,9 @@
                         hasMonitorGlow: style === 0 && Math.random() < 0.65,
                         blindHeight: Math.random() < 0.35 ? 11 + Math.random() * 12 : 4,
                         mullionX: 0.5, // 中央の細い窓サッシ
-                        deco: Math.floor(Math.random() * 4)
+                        deco: Math.floor(Math.random() * 4),
+                        curtain: Math.random() < 0.30,
+                        glow: Math.random()
                     });
                 }
             }
@@ -1952,9 +1954,18 @@
                 c.fillStyle = roomGrad;
                 c.fillRect(w.x, w.y, w.w, w.h);
 
+                // 部屋ごとの明るさのばらつき
+                if (w.glow > 0.55) {
+                    c.fillStyle = `rgba(255, 251, 235, ${((w.glow - 0.55) * 0.4).toFixed(3)})`;
+                    c.fillRect(w.x, w.y, w.w, w.h);
+                } else if (w.glow < 0.45) {
+                    c.fillStyle = `rgba(2, 6, 23, ${((0.45 - w.glow) * 0.45).toFixed(3)})`;
+                    c.fillRect(w.x, w.y, w.w, w.h);
+                }
+
                 // 天井のライン照明
                 c.fillStyle = w.palette.lightBar;
-                c.globalAlpha = w.isDim ? 0.35 : 0.85;
+                c.globalAlpha = w.isDim ? 0.35 : 0.55 + w.glow * 0.45;
                 c.fillRect(w.x + 12, w.y + 4, w.w - 24, 2.5);
                 c.globalAlpha = 1;
 
@@ -2088,6 +2099,25 @@
             c.fillStyle = refl;
             c.fillRect(w.x, w.y, w.w, w.h);
 
+            // カーテン（ガラス面の内側に垂れる柔らかい帯。一部の部屋だけ）
+            if (w.curtain && w.lit) {
+                const curL = c.createLinearGradient(w.x, 0, w.x + 15, 0);
+                curL.addColorStop(0, 'rgba(226, 220, 205, 0.34)');
+                curL.addColorStop(1, 'rgba(226, 220, 205, 0)');
+                c.fillStyle = curL;
+                c.fillRect(w.x, w.y, 15, w.h);
+                const curR = c.createLinearGradient(w.x + w.w, 0, w.x + w.w - 15, 0);
+                curR.addColorStop(0, 'rgba(226, 220, 205, 0.34)');
+                curR.addColorStop(1, 'rgba(226, 220, 205, 0)');
+                c.fillStyle = curR;
+                c.fillRect(w.x + w.w - 15, w.y, 15, w.h);
+                c.fillStyle = 'rgba(15, 23, 42, 0.12)';
+                c.fillRect(w.x + 4, w.y, 1.2, w.h);
+                c.fillRect(w.x + 9, w.y, 1.2, w.h);
+                c.fillRect(w.x + w.w - 5.2, w.y, 1.2, w.h);
+                c.fillRect(w.x + w.w - 10.2, w.y, 1.2, w.h);
+            }
+
             c.restore();
 
             c.strokeStyle = '#293548';
@@ -2144,6 +2174,78 @@
             bc.strokeStyle = '#334155';
             bc.lineWidth = 3;
             bc.strokeRect(bLeft, state.rooftopY, bWidth, WORLD_H - state.rooftopY + STATIC_PAD);
+
+            // 外壁の質感：パネルごとの色のばらつき・窓下の雨垂れ跡・縦目地・汚れ
+            // （焼き付け時のみ描くので、毎フレームのコストにはならない）
+            for (const w of state.windows) {
+                const tone = Math.random();
+                bc.fillStyle = tone < 0.5
+                    ? `rgba(226, 232, 240, ${((0.5 - tone) * 0.09).toFixed(3)})`
+                    : `rgba(0, 0, 0, ${((tone - 0.5) * 0.11).toFixed(3)})`;
+                bc.fillRect(w.x - 14, w.y - 14, w.w + 28, w.h + 28);
+                const streak = bc.createLinearGradient(0, w.y + w.h + 2, 0, w.y + w.h + 18);
+                streak.addColorStop(0, 'rgba(0, 0, 0, 0.13)');
+                streak.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                bc.fillStyle = streak;
+                bc.fillRect(w.x + 6, w.y + w.h + 2, w.w - 12, 16);
+            }
+            bc.strokeStyle = 'rgba(2, 6, 23, 0.35)';
+            bc.lineWidth = 1;
+            for (let sx = bLeft + 28; sx < bLeft + bWidth - 6; sx += 112) {
+                bc.beginPath();
+                bc.moveTo(sx, state.rooftopY);
+                bc.lineTo(sx, WORLD_H);
+                bc.stroke();
+            }
+            for (let i = 0; i < 420; i++) {
+                const gx = bLeft + Math.random() * bWidth;
+                const gy = state.rooftopY + Math.random() * (WORLD_H - state.rooftopY);
+                bc.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(226,232,240,0.035)';
+                bc.fillRect(gx, gy, 1.6, 1.6);
+            }
+
+            // 屋上の設備シルエット（給水タンク・室外機・アンテナ・パラボラ）
+            const roofY = state.rooftopY;
+            bc.fillStyle = '#0c1424';
+            bc.fillRect(150, roofY - 34, 44, 34);
+            bc.beginPath();
+            bc.moveTo(154, roofY - 34);
+            bc.lineTo(190, roofY - 34);
+            bc.lineTo(184, roofY - 52);
+            bc.lineTo(160, roofY - 52);
+            bc.closePath();
+            bc.fill();
+            bc.fillRect(238, roofY - 20, 52, 20);
+            bc.fillRect(302, roofY - 15, 38, 15);
+            bc.fillRect(668, roofY - 24, 58, 24);
+            bc.strokeStyle = '#0c1424';
+            bc.lineWidth = 2.4;
+            bc.beginPath();
+            bc.moveTo(352, roofY);
+            bc.lineTo(352, roofY - 48);
+            bc.moveTo(340, roofY - 38);
+            bc.lineTo(364, roofY - 38);
+            bc.moveTo(343, roofY - 27);
+            bc.lineTo(361, roofY - 27);
+            bc.stroke();
+            bc.beginPath();
+            bc.moveTo(612, roofY);
+            bc.lineTo(612, roofY - 38);
+            bc.moveTo(602, roofY - 30);
+            bc.lineTo(622, roofY - 30);
+            bc.stroke();
+            bc.beginPath();
+            bc.moveTo(742, roofY);
+            bc.lineTo(742, roofY - 16);
+            bc.stroke();
+            bc.fillStyle = '#0e1830';
+            bc.beginPath();
+            bc.ellipse(748, roofY - 22, 11, 6, -0.6, 0, Math.PI * 2);
+            bc.fill();
+            bc.fillStyle = 'rgba(148, 163, 184, 0.20)';
+            bc.fillRect(238, roofY - 20, 52, 1.2);
+            bc.fillRect(668, roofY - 24, 58, 1.2);
+            bc.fillRect(160, roofY - 52, 24, 1.2);
 
             bc.fillStyle = '#0f172a';
             bc.fillRect(WORLD_W / 2 - 95, state.rooftopY - 54, 190, 24);

@@ -1088,6 +1088,9 @@
                 vx: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 12) * speed,
                 waitTimer: Math.random() * 2.0,
                 walkPhase: Math.random() * Math.PI * 2,
+                panicT: 0,
+                crouch: 0,
+                fleeDir: 1,
                 alive: true,
                 fallProgress: 0,
                 facing: 1,
@@ -1108,7 +1111,7 @@
             // 望遠レンズなので奥に行ってもサイズはごくわずか（最大12%）しか縮まない
             const depthScale = 1.0 - npc.depth * 0.30;
             const baseH = npc.isRoof ? 26 : (roomImgReady(npc.win) ? 44 : 28);
-            const height = baseH * depthScale;
+            const height = baseH * depthScale * (1 - 0.26 * (npc.crouch || 0));
             // 奥の人物はわずかに足元が上に（遠くの床面）
             const yOffset = npc.isRoof ? 0 : -npc.depth * 1.5;
             const baseY = (!npc.isRoof && roomImgReady(npc.win)) ? npc.win.y + npc.win.h - 8.4 : npc.baseY;
@@ -1474,6 +1477,22 @@
             return false;
         }
 
+        // 銃声と着弾に近くの人が反応する：屈んで、衝撃から遠ざかる方へ走る
+        function startleNPCs(ix, iy) {
+            for (const npc of state.npcs) {
+                if (!npc.alive) continue;
+                const m = getNpcRenderMetrics(npc);
+                const d = Math.hypot(npc.x - ix, (m.y - m.height * 0.5) - iy);
+                if (d < 175) {
+                    npc.panicT = Math.max(npc.panicT, 1.6 + Math.random() * 0.8);
+                    npc.fleeDir = npc.x >= ix ? 1 : -1;
+                } else if (d < 265) {
+                    npc.panicT = Math.max(npc.panicT, 0.7 + Math.random() * 0.3);
+                    npc.fleeDir = npc.x >= ix ? 1 : -1;
+                }
+            }
+        }
+
         function fireWeapon() {
             if (state.phase !== 'playing' || state.ammo <= 0) return;
 
@@ -1576,6 +1595,7 @@
                 }
             } else {
                 sound.playImpact(false);
+                startleNPCs(shotX, shotY);
                 if (isSurfacePoint(shotX, shotY)) {
                     state.bulletHoles.push({ x: shotX, y: shotY });
                 }
@@ -2000,9 +2020,21 @@
                 }
                 npc.depth += (npc.targetDepth - npc.depth) * Math.min(1, dt * 0.5);
 
-                if (npc.waitTimer > 0) {
+                if (npc.panicT > 0) {
+                    npc.panicT -= dt;
+                    npc.crouch = Math.min(1, npc.crouch + dt * 6);
+                    if (npc.panicT < 1.15) {
+                        npc.x += npc.fleeDir * 95 * dt;
+                        npc.walkPhase += dt * 16;
+                        npc.facing = npc.fleeDir;
+                        if (npc.x <= npc.minX) npc.x = npc.minX;
+                        if (npc.x >= npc.maxX) npc.x = npc.maxX;
+                    }
+                } else if (npc.waitTimer > 0) {
+                    npc.crouch = Math.max(0, npc.crouch - dt * 2.2);
                     npc.waitTimer -= dt;
                 } else {
+                    npc.crouch = Math.max(0, npc.crouch - dt * 2.2);
                     npc.x += npc.vx * dt;
                     npc.walkPhase += dt * 7.5;
                     npc.facing = npc.vx >= 0 ? 1 : -1;

@@ -1105,6 +1105,10 @@
                 panicT: 0,
                 crouch: 0,
                 fleeDir: 1,
+                escapeState: 0,
+                escapeT: 0,
+                escapeFade: 0,
+                gone: false,
                 alive: true,
                 fallProgress: 0,
                 facing: 1,
@@ -1532,7 +1536,11 @@
                 if (!npc.alive) continue;
                 const m = getNpcRenderMetrics(npc);
                 const d = Math.hypot(npc.x - ix, (m.y - m.height * 0.5) - iy);
-                if (d < 175) {
+                if (d < 175 && npc.isTarget && !npc.escapeState) {
+                    npc.escapeState = 1;
+                    npc.escapeT = 0;
+                    npc.fleeDir = npc.x >= ix ? 1 : -1;
+                } else if (d < 175) {
                     npc.panicT = Math.max(npc.panicT, 1.6 + Math.random() * 0.8);
                     npc.fleeDir = npc.x >= ix ? 1 : -1;
                 } else if (d < 265) {
@@ -1581,7 +1589,7 @@
             // 手前（depth小）のNPCから順に当たり判定
             const sortedNpcs = [...state.npcs].sort((a, b) => a.depth - b.depth);
             for (const npc of sortedNpcs) {
-                if (!npc.alive) continue;
+                if (!npc.alive || npc.gone) continue;
 
                 const m = getNpcRenderMetrics(npc);
                 const scale = m.height / 62;
@@ -2061,6 +2069,40 @@
                     continue;
                 }
 
+                if (npc.escapeState === 1) {
+                    npc.escapeT += dt;
+                    if (npc.escapeT < 0.35) {
+                        npc.crouch = Math.min(1, npc.crouch + dt * 7);
+                    } else {
+                        npc.crouch = Math.max(0.25, npc.crouch - dt * 3);
+                        npc.x += npc.fleeDir * 150 * dt;
+                        npc.walkPhase += dt * 18;
+                        npc.facing = npc.fleeDir;
+                        if (npc.x <= npc.minX || npc.x >= npc.maxX) {
+                            npc.x = Math.max(npc.minX, Math.min(npc.maxX, npc.x));
+                            npc.escapeState = 2;
+                            npc.escapeT = 0;
+                        }
+                    }
+                } else if (npc.escapeState === 2) {
+                    npc.escapeT += dt;
+                    npc.escapeFade = Math.min(1, npc.escapeT / 0.55);
+                    npc.x += npc.fleeDir * 55 * dt;
+                    if (npc.escapeFade >= 1 && !npc.gone) {
+                        npc.gone = true;
+                        if (state.phase === 'playing') {
+                            showFloatingMessage('TARGET ESCAPED', 'fail');
+                            state.phase = 'slowmo_end';
+                            state.slowmoTimer = 0.9;
+                            state.pendingResult = {
+                                success: false,
+                                reason: '標的を取り逃がした！',
+                                bonusInfo: null
+                            };
+                        }
+                    }
+                }
+
                 // 室内での緩やかな奥行き移動（窓際〜室内奥）
                 npc.depthTimer -= dt;
                 if (npc.depthTimer <= 0) {
@@ -2071,7 +2113,9 @@
                 }
                 npc.depth += (npc.targetDepth - npc.depth) * Math.min(1, dt * 0.5);
 
-                if (npc.panicT > 0) {
+                if (npc.escapeState > 0) {
+                    // 逃走中は通常移動しない
+                } else if (npc.panicT > 0) {
                     npc.panicT -= dt;
                     npc.crouch = Math.min(1, npc.crouch + dt * 6);
                     if (npc.panicT < 1.15) {
@@ -2152,7 +2196,8 @@
         function drawPerson(targetCtx, npc, customMetrics) {
             const metrics = customMetrics || getNpcRenderMetrics(npc);
             targetCtx.save();
-            targetCtx.translate(npc.x, metrics.y);
+            targetCtx.translate(npc.x, metrics.y + (npc.escapeState === 2 && npc.isRoof ? (npc.escapeFade || 0) * 16 : 0));
+            if (npc.escapeFade > 0) targetCtx.globalAlpha = 1 - npc.escapeFade;
 
             if (!npc.alive) {
                 targetCtx.rotate(npc.fallProgress * (Math.PI / 2) * npc.facing);

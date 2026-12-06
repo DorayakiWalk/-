@@ -1963,6 +1963,26 @@
         let staticBackCanvas = null;
         let staticFrontCanvas = null;
         let staticCurtainCanvas = null;
+        let staticRoomCanvas = null;
+
+        // レイヤー別のボケ量（renderが毎フレーム設定する）
+        let layerBlurRoom = 0.5, layerBlurExt = 0;
+        const blurCanvasRoom = document.createElement('canvas');
+        const blurCanvasExt = document.createElement('canvas');
+        // 静的レイヤーを、ボケ量に応じて低解像度経由で描く（ctx.filterは重いので使わない）
+        function blitLayer(c, src, blur, tmp) {
+            if (!src) return;
+            if (blur <= 0.05) { c.drawImage(src, -STATIC_PAD, -STATIC_PAD); return; }
+            const k = Math.max(0.12, 1 / (1 + blur * 1.6));
+            const tw = Math.max(2, Math.round(src.width * k / 8) * 8);
+            const th = Math.max(2, Math.round(src.height * k / 8) * 8);
+            if (tmp.width !== tw || tmp.height !== th) { tmp.width = tw; tmp.height = th; }
+            const tc = tmp.getContext('2d');
+            tc.setTransform(1, 0, 0, 1, 0, 0);
+            tc.clearRect(0, 0, tw, th);
+            tc.drawImage(src, 0, 0, tw, th);
+            c.drawImage(tmp, -STATIC_PAD, -STATIC_PAD, src.width, src.height);
+        }
         const lensCanvas = document.createElement('canvas');
 
         function makeStaticCanvas() {
@@ -2285,6 +2305,7 @@
             staticBackCanvas = makeStaticCanvas();
             staticFrontCanvas = makeStaticCanvas();
             staticCurtainCanvas = makeStaticCanvas();
+            staticRoomCanvas = makeStaticCanvas();
 
             const bc = staticBackCanvas.getContext('2d');
             bc.translate(STATIC_PAD, STATIC_PAD);
@@ -2414,8 +2435,10 @@
             bc.textAlign = 'center';
             bc.fillText('APEX TOWER // 48F', WORLD_W / 2, state.rooftopY - 38);
 
+            const rc = staticRoomCanvas.getContext('2d');
+            rc.translate(STATIC_PAD, STATIC_PAD);
             for (const w of state.windows) {
-                drawWindowBack(bc, w);
+                drawWindowBack(rc, w);
             }
 
             // ===== 1階まわり：ロビー・壁・外の風景（焼き付け時のみ） =====
@@ -2627,8 +2650,11 @@
         function drawWorldScene(c) {
             if (!staticBackCanvas || !staticFrontCanvas) buildStaticLayers();
 
-            // 1. 静的背景（焼き付け済み）
-            c.drawImage(staticBackCanvas, -STATIC_PAD, -STATIC_PAD);
+            // 1. 静的外観（焼き付け済み）
+            blitLayer(c, staticBackCanvas, layerBlurExt, blurCanvasExt);
+
+            // 1.5 部屋の中（別レイヤー：ピントの主役）
+            blitLayer(c, staticRoomCanvas, layerBlurRoom, blurCanvasRoom);
 
             // 2. 屋上NPC（奥→手前）
             const roofNpcs = state.npcs.filter((n) => n.isRoof).sort((a, b) => b.depth - a.depth);
@@ -2652,13 +2678,11 @@
 
             // 3.5 カーテン（半透明で重ねる：裏にいる人物が透けて影に見える）
             if (staticCurtainCanvas) {
-                c.globalAlpha = 1;
-                c.drawImage(staticCurtainCanvas, -STATIC_PAD, -STATIC_PAD);
-                c.globalAlpha = 1;
+                blitLayer(c, staticCurtainCanvas, layerBlurExt, blurCanvasExt);
             }
 
             // 4. 静的前景（フェンス・窓の手前レイヤー・フレーム）
-            c.drawImage(staticFrontCanvas, -STATIC_PAD, -STATIC_PAD);
+            blitLayer(c, staticFrontCanvas, layerBlurExt, blurCanvasExt);
 
             // 5. 弾痕
             for (const hole of state.bulletHoles) {
@@ -2957,6 +2981,19 @@
             const curAimX = state.aimX + state.swayOffsetX;
             const curAimY = state.aimY + state.swayOffsetY;
             const ap = APERTURES[state.apertureIndex];
+
+            // 被写界深度のレイヤー配分：部屋の中は常時少しボケていて、
+            // 部屋にピントが合うと今度は外側（外壁・サッシ）がボケる
+            const roomAimed = state.measuredDepthTag === 'ROOM';
+            if (!state.isZoomed) {
+                layerBlurRoom = 0.5; layerBlurExt = 0;
+            } else if (state.focusLocked) {
+                layerBlurRoom = roomAimed ? 0 : 1.5;
+                layerBlurExt = roomAimed ? 1.7 : 0;
+            } else {
+                layerBlurRoom = 0.5 + Math.min(1.6, state.focusBlur * 0.45);
+                layerBlurExt = 0;
+            }
 
             // -----------------------------------------------------------------
             // A. 背景（裸眼 1.0x ビュー）

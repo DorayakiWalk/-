@@ -348,7 +348,12 @@
                             </p>
                             <p class="text-stone-600 text-xs leading-relaxed">※ 指令書は任務ごとに届く。標的の特徴をよく確認してから出撃せよ。民間人を撃てば任務は失敗する。</p>
                         </div>
-                        <button id="btn-start-game" type="button" class="mt-auto w-full py-3.5 rounded-md bg-stone-900 hover:bg-stone-800 text-amber-50 font-typewriter font-bold text-sm tracking-[0.3em] shadow-lg active:scale-95 transition">
+                        <div id="dora-bar" class="mt-auto flex items-center justify-between gap-2 rounded-md border border-stone-400/60 bg-[#efe6cd]/70 px-3 py-2">
+                            <span id="dora-status" class="font-letter text-[11px] text-stone-700">ゲストプレイ中</span>
+                            <button id="btn-dora-login" type="button" class="shrink-0 px-2.5 py-1.5 rounded bg-stone-900 text-amber-50 font-letter text-[10px] font-bold active:scale-95 transition">Googleでログイン</button>
+                            <button id="btn-dora-logout" type="button" class="hidden shrink-0 px-2.5 py-1.5 rounded border border-stone-500 text-stone-600 font-letter text-[10px] font-bold active:scale-95 transition">ログアウト</button>
+                        </div>
+                        <button id="btn-start-game" type="button" class="mt-2 w-full py-3.5 rounded-md bg-stone-900 hover:bg-stone-800 text-amber-50 font-typewriter font-bold text-sm tracking-[0.3em] shadow-lg active:scale-95 transition">
                             指令書ヲ開ク
                         </button>
                         <button id="btn-archive-open" type="button" class="mt-2 w-full py-2 rounded-md border border-stone-500/70 text-stone-700 font-typewriter font-bold text-[11px] tracking-[0.25em] active:scale-95 transition">
@@ -404,7 +409,8 @@
                         ターゲットの特徴を確認し、レンズ外周のダイヤルでピントを合わせて狙撃してください。
                     </p>
 
-                    <button id="btn-deploy" type="button" class="mt-auto w-full py-3.5 rounded-md bg-stone-900 hover:bg-stone-800 text-amber-50 font-typewriter font-bold text-sm tracking-[0.3em] shadow-lg active:scale-95 transition">
+                    <div id="brief-play-cost" class="mt-auto font-letter text-[11px] text-stone-600 text-center pb-1.5"></div>
+                    <button id="btn-deploy" type="button" class="w-full py-3.5 rounded-md bg-stone-900 hover:bg-stone-800 text-amber-50 font-typewriter font-bold text-sm tracking-[0.3em] shadow-lg active:scale-95 transition">
                         DEPLOY SNIPER
                     </button>
                 </div>
@@ -458,6 +464,7 @@
                     <div class="font-typewriter text-[10px] tracking-[0.35em] text-red-800 font-bold">ARCHIVE ― 極秘文書庫</div>
                     <div id="archive-stats" class="font-letter text-[11px] text-stone-600 mt-1.5 leading-relaxed"></div>
                     <div id="archive-records" class="font-letter text-[11px] text-stone-700 mt-2 leading-relaxed border-t border-b border-stone-400/40 py-2"></div>
+                    <div id="archive-rankings" class="font-letter text-[11px] text-stone-700 mt-2 leading-relaxed border-b border-stone-400/40 pb-2"></div>
                     <div id="archive-grid" class="grid grid-cols-3 gap-2 mt-3 pr-0.5" style="overflow-y: auto; flex: 1;"></div>
                     <button id="btn-archive-close" type="button" class="mt-3 w-full py-3 rounded-md bg-stone-900 hover:bg-stone-800 text-amber-50 font-typewriter font-bold text-sm tracking-[0.3em] shadow-lg active:scale-95 transition">
                         閉ジル
@@ -1302,6 +1309,7 @@
 
             showPanel('briefing');
             state.phase = 'briefing';
+            renderBriefPlayCost();
             startBriefTyping();
         }
 
@@ -1528,6 +1536,153 @@
             }, 1250);
         }
 
+        // ===== DORA-PASS連携とプレイ料金 =====
+        const FREE_PLAYS_PER_DAY = 3;
+        const PLAY_COST_G = 10;
+        const CLEAR_REWARD_G = 20;
+        const PLAYS_KEY = 'silentscope_plays_v1';
+        let dora = null; // Firebaseモジュールが window.ssDoraReady で渡してくる
+        function loadPlays() {
+            const today = new Date().toLocaleDateString('sv-SE');
+            try {
+                const p = JSON.parse(localStorage.getItem(PLAYS_KEY));
+                if (p && p.date === today && typeof p.used === 'number') return p;
+            } catch (e) {}
+            return { date: today, used: 0 };
+        }
+        function savePlays(p) { try { localStorage.setItem(PLAYS_KEY, JSON.stringify(p)); } catch (e) {} }
+        function freePlaysLeft() { return Math.max(0, FREE_PLAYS_PER_DAY - loadPlays().used); }
+        function doraLoggedIn() { return !!(dora && dora.state.user && dora.state.synced); }
+        function renderDoraBar() {
+            const st = document.getElementById('dora-status');
+            if (!st) return;
+            const loginBtn = document.getElementById('btn-dora-login');
+            const logoutBtn = document.getElementById('btn-dora-logout');
+            if (doraLoggedIn()) {
+                st.textContent = `${dora.state.name} ・ ${dora.state.coins.toLocaleString()}G ・ 無料あと${freePlaysLeft()}回`;
+                loginBtn.classList.add('hidden');
+                logoutBtn.classList.remove('hidden');
+            } else {
+                st.textContent = `ゲストプレイ中 ・ 無料あと${freePlaysLeft()}回`;
+                loginBtn.classList.remove('hidden');
+                logoutBtn.classList.add('hidden');
+            }
+        }
+        function setBriefPlayCost(text, warn) {
+            const el = document.getElementById('brief-play-cost');
+            if (!el) return;
+            el.textContent = text;
+            el.className = warn
+                ? 'mt-auto font-letter text-[11px] text-red-800 font-bold text-center pb-1.5'
+                : 'mt-auto font-letter text-[11px] text-stone-600 text-center pb-1.5';
+        }
+        function renderBriefPlayCost() {
+            const left = freePlaysLeft();
+            if (left > 0) setBriefPlayCost(`本日の無料プレイ あと${left}回`, false);
+            else if (doraLoggedIn()) setBriefPlayCost(`この任務は ${PLAY_COST_G}G 消費（残高 ${dora.state.coins.toLocaleString()}G）`, false);
+            else setBriefPlayCost('本日の無料プレイは終了 ― ログインするとコインでプレイできます', false);
+        }
+        function consumePlay() {
+            const p = loadPlays();
+            if (p.used < FREE_PLAYS_PER_DAY) {
+                p.used++; savePlays(p);
+                renderDoraBar();
+                return true;
+            }
+            if (doraLoggedIn()) {
+                if (dora.state.coins >= PLAY_COST_G) {
+                    dora.addCoins(-PLAY_COST_G);
+                    p.used++; savePlays(p);
+                    renderDoraBar();
+                    return true;
+                }
+                setBriefPlayCost(`コインが足りません（${PLAY_COST_G}必要）`, true);
+                return false;
+            }
+            setBriefPlayCost('本日の無料プレイは終了 ― ログインするとコインでプレイできます', true);
+            return false;
+        }
+        function archivePayload() {
+            return {
+                collection: loadScopeCollection(),
+                records: loadScopeRecords(),
+                plays: loadPlays(),
+                updatedAt: Date.now()
+            };
+        }
+        function overallFastest(recs) {
+            let best = null, code = '';
+            for (const cd of Object.keys(recs.bestTimes)) {
+                if (best === null || recs.bestTimes[cd] < best) { best = recs.bestTimes[cd]; code = cd; }
+            }
+            return { time: best, code };
+        }
+        function publishMyRanking() {
+            if (!doraLoggedIn()) return;
+            const recs = loadScopeRecords();
+            const f = overallFastest(recs);
+            dora.publishRanking({
+                name: dora.state.name,
+                ssFastest: f.time,
+                ssFastestCode: f.code,
+                ssBestStreak: recs.bestStreak,
+                ssTotalClears: recs.totalClears
+            });
+        }
+        function mergeCloudArchive(cloud) {
+            if (!cloud || typeof cloud !== 'object') return;
+            if (cloud.collection) {
+                const local = loadScopeCollection();
+                for (const k of Object.keys(cloud.collection)) {
+                    const ce = cloud.collection[k];
+                    const le = local[k];
+                    if (!le) { local[k] = ce; continue; }
+                    le.count = Math.max(le.count, ce.count);
+                    le.bestTime = (le.bestTime === null) ? ce.bestTime : (ce.bestTime === null ? le.bestTime : Math.min(le.bestTime, ce.bestTime));
+                    le.headshot = le.headshot || ce.headshot;
+                }
+                saveScopeCollection(local);
+            }
+            if (cloud.records) {
+                const local = loadScopeRecords();
+                const cr = cloud.records;
+                for (const cd of Object.keys(cr.bestTimes || {})) {
+                    if (local.bestTimes[cd] === undefined || cr.bestTimes[cd] < local.bestTimes[cd]) local.bestTimes[cd] = cr.bestTimes[cd];
+                }
+                local.bestStreak = Math.max(local.bestStreak, cr.bestStreak || 0);
+                local.totalClears = Math.max(local.totalClears, cr.totalClears || 0);
+                if ((cr.updatedAt || 0) >= (local.updatedAt || 0)) local.streak = cr.streak || 0;
+                saveScopeRecords(local);
+            }
+            if (cloud.plays) {
+                const lp = loadPlays();
+                if (cloud.plays.date === lp.date) {
+                    lp.used = Math.max(lp.used, cloud.plays.used || 0);
+                    savePlays(lp);
+                }
+            }
+        }
+        window.ssDoraReady = function (bridge) {
+            dora = bridge;
+            renderDoraBar();
+            renderBriefPlayCost();
+        };
+        window.ssDoraChanged = function () {
+            renderDoraBar();
+            renderBriefPlayCost();
+        };
+        window.ssDoraSignedIn = async function () {
+            if (!dora) return;
+            try {
+                const cloud = await dora.loadArchive();
+                if (cloud) mergeCloudArchive(cloud);
+                dora.saveArchive(archivePayload());
+                publishMyRanking();
+            } catch (e) {}
+            renderDoraBar();
+            renderBriefPlayCost();
+        };
+
         // ===== 記録と指令書コレクション（端末内保存） =====
         const SCOPE_RECORDS_KEY = 'silentscope_records_v1';
         const SCOPE_COLLECTION_KEY = 'silentscope_collection_v1';
@@ -1538,7 +1693,7 @@
             } catch (e) {}
             return { bestTimes: {}, streak: 0, bestStreak: 0, totalClears: 0 };
         }
-        function saveScopeRecords(r) { try { localStorage.setItem(SCOPE_RECORDS_KEY, JSON.stringify(r)); } catch (e) {} }
+        function saveScopeRecords(r) { r.updatedAt = Date.now(); try { localStorage.setItem(SCOPE_RECORDS_KEY, JSON.stringify(r)); } catch (e) {} }
         function loadScopeCollection() {
             try {
                 const c = JSON.parse(localStorage.getItem(SCOPE_COLLECTION_KEY));
@@ -1574,7 +1729,26 @@
             renderArchive();
             showPanel('archive');
         }
+        function renderRankings() {
+            const rk = document.getElementById('archive-rankings');
+            if (!rk) return;
+            if (!doraLoggedIn()) {
+                rk.textContent = '🏆 ランキング ― ログインすると参加できます';
+                return;
+            }
+            rk.textContent = '🏆 ランキング読み込み中…';
+            dora.fetchRankings().then((data) => {
+                if (!data) { rk.textContent = '🏆 ランキングを取得できませんでした'; return; }
+                const myUid = dora.state.user.uid;
+                const fmt = (rows, valFn) => rows.length
+                    ? rows.map((r, i) => `${i + 1}. ${r.name}${r.uid === myUid ? '（自分）' : ''} ― ${valFn(r)}`).join('<br>')
+                    : 'まだ記録がありません';
+                rk.innerHTML = `<span class="font-bold">🏆 最速達成</span><br>${fmt(data.fastest, (r) => `${r.ssFastest.toFixed(1)}s（${r.ssFastestCode || ''}）`)}<br><span class="font-bold">🏆 連続達成</span><br>${fmt(data.streaks, (r) => `×${r.ssBestStreak}`)}`;
+            }).catch(() => { rk.textContent = '🏆 ランキングを取得できませんでした'; });
+        }
+
         function renderArchive() {
+            renderRankings();
             const recs = loadScopeRecords();
             const coll = loadScopeCollection();
             const keys = Object.keys(coll);
@@ -1653,7 +1827,18 @@
                 ent.lastDate = new Date().toLocaleDateString('ja-JP');
                 coll[key] = ent;
                 saveScopeCollection(coll);
-                ui.resRecords.innerHTML = `達成タイム ${elapsed.toFixed(1)}s${isNewBest ? ' ― 自己ベスト更新！' : ` ／ 自己ベスト ${prevBest.toFixed(1)}s`}<br>連続達成 ×${recs.streak} ・ 指令書を文書庫に保管した`;
+                let rewardNote = '';
+                if (doraLoggedIn()) {
+                    dora.addCoins(CLEAR_REWARD_G);
+                    rewardNote = ` ・ 報酬 +${CLEAR_REWARD_G}G`;
+                    if (recs.streak % 5 === 0) {
+                        dora.addCoins(CLEAR_REWARD_G);
+                        rewardNote += ` ・ 連続達成ボーナス +${CLEAR_REWARD_G}G`;
+                    }
+                    dora.saveArchive(archivePayload());
+                    publishMyRanking();
+                }
+                ui.resRecords.innerHTML = `達成タイム ${elapsed.toFixed(1)}s${isNewBest ? ' ― 自己ベスト更新！' : ` ／ 自己ベスト ${prevBest.toFixed(1)}s`}<br>連続達成 ×${recs.streak} ・ 指令書を文書庫に保管した${rewardNote}`;
                 ui.resBadge.textContent = 'CONTRACT COMPLETED';
                 ui.resBadge.className = 'text-xs font-mono-tech tracking-widest font-bold mb-1 text-emerald-400';
                 ui.resTitle.textContent = res.bonusInfo.headshot ? 'HEADSHOT KILL!' : 'TARGET ELIMINATED';
@@ -2042,11 +2227,14 @@
             setupMission(0);
         });
 
+        document.getElementById('btn-dora-login').addEventListener('click', () => { if (dora) dora.login(); });
+        document.getElementById('btn-dora-logout').addEventListener('click', () => { if (dora) dora.logout(); });
         document.getElementById('btn-archive-open').addEventListener('click', () => openArchive('title'));
         document.getElementById('btn-archive-open-result').addEventListener('click', () => openArchive('result'));
         document.getElementById('btn-archive-close').addEventListener('click', () => showPanel(archiveReturn));
 
         ui.btnDeploy.addEventListener('click', () => {
+            if (state.phase === 'briefing' && !consumePlay()) return;
             const bgmEl = document.getElementById('bgm');
             if (bgmEl) bgmEl.volume = 0.2;
             sound.init();
@@ -4212,5 +4400,150 @@
     })();
     </script>
     <audio id="bgm" src="scope_bgm.mp3" loop preload="auto"></audio>
+    <script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, signInWithPopup, signOut, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, getDocs, onSnapshot, increment, query, orderBy, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+const firebaseConfig = {
+            apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac",
+            authDomain: "voice-chat-streamer.firebaseapp.com",
+            projectId: "voice-chat-streamer",
+            storageBucket: "voice-chat-streamer.firebasestorage.app",
+            messagingSenderId: "403894004803",
+            appId: "1:403894004803:web:c75b2d63b57f5f4ab978f6"
+        };
+
+const DORA_APP_ID = 'streamer-card-game';
+
+const bridge = {
+    state: { user: null, name: '', coins: 0, synced: false },
+    login, logout, addCoins, saveArchive, loadArchive, publishRanking, fetchRankings
+};
+
+let app = null, auth = null, db = null, accRef = null, accUnsub = null, signedInUid = '';
+try {
+    app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+} catch (e) { console.warn('Firebase init failed', e); }
+
+function notify() { if (typeof window.ssDoraChanged === 'function') window.ssDoraChanged(); }
+
+function subscribeAccount(user) {
+    if (!db || !user) return;
+    if (accUnsub) accUnsub();
+    accRef = doc(db, 'artifacts', DORA_APP_ID, 'public', 'data', 'accounts', user.uid);
+    accUnsub = onSnapshot(accRef, (snap) => {
+        if (snap.exists()) {
+            const data = snap.data();
+            if (typeof data.coins === 'number') bridge.state.coins = data.coins;
+            if (data.name) bridge.state.name = data.name;
+            else if (user.displayName) bridge.state.name = user.displayName;
+            const firstSync = !bridge.state.synced;
+            bridge.state.synced = true;
+            notify();
+            if (firstSync && signedInUid !== user.uid) {
+                signedInUid = user.uid;
+                if (typeof window.ssDoraSignedIn === 'function') window.ssDoraSignedIn();
+            }
+        } else {
+            if (snap.metadata && snap.metadata.fromCache) return;
+            getDocFromServer(accRef).then((serverSnap) => {
+                if (serverSnap.exists()) return;
+                setDoc(accRef, { name: user.displayName || 'スナイパー', icon: '🎯', coins: 0, createdAt: Date.now() }, { merge: true }).catch(() => {});
+            }).catch(() => {});
+        }
+    }, () => {});
+}
+
+async function login() {
+    if (!auth) return;
+    try {
+        const provider = new GoogleAuthProvider();
+        await signInWithPopup(auth, provider);
+    } catch (e) { console.warn('login failed', e); }
+}
+
+async function logout() {
+    if (!auth) return;
+    try { await signOut(auth); } catch (e) {}
+}
+
+function addCoins(delta) {
+    if (!accRef || !bridge.state.user) return;
+    bridge.state.coins += delta;
+    notify();
+    updateDoc(accRef, { coins: increment(delta) }).catch(() => {});
+}
+
+async function saveArchive(payload) {
+    if (!accRef) return;
+    try { await setDoc(doc(accRef, 'silentscope_backup', 'archive'), payload, { merge: true }); } catch (e) {}
+}
+
+async function loadArchive() {
+    if (!accRef) return null;
+    try {
+        const snap = await getDoc(doc(accRef, 'silentscope_backup', 'archive'));
+        return snap.exists() ? snap.data() : null;
+    } catch (e) { return null; }
+}
+
+async function publishRanking(payload) {
+    if (!db || !bridge.state.user) return;
+    const data = {
+        name: payload.name || '名無しの狙撃手',
+        ssBestStreak: payload.ssBestStreak || 0,
+        ssTotalClears: payload.ssTotalClears || 0,
+        ssUpdatedAt: Date.now()
+    };
+    if (typeof payload.ssFastest === 'number') {
+        data.ssFastest = payload.ssFastest;
+        data.ssFastestCode = payload.ssFastestCode || '';
+    }
+    try {
+        await setDoc(doc(db, 'artifacts', DORA_APP_ID, 'public', 'data', 'rankings', bridge.state.user.uid), data, { merge: true });
+    } catch (e) {}
+}
+
+async function fetchRankings() {
+    if (!db) return null;
+    const colRef = collection(db, 'artifacts', DORA_APP_ID, 'public', 'data', 'rankings');
+    const rows = (qs) => {
+        const out = [];
+        qs.forEach((d) => {
+            const v = d.data();
+            out.push({ uid: d.id, name: v.name || '名無しの狙撃手', ssFastest: v.ssFastest, ssFastestCode: v.ssFastestCode, ssBestStreak: v.ssBestStreak });
+        });
+        return out;
+    };
+    const [q1, q2] = await Promise.all([
+        getDocs(query(colRef, orderBy('ssFastest', 'asc'), limit(10))),
+        getDocs(query(colRef, orderBy('ssBestStreak', 'desc'), limit(10)))
+    ]);
+    return { fastest: rows(q1), streaks: rows(q2) };
+}
+
+if (auth) {
+    onAuthStateChanged(auth, (user) => {
+        bridge.state.user = user || null;
+        if (user) {
+            if (user.displayName) bridge.state.name = user.displayName;
+            subscribeAccount(user);
+        } else {
+            bridge.state.synced = false;
+            bridge.state.coins = 0;
+            bridge.state.name = '';
+            signedInUid = '';
+            if (accUnsub) { accUnsub(); accUnsub = null; }
+            accRef = null;
+            notify();
+        }
+    });
+}
+
+if (typeof window.ssDoraReady === 'function') window.ssDoraReady(bridge);
+    </script>
 </body>
 </html>

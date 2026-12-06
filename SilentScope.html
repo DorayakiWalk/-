@@ -981,6 +981,7 @@
 
             const litWindows = state.windows.filter((w) => w.lit);
             const shuffledWins = litWindows.sort(() => Math.random() - 0.5);
+            const darkWins = state.windows.filter((w) => !w.lit).sort(() => Math.random() - 0.5);
 
             state.npcs = [];
 
@@ -1000,12 +1001,14 @@
                 const decoySpec = generateDecoySpec(m.targetSpec);
                 let win = null;
                 const roll = Math.random();
-                if (roll < 0.16 && shuffledWins.length >= 0) {
+                if (darkWins.length && roll < 0.14) {
+                    win = darkWins.pop(); // 暗室に潜む
+                } else if (roll < 0.28) {
                     win = null; // 屋上
-                } else if (roll < 0.51) {
+                } else if (roll < 0.58) {
                     win = joinableWin(); // 相部屋（空きが無ければ新規の部屋へ）
                 }
-                if (win === null && roll >= 0.16) {
+                if (win === null && roll >= 0.28) {
                     win = shuffledWins.length ? shuffledWins.pop() : joinableWin();
                 }
                 if (win) winOccupancy.set(win, (winOccupancy.get(win) || 0) + 1);
@@ -1782,6 +1785,29 @@
                 c.arc(x + Math.sin(ph * 5 + i * 1.7) * 1.8 * ph + ph * 2.5 * f, y - 2 - ph * (big ? 16 : 12), (0.9 + ph * 2.2) * (big ? 1.25 : 1), 0, Math.PI * 2);
                 c.fill();
             }
+        }
+
+        // 暗室では姿はほぼ見えず、煙草・パイプの火種だけが灯る
+        function drawEmberOnly(c, npc) {
+            if (npc.item !== 'cigarette' && npc.item !== 'pipe') return;
+            if (!npc.alive) return;
+            const metrics = getNpcRenderMetrics(npc);
+            const bob = npc.waitTimer <= 0 ? Math.abs(Math.sin(npc.walkPhase)) * 2.2 : 0;
+            const f = npc.facing;
+            const lx = npc.item === 'cigarette' ? 9.8 * f : 10 * f + 0.2;
+            const ly = (npc.item === 'cigarette' ? -47.7 : -49.3) - bob;
+            const flick = 0.8 + 0.2 * Math.sin(performance.now() / 90 + npc.x * 0.7);
+            c.save();
+            c.translate(npc.x, metrics.y);
+            c.scale(metrics.height / 62, metrics.height / 62);
+            const glow = c.createRadialGradient(lx, ly, 0.2, lx, ly, 5.5);
+            glow.addColorStop(0, `rgba(251, 146, 60, ${(0.55 * flick).toFixed(2)})`);
+            glow.addColorStop(1, 'rgba(251, 146, 60, 0)');
+            c.fillStyle = glow;
+            c.beginPath(); c.arc(lx, ly, 5.5, 0, Math.PI * 2); c.fill();
+            c.fillStyle = '#fdba74';
+            c.beginPath(); c.arc(lx, ly, 1.15, 0, Math.PI * 2); c.fill();
+            c.restore();
         }
 
         function drawPerson(targetCtx, npc, customMetrics) {
@@ -2820,7 +2846,15 @@
                 c.rect(w.x, w.y, w.w, w.h);
                 c.clip();
                 for (const npc of roomNpcs) {
-                    drawPerson(c, npc);
+                    if (!w.lit) {
+                        c.save();
+                        c.globalAlpha = 0.13;
+                        drawPerson(c, npc);
+                        c.restore();
+                        drawEmberOnly(c, npc);
+                    } else {
+                        drawPerson(c, npc);
+                    }
                 }
                 c.restore();
             }

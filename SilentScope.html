@@ -854,7 +854,8 @@
                         setIdx: Math.floor(Math.random() * 4),
                         flip: Math.random() < 0.5,
                         useFurn: Math.random() < 0.78,
-                        useItems: Math.random() < 0.55
+                        useItems: Math.random() < 0.55,
+                        gradeF: (() => { const r = Math.random(); return r < 0.45 ? '' : r < 0.63 ? 'sepia(0.32) saturate(1.06) brightness(1.02)' : r < 0.82 ? 'hue-rotate(-14deg) saturate(0.82) brightness(1.04)' : 'sepia(0.16) hue-rotate(26deg) saturate(0.72) brightness(0.97)'; })()
                     });
                 }
             }
@@ -1957,6 +1958,7 @@
         const STATIC_PAD = 220;
         let staticBackCanvas = null;
         let staticFrontCanvas = null;
+        let staticCurtainCanvas = null;
         const lensCanvas = document.createElement('canvas');
 
         function makeStaticCanvas() {
@@ -1979,9 +1981,11 @@
 
             if (roomImgReady(w)) {
                 const img = ROOM_IMG_SETS[w.setIdx];
+                c.filter = w.gradeF || 'none';
                 drawRoomQuad(c, img, 1, 0, w);
                 if (w.useFurn) drawRoomQuad(c, img, 0, 1, w);
                 if (w.useFurn && w.useItems) drawRoomQuad(c, img, 1, 1, w);
+                c.filter = 'none';
                 if (!w.lit) {
                     c.fillStyle = 'rgba(2, 6, 17, 0.86)';
                     c.fillRect(w.x, w.y, w.w, w.h);
@@ -2130,6 +2134,23 @@
         }
 
         // 窓の前景（人物より手前：窓際デスク・ブラインド・サッシ・ガラス反射・フレーム）
+        // 画像部屋のカーテンだけを別レイヤーに焼く（NPCの上に半透明で重ねて透け影を作る）
+        function drawWindowCurtain(c, w) {
+            if (!roomImgReady(w)) return;
+            c.save();
+            c.beginPath();
+            c.rect(w.x, w.y, w.w, w.h);
+            c.clip();
+            c.filter = w.gradeF || 'none';
+            drawRoomQuad(c, ROOM_IMG_SETS[w.setIdx], 0, 0, w);
+            c.filter = 'none';
+            // 中央（ガラスと桟の範囲）を消して、カーテンのある左右だけ残す
+            c.globalCompositeOperation = 'destination-out';
+            c.fillRect(w.x + w.w * 0.34, w.y - 2, w.w * 0.32, w.h + 4);
+            c.globalCompositeOperation = 'source-over';
+            c.restore();
+        }
+
         function drawWindowFront(c, w) {
             c.save();
             c.beginPath();
@@ -2137,7 +2158,14 @@
             c.clip();
 
             if (roomImgReady(w)) {
+                c.filter = w.gradeF || 'none';
                 drawRoomQuad(c, ROOM_IMG_SETS[w.setIdx], 0, 0, w);
+                c.filter = 'none';
+                // カーテンのある左右は別レイヤー（透け影用）に任せ、ここでは消す
+                c.globalCompositeOperation = 'destination-out';
+                c.fillRect(w.x - 2, w.y - 2, w.w * 0.34 + 2, w.h + 4);
+                c.fillRect(w.x + w.w * 0.66, w.y - 2, w.w * 0.34 + 2, w.h + 4);
+                c.globalCompositeOperation = 'source-over';
                 c.fillStyle = 'rgba(186, 230, 253, 0.05)';
                 c.fillRect(w.x, w.y, w.w, w.h);
                 c.strokeStyle = '#0f172a';
@@ -2197,6 +2225,7 @@
         function buildStaticLayers() {
             staticBackCanvas = makeStaticCanvas();
             staticFrontCanvas = makeStaticCanvas();
+            staticCurtainCanvas = makeStaticCanvas();
 
             const bc = staticBackCanvas.getContext('2d');
             bc.translate(STATIC_PAD, STATIC_PAD);
@@ -2345,8 +2374,12 @@
                 fc.stroke();
             }
 
+            const cc = staticCurtainCanvas.getContext('2d');
+            cc.translate(STATIC_PAD, STATIC_PAD);
+
             for (const w of state.windows) {
                 drawWindowFront(fc, w);
+                drawWindowCurtain(cc, w);
             }
         }
 
@@ -2374,6 +2407,13 @@
                     drawPerson(c, npc);
                 }
                 c.restore();
+            }
+
+            // 3.5 カーテン（半透明で重ねる：裏にいる人物が透けて影に見える）
+            if (staticCurtainCanvas) {
+                c.globalAlpha = 0.78;
+                c.drawImage(staticCurtainCanvas, -STATIC_PAD, -STATIC_PAD);
+                c.globalAlpha = 1;
             }
 
             // 4. 静的前景（フェンス・窓の手前レイヤー・フレーム）

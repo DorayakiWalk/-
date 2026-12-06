@@ -1,0 +1,2518 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>SILENT SCOPE: ROOFTOP</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+    <style>
+        /* モバイル縦画面に最適化したベーススタイル */
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            background-color: #020617;
+            color: #f8fafc;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            touch-action: none;
+        }
+
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        /* ゲームコンテナ（縦型スマホ比率を基準に全画面フィット） */
+        #game-shell {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            max-width: 540px;
+            margin: 0 auto;
+            background: #020617;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 0 60px rgba(0, 0, 0, 0.9);
+        }
+
+        /* キャンバス領域 */
+        #viewport-wrap {
+            position: relative;
+            flex: 1 1 auto;
+            width: 100%;
+            min-height: 0;
+            overflow: hidden;
+            background: #050914;
+        }
+
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            cursor: crosshair;
+        }
+
+        /* コントロールパネル（下部固定） */
+        #control-deck {
+            flex: 0 0 auto;
+            background: linear-gradient(180deg, #0f172a 0%, #020617 100%);
+            border-top: 1px solid rgba(51, 65, 85, 0.85);
+            padding: 9px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+            z-index: 20;
+        }
+
+        /* 戦術ボタンの装飾 */
+        .tac-btn {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border-radius: 14px;
+            transition: transform 0.08s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+            touch-action: manipulation;
+        }
+
+        .tac-btn:active {
+            transform: scale(0.95);
+        }
+
+        .btn-scope {
+            background: linear-gradient(145deg, #1e293b, #0f172a);
+            border: 1.5px solid #475569;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        }
+
+        .btn-scope.zoom-active {
+            background: linear-gradient(145deg, #064e3b, #022c22);
+            border-color: #10b981;
+            box-shadow: 0 0 18px rgba(16, 185, 129, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+        }
+
+        .btn-breath {
+            background: linear-gradient(145deg, #1e293b, #0f172a);
+            border: 1.5px solid #38bdf8;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        }
+
+        .btn-breath.breath-active {
+            background: linear-gradient(145deg, #0369a1, #0c4a6e);
+            border-color: #7dd3fc;
+            box-shadow: 0 0 20px rgba(56, 189, 248, 0.5);
+        }
+
+        .btn-fire {
+            background: radial-gradient(circle at 30% 25%, #fb7185 0%, #e11d48 48%, #881337 100%);
+            border: 2px solid #fda4af;
+            box-shadow: 0 6px 22px rgba(225, 29, 72, 0.55), inset 0 2px 6px rgba(255, 255, 255, 0.35);
+        }
+
+        .btn-fire:active {
+            box-shadow: 0 2px 10px rgba(225, 29, 72, 0.7), inset 0 2px 8px rgba(0, 0, 0, 0.4);
+        }
+
+        .btn-aperture {
+            background: linear-gradient(145deg, #1e293b, #0f172a);
+            border: 1px solid #64748b;
+            transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease;
+        }
+        .btn-aperture:active {
+            transform: scale(0.94);
+        }
+
+        /* オーバーレイ共通 */
+        .overlay-panel {
+            position: absolute;
+            inset: 0;
+            z-index: 40;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: rgba(2, 6, 23, 0.88);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+        }
+
+        .hidden-panel {
+            display: none !important;
+        }
+
+        /* フローティングメッセージ演出 */
+        #floating-msg {
+            pointer-events: none;
+            transition: opacity 0.25s ease, transform 0.25s ease;
+        }
+
+        /* 呼吸バー */
+        #breath-bar-fill {
+            transition: width 0.08s linear;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-shell">
+        <!-- トップHUDバー -->
+        <header class="flex items-center justify-between px-3 py-2 bg-slate-950/95 border-b border-slate-800/90 z-20 shrink-0">
+            <div class="flex items-center gap-2">
+                <div class="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-400 font-mono-tech text-xs font-bold tracking-wider" id="hud-mission">
+                    OP-01
+                </div>
+                <div class="flex flex-col leading-tight">
+                    <span class="text-[10px] text-slate-400 font-mono-tech uppercase">TIME</span>
+                    <span class="font-mono-tech text-sm font-bold text-slate-100" id="hud-time">50.0s</span>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <div class="flex flex-col items-end leading-tight">
+                    <span class="text-[10px] text-slate-400 font-mono-tech uppercase">SCORE</span>
+                    <span class="font-mono-tech text-sm font-bold text-emerald-400" id="hud-score">0</span>
+                </div>
+                <div class="flex flex-col items-end leading-tight">
+                    <span class="text-[10px] text-slate-400 font-mono-tech uppercase">AMMO</span>
+                    <div class="flex items-center gap-1" id="hud-ammo"></div>
+                </div>
+                <button id="btn-intel" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-sky-300 active:scale-95 transition">
+                    詳細
+                </button>
+            </div>
+        </header>
+
+        <!-- メインゲーム画面（キャンバス＋オーバーレイ） -->
+        <main id="viewport-wrap">
+            <canvas id="game-canvas"></canvas>
+
+            <!-- 操作ヒント -->
+            <div id="swipe-hint" class="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-slate-950/85 border border-slate-700/80 text-[10px] text-slate-300 font-mono-tech whitespace-nowrap transition-opacity duration-500">
+                スワイプ:照準移動 ／ ピンチ・SCOPEで拡大＆ピントダイヤル出現
+            </div>
+
+            <!-- 命中・ヘッドショット等のフローティング通知 -->
+            <div id="floating-msg" class="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 scale-90 px-5 py-2.5 rounded-xl font-mono-tech font-extrabold text-xl tracking-widest text-center shadow-2xl z-30">
+                HEADSHOT!!
+            </div>
+
+            <!-- 1. タイトル画面 -->
+            <section id="panel-title" class="overlay-panel">
+                <div class="w-full max-w-sm rounded-2xl bg-slate-900/90 border border-slate-700/80 p-6 text-center shadow-2xl">
+                    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-400 font-mono-tech text-[11px] font-bold tracking-widest mb-4">
+                        <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
+                        OPTICAL SNIPER PROTOCOL
+                    </div>
+                    <h1 class="font-mono-tech text-3xl font-extrabold tracking-tight text-white mb-1">
+                        SILENT SCOPE
+                    </h1>
+                    <p class="font-mono-tech text-xs tracking-[0.35em] text-rose-400 font-bold mb-5">
+                        ROOFTOP // 48F
+                    </p>
+
+                    <div class="text-left bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 mb-6 space-y-2 text-xs text-slate-300 leading-relaxed">
+                        <p class="flex items-start gap-2">
+                            <span class="text-emerald-400 font-mono-tech font-bold">01</span>
+                            <span><strong>2本指ピンチ</strong>（またはSCOPE）で高倍率ズーム。レンズ内側スワイプで照準を移動。</span>
+                        </p>
+                        <p class="flex items-start gap-2">
+                            <span class="text-emerald-400 font-mono-tech font-bold">02</span>
+                            <span><strong>レンズの縁（フォーカスリング）を回転</strong>させて、階数と室内の奥行きにピントを合わせよ。</span>
+                        </p>
+                        <p class="flex items-start gap-2">
+                            <span class="text-emerald-400 font-mono-tech font-bold">03</span>
+                            <span><strong>絞り（F1.4〜F11）</strong>で明るさとピント幅を調整し、息を止めて標的を排除せよ。</span>
+                        </p>
+                    </div>
+
+                    <button id="btn-start-game" type="button" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white font-mono-tech font-bold text-sm tracking-widest shadow-lg shadow-rose-900/50 active:scale-95 transition">
+                        MISSION START
+                    </button>
+                </div>
+            </section>
+
+            <!-- 2. ブリーフィング / ターゲット詳細画面 -->
+            <section id="panel-briefing" class="overlay-panel hidden-panel">
+                <div class="w-full max-w-sm rounded-2xl bg-slate-900/95 border border-slate-700 p-5 shadow-2xl">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+                        <div>
+                            <div class="text-[10px] font-mono-tech text-rose-400 font-bold tracking-widest" id="brief-code">OPERATION 01</div>
+                            <h2 class="text-lg font-extrabold text-white" id="brief-title">屋上のブローカー</h2>
+                        </div>
+                        <div class="text-right font-mono-tech">
+                            <div class="text-[10px] text-slate-400">LIMIT</div>
+                            <div class="text-sm font-bold text-amber-400" id="brief-time">50s</div>
+                        </div>
+                    </div>
+
+                    <!-- ターゲット似顔絵プレビュー -->
+                    <div class="flex items-center gap-4 bg-slate-950/90 border border-slate-800 rounded-xl p-3.5 mb-4">
+                        <div class="w-24 h-28 rounded-lg bg-slate-900 border border-slate-700/80 flex items-center justify-center shrink-0 overflow-hidden">
+                            <canvas id="target-preview-canvas" width="96" height="112"></canvas>
+                        </div>
+                        <div class="flex-1 space-y-1.5 text-xs">
+                            <div class="text-[10px] font-mono-tech text-slate-400 uppercase tracking-wider">TARGET PROFILE</div>
+                            <div class="flex items-center justify-between border-b border-slate-800/80 pb-1">
+                                <span class="text-slate-400">頭部</span>
+                                <span class="font-bold text-white" id="brief-hat">-</span>
+                            </div>
+                            <div class="flex items-center justify-between border-b border-slate-800/80 pb-1">
+                                <span class="text-slate-400">首元</span>
+                                <span class="font-bold text-white" id="brief-accent">-</span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="text-slate-400">所持品</span>
+                                <span class="font-bold text-white" id="brief-item">-</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p class="text-xs text-slate-300 leading-relaxed mb-5 bg-slate-800/40 rounded-lg p-3 border border-slate-800" id="brief-desc">
+                        ターゲットの特徴を確認し、レンズ外周のダイヤルでピントを合わせて狙撃してください。
+                    </p>
+
+                    <button id="btn-deploy" type="button" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-mono-tech font-bold text-sm tracking-widest shadow-lg shadow-emerald-950/60 active:scale-95 transition">
+                        DEPLOY SNIPER
+                    </button>
+                </div>
+            </section>
+
+            <!-- 3. リザルト画面 -->
+            <section id="panel-result" class="overlay-panel hidden-panel">
+                <div class="w-full max-w-sm rounded-2xl bg-slate-900/95 border border-slate-700 p-6 text-center shadow-2xl">
+                    <div class="text-xs font-mono-tech tracking-widest font-bold mb-1" id="res-badge">MISSION COMPLETE</div>
+                    <h2 class="font-mono-tech text-2xl font-extrabold text-white mb-2" id="res-title">TARGET ELIMINATED</h2>
+                    <p class="text-xs text-slate-300 mb-5" id="res-reason"></p>
+
+                    <div id="res-breakdown" class="bg-slate-950/90 border border-slate-800 rounded-xl p-3.5 mb-5 space-y-2 text-xs font-mono-tech">
+                        <div class="flex justify-between">
+                            <span class="text-slate-400">MISSION REWARD</span>
+                            <span class="text-white font-bold">+1000</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-400">TIME BONUS</span>
+                            <span class="text-emerald-400 font-bold" id="res-time-bonus">+0</span>
+                        </div>
+                        <div class="flex justify-between" id="res-head-row">
+                            <span class="text-slate-400">HEADSHOT BONUS</span>
+                            <span class="text-rose-400 font-bold">+500</span>
+                        </div>
+                        <div class="border-t border-slate-800 pt-2 flex justify-between text-sm">
+                            <span class="text-slate-300 font-bold">TOTAL SCORE</span>
+                            <span class="text-amber-400 font-extrabold" id="res-total-score">0</span>
+                        </div>
+                    </div>
+
+                    <div class="flex gap-2.5">
+                        <button id="btn-retry" type="button" class="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-mono-tech font-bold text-xs tracking-wider active:scale-95 transition">
+                            RETRY
+                        </button>
+                        <button id="btn-next" type="button" class="flex-1 py-3 rounded-xl bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white font-mono-tech font-bold text-xs tracking-wider shadow-lg active:scale-95 transition">
+                            NEXT MISSION
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- 下部タクティカルコントロールデッキ -->
+        <footer id="control-deck">
+            <!-- 息止めスタミナバー ＋ 光学絞りスイッチ ＋ フォーカス状態 -->
+            <div class="flex items-center gap-2 mb-2.5">
+                <span class="text-[10px] font-mono-tech text-sky-400 font-bold tracking-wider">BREATH</span>
+                <div class="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div id="breath-bar-fill" class="h-full w-full bg-gradient-to-r from-sky-500 to-cyan-300 rounded-full"></div>
+                </div>
+                <button id="btn-aperture" type="button" class="btn-aperture flex items-center gap-1 px-2 py-0.5 rounded-md font-mono-tech text-[10px] font-bold text-amber-300" title="絞り値切替（明るさ・被写界深度）">
+                    <span class="inline-block w-2 h-2 rounded-full border border-amber-300/80"></span>
+                    <span id="aperture-label">F2.8</span>
+                </button>
+                <span id="focus-status-pill" class="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                    WIDE 1.0x
+                </span>
+            </div>
+
+            <!-- 3大ボタン：スコープ / 息止め / 発射 -->
+            <div class="grid grid-cols-3 gap-2.5 items-stretch">
+                <button id="btn-zoom" type="button" class="tac-btn btn-scope py-2.5 px-2">
+                    <span class="text-[11px] font-mono-tech font-extrabold text-slate-100 tracking-wider" id="zoom-label">SCOPE 1.0x</span>
+                    <span class="text-[10px] text-slate-400 mt-0.5">倍率切替</span>
+                </button>
+
+                <button id="btn-breath" type="button" class="tac-btn btn-breath py-2.5 px-2">
+                    <span class="text-[11px] font-mono-tech font-extrabold text-sky-200 tracking-wider">HOLD BREATH</span>
+                    <span class="text-[10px] text-sky-400/80 mt-0.5">長押しで集中</span>
+                </button>
+
+                <button id="btn-fire" type="button" class="tac-btn btn-fire py-2.5 px-2">
+                    <span class="text-sm font-mono-tech font-extrabold text-white tracking-widest">FIRE</span>
+                    <span class="text-[10px] text-rose-100/90 mt-0.5">狙撃する</span>
+                </button>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+    (function () {
+        'use strict';
+
+        // =====================================================================
+        // 1. サウンドエンジン（Web Audio API：外部音声ファイル不要）
+        // =====================================================================
+        const sound = {
+            ctx: null,
+            init() {
+                try {
+                    if (!this.ctx) {
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (AudioCtx) this.ctx = new AudioCtx();
+                    }
+                    if (this.ctx && this.ctx.state === 'suspended') {
+                        this.ctx.resume();
+                    }
+                } catch (e) {}
+            },
+            playSilencedShot() {
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const bufferSize = Math.floor(this.ctx.sampleRate * 0.14);
+                    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                    const data = buffer.getChannelData(0);
+                    for (let i = 0; i < bufferSize; i++) {
+                        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.22));
+                    }
+                    const noise = this.ctx.createBufferSource();
+                    noise.buffer = buffer;
+
+                    const filter = this.ctx.createBiquadFilter();
+                    filter.type = 'bandpass';
+                    filter.frequency.setValueAtTime(1100, now);
+                    filter.frequency.exponentialRampToValueAtTime(240, now + 0.12);
+                    filter.Q.value = 1.4;
+
+                    const gain = this.ctx.createGain();
+                    gain.gain.setValueAtTime(0.42, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+                    noise.connect(filter);
+                    filter.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    noise.start(now);
+
+                    const osc = this.ctx.createOscillator();
+                    const oscGain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(170, now);
+                    osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+                    oscGain.gain.setValueAtTime(0.35, now);
+                    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+                    osc.connect(oscGain);
+                    oscGain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.1);
+                } catch (e) {}
+            },
+            playImpact(isHit) {
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = isHit ? 'sine' : 'square';
+                    osc.frequency.setValueAtTime(isHit ? 520 : 180, now);
+                    osc.frequency.exponentialRampToValueAtTime(isHit ? 880 : 75, now + 0.11);
+                    gain.gain.setValueAtTime(isHit ? 0.22 : 0.12, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.13);
+                } catch (e) {}
+            },
+            // フォーカスリングを回したときの繊細なギア・ローレットクリック音
+            playDialClick() {
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(1950, now);
+                    osc.frequency.exponentialRampToValueAtTime(620, now + 0.018);
+                    gain.gain.setValueAtTime(0.045, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.022);
+                } catch (e) {}
+            },
+            // 絞り羽根のカチッという機械音
+            playApertureClick() {
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(860, now);
+                    osc.frequency.exponentialRampToValueAtTime(320, now + 0.032);
+                    gain.gain.setValueAtTime(0.065, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.04);
+                } catch (e) {}
+            },
+            playFocusLock() {
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(1240, now);
+                    osc.frequency.setValueAtTime(1680, now + 0.045);
+                    gain.gain.setValueAtTime(0.075, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.12);
+                } catch (e) {}
+            },
+            playZoom(zoomIn) {
+                if (!this.ctx) return;
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(zoomIn ? 320 : 520, now);
+                    osc.frequency.exponentialRampToValueAtTime(zoomIn ? 620 : 280, now + 0.08);
+                    gain.gain.setValueAtTime(0.07, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.1);
+                } catch (e) {}
+            }
+        };
+
+        // =====================================================================
+        // 2. 絞りプリセット・キャラクター属性・ミッション定義
+        // =====================================================================
+        // 光学絞り（F値）：開放は明るくボケが強い、絞り込むと暗いがパンフォーカス
+        const APERTURES = [
+            { label: 'F1.4', fStop: 1.4, dofHalfM: 5.5,  blurMult: 0.16, exposure: 0.20,  irisOpen: 0.96 },
+            { label: 'F2.8', fStop: 2.8, dofHalfM: 11.5, blurMult: 0.11, exposure: 0.0,   irisOpen: 0.72 },
+            { label: 'F5.6', fStop: 5.6, dofHalfM: 22.0, blurMult: 0.07, exposure: -0.22, irisOpen: 0.48 },
+            { label: 'F11',  fStop: 11,  dofHalfM: 46.0, blurMult: 0.035,exposure: -0.44, irisOpen: 0.26 }
+        ];
+
+        const HATS = {
+            none:   { label: '帽子なし', color: null },
+            fedora: { label: '黒フェドラ帽', color: '#0f172a' },
+            cap:    { label: '赤いキャップ', color: '#ef4444' },
+            beanie: { label: '黄ニット帽', color: '#eab308' },
+            white:  { label: '白ハット', color: '#f8fafc' }
+        };
+
+        const ACCENTS = {
+            none:       { label: '装飾なし', color: null },
+            redTie:     { label: '赤いネクタイ', color: '#f43f5e' },
+            blueTie:    { label: '青いネクタイ', color: '#38bdf8' },
+            goldScarf:  { label: '金マフラー', color: '#facc15' },
+            greenScarf: { label: '緑マフラー', color: '#10b981' }
+        };
+
+        const ITEMS = {
+            none:      { label: '手ぶら' },
+            briefcase: { label: '銀アタッシュケース' },
+            phone:     { label: '光るスマホ' },
+            umbrella:  { label: '赤い傘' },
+            dossier:   { label: '機密ファイル' }
+        };
+
+        const MISSIONS = [
+            {
+                code: 'OP-01',
+                title: '屋上のブローカー',
+                desc: '48階建て高層ビルに潜む情報屋を排除せよ。ピンチまたはSCOPEで拡大し、レンズの縁のダイヤルを回してピントを合わせよ。',
+                timeLimit: 55,
+                ammo: 4,
+                npcCount: 9,
+                speed: 0.75,
+                swayIntensity: 0.85,
+                targetSpec: { hat: 'fedora', accent: 'redTie', item: 'briefcase' }
+            },
+            {
+                code: 'OP-02',
+                title: '赤い傘の密使',
+                desc: '照明を落とした薄暗い部屋もある。見にくい時は絞りを F1.4 に開け、フォーカスリングで精密にピントを合わせろ。',
+                timeLimit: 52,
+                ammo: 4,
+                npcCount: 13,
+                speed: 0.95,
+                swayIntensity: 1.0,
+                targetSpec: { hat: 'cap', accent: 'none', item: 'umbrella' }
+            },
+            {
+                code: 'OP-03',
+                title: '深夜の機密取引',
+                desc: '似た服装の偽装要員が複数紛れ込んでいる。首元の「金マフラー」と「機密ファイル」の両方を鮮明に確認してから狙撃せよ。',
+                timeLimit: 48,
+                ammo: 3,
+                npcCount: 16,
+                speed: 1.1,
+                swayIntensity: 1.15,
+                targetSpec: { hat: 'white', accent: 'goldScarf', item: 'dossier' }
+            },
+            {
+                code: 'OP-04',
+                title: '高層階のハッカー',
+                desc: '強風により手ブレが増している。HOLD BREATHで息を止め、光るスマホと青いネクタイの標的を仕留めよ。',
+                timeLimit: 45,
+                ammo: 3,
+                npcCount: 18,
+                speed: 1.25,
+                swayIntensity: 1.35,
+                targetSpec: { hat: 'beanie', accent: 'blueTie', item: 'phone' }
+            },
+            {
+                code: 'OP-05',
+                title: 'ファントム・エグゼクティブ',
+                desc: '最終契約。移動速度が速く残弾も限られる。緑マフラー・黒フェドラ帽・アタッシュケースの標的を逃すな。',
+                timeLimit: 42,
+                ammo: 2,
+                npcCount: 22,
+                speed: 1.4,
+                swayIntensity: 1.5,
+                targetSpec: { hat: 'fedora', accent: 'greenScarf', item: 'briefcase' }
+            }
+        ];
+
+        function generateEndlessMission(index) {
+            const hatKeys = Object.keys(HATS);
+            const accKeys = Object.keys(ACCENTS);
+            const itemKeys = Object.keys(ITEMS);
+            const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+            let spec = { hat: pick(hatKeys), accent: pick(accKeys), item: pick(itemKeys) };
+            if (spec.hat === 'none' && spec.accent === 'none') spec.hat = 'fedora';
+            if (spec.item === 'none') spec.item = 'briefcase';
+
+            const extra = index - MISSIONS.length + 1;
+            return {
+                code: `EX-${String(extra).padStart(2, '0')}`,
+                title: `エンドレス契約 #${extra}`,
+                desc: 'ランダム生成された高難度ターゲット。絞り・ピントダイヤルを駆使して排除せよ。',
+                timeLimit: Math.max(32, 46 - extra * 2),
+                ammo: 3,
+                npcCount: Math.min(28, 18 + extra * 2),
+                speed: Math.min(1.8, 1.2 + extra * 0.1),
+                swayIntensity: Math.min(1.8, 1.25 + extra * 0.1),
+                targetSpec: spec
+            };
+        }
+
+        // =====================================================================
+        // 3. DOM要素参照＆ゲーム状態
+        // =====================================================================
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const viewportWrap = document.getElementById('viewport-wrap');
+
+        const ui = {
+            hudMission: document.getElementById('hud-mission'),
+            hudTime: document.getElementById('hud-time'),
+            hudScore: document.getElementById('hud-score'),
+            hudAmmo: document.getElementById('hud-ammo'),
+            breathBar: document.getElementById('breath-bar-fill'),
+            btnAperture: document.getElementById('btn-aperture'),
+            apertureLabel: document.getElementById('aperture-label'),
+            focusPill: document.getElementById('focus-status-pill'),
+            swipeHint: document.getElementById('swipe-hint'),
+            floatingMsg: document.getElementById('floating-msg'),
+
+            panelTitle: document.getElementById('panel-title'),
+            panelBriefing: document.getElementById('panel-briefing'),
+            panelResult: document.getElementById('panel-result'),
+
+            briefCode: document.getElementById('brief-code'),
+            briefTitle: document.getElementById('brief-title'),
+            briefTime: document.getElementById('brief-time'),
+            briefHat: document.getElementById('brief-hat'),
+            briefAccent: document.getElementById('brief-accent'),
+            briefItem: document.getElementById('brief-item'),
+            briefDesc: document.getElementById('brief-desc'),
+            previewCanvas: document.getElementById('target-preview-canvas'),
+
+            resBadge: document.getElementById('res-badge'),
+            resTitle: document.getElementById('res-title'),
+            resReason: document.getElementById('res-reason'),
+            resBreakdown: document.getElementById('res-breakdown'),
+            resTimeBonus: document.getElementById('res-time-bonus'),
+            resHeadRow: document.getElementById('res-head-row'),
+            resTotalScore: document.getElementById('res-total-score'),
+
+            btnStart: document.getElementById('btn-start-game'),
+            btnDeploy: document.getElementById('btn-deploy'),
+            btnIntel: document.getElementById('btn-intel'),
+            btnRetry: document.getElementById('btn-retry'),
+            btnNext: document.getElementById('btn-next'),
+            btnZoom: document.getElementById('btn-zoom'),
+            zoomLabel: document.getElementById('zoom-label'),
+            btnBreath: document.getElementById('btn-breath'),
+            btnFire: document.getElementById('btn-fire')
+        };
+
+        // ワールド座標サイズ（遠距離の超高層ビル全体）
+        const WORLD_W = 920;
+        const WORLD_H = 1480;
+
+        // フォーカスリングの物理距離レンジ（メートル）
+        const FOCUS_MIN_M = 300;
+        const FOCUS_MAX_M = 500;
+        // 距離とリング回転角（ラジアン）の変換係数（200mあたり約300度回転）
+        const RAD_PER_METER = (Math.PI * 1.65) / (FOCUS_MAX_M - FOCUS_MIN_M);
+
+        let viewW = 390;
+        let viewH = 600;
+        let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        const state = {
+            phase: 'title', // 'title' | 'briefing' | 'playing' | 'paused' | 'slowmo_end' | 'result'
+            missionIndex: 0,
+            currentMission: null,
+            score: 0,
+            timeLeft: 50,
+            ammo: 4,
+            maxAmmo: 4,
+
+            // 照準＆ルーペ倍率
+            aimX: WORLD_W / 2,
+            aimY: WORLD_H / 2,
+            zoom: 1.0,
+            targetZoom: 1.0,
+            isZoomed: false,
+
+            // レンズ縁の回転フォーカスダイヤル
+            focusDist: 380,         // 現在のレンズ焦点距離 (m)
+            measuredDist: 380,      // レーザー測距による照準先の距離 (m)
+            measuredDepthTag: '',   // 'FRONT' / 'MID' / 'DEEP' / 'ROOF'
+            focusBlur: 0,
+            focusLocked: false,
+            prevFocusLocked: false,
+            ringActive: false,      // フォーカスリング操作中ハイライト
+            clickAccumRad: 0,
+
+            // 光学絞り（F値）
+            apertureIndex: 1,       // デフォルト F2.8
+            irisAnimTimer: 0,       // 絞り羽根開閉アニメ用タイマー
+
+            // 呼吸手ブレ＆息止め
+            swayTime: 0,
+            swayOffsetX: 0,
+            swayOffsetY: 0,
+            holdingBreath: false,
+            breathStamina: 100,
+            breathDepleted: false,
+
+            // 射撃演出
+            recoilY: 0,
+            flashAlpha: 0,
+            shakeTime: 0,
+            slowmoTimer: 0,
+            pendingResult: null,
+
+            // ワールド要素
+            windows: [],
+            rooftopY: 290,
+            npcs: [],
+            bulletHoles: [],
+            particles: [],
+            bgStars: [],
+            bgBuildings: [],
+
+            hasInteracted: false
+        };
+
+        // スコープの中心座標と半径を共通算出（描画とタッチ判定を完全一致させる）
+        function getScopeGeometry() {
+            const cx = viewW / 2;
+            const cy = viewH / 2;
+            const ringThickness = 25;
+            // 上下のテレメトリ文字・左右の余白を含めて画面内に確実に収める
+            const maxOuterR = Math.min(viewW * 0.5 - 12, viewH * 0.5 - 32);
+            const lensR = Math.max(66, Math.min(maxOuterR - ringThickness, Math.min(viewW, viewH) * 0.36));
+            const ringOuterR = lensR + ringThickness;
+            return { cx, cy, lensR, ringOuterR };
+        }
+
+        // =====================================================================
+        // 4. レスポンシブCanvasリサイズ処理
+        // =====================================================================
+        function resizeCanvas() {
+            const rect = viewportWrap.getBoundingClientRect();
+            viewW = Math.max(200, Math.floor(rect.width));
+            viewH = Math.max(200, Math.floor(rect.height));
+            dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+            canvas.width = Math.floor(viewW * dpr);
+            canvas.height = Math.floor(viewH * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        // =====================================================================
+        // 5. ワールド構築＆NPC生成（望遠圧縮・リアル室内レイヤー）
+        // =====================================================================
+        function buildCityAndBuilding() {
+            state.bgStars = [];
+            for (let i = 0; i < 85; i++) {
+                state.bgStars.push({
+                    x: Math.random() * WORLD_W,
+                    y: Math.random() * 340,
+                    r: Math.random() * 1.4 + 0.4,
+                    alpha: Math.random() * 0.7 + 0.3
+                });
+            }
+
+            state.bgBuildings = [];
+            for (let x = -40; x < WORLD_W + 60; x += 42) {
+                const h = 150 + Math.random() * 230;
+                state.bgBuildings.push({
+                    x,
+                    w: 32 + Math.random() * 24,
+                    h
+                });
+            }
+
+            // 9階建て×6列の超高層ビル
+            state.windows = [];
+            const cols = 6;
+            const rows = 9;
+            const buildingLeft = 110;
+            const buildingWidth = WORLD_W - 220;
+            const winW = 84;
+            const winH = 84;
+            const gapX = (buildingWidth - cols * winW) / (cols + 1);
+            const startY = state.rooftopY + 34;
+            const gapY = 28;
+            // オフィスのリアルな照明色（電球色〜昼白色〜薄暗い残業オフィス）
+            const roomPalettes = [
+                { top: '#fef3c7', mid: '#d6c7a1', bot: '#645c4b', lightBar: '#fffbeb' },
+                { top: '#e0f2fe', mid: '#9eb8cc', bot: '#465869', lightBar: '#f0f9ff' },
+                { top: '#ffedd5', mid: '#c8b29b', bot: '#594c40', lightBar: '#fff7ed' },
+                { top: '#e2e8f0', mid: '#9aa5b5', bot: '#475569', lightBar: '#f8fafc' }
+            ];
+
+            for (let r = 0; r < rows; r++) {
+                // 階数に応じた実距離（上層階ほど遠い：435m〜325m）
+                const floorDist = Math.round(435 - (r / (rows - 1)) * 110);
+                for (let c = 0; c < cols; c++) {
+                    const wx = buildingLeft + gapX + c * (winW + gapX);
+                    const wy = startY + r * (winH + gapY);
+                    const lit = Math.random() > 0.22;
+                    // 点灯部屋の一部は「薄暗い部屋」（F1.4に開けると視認性アップ）
+                    const isDim = lit && Math.random() < 0.28;
+                    const palette = roomPalettes[Math.floor(Math.random() * roomPalettes.length)];
+                    const style = Math.floor(Math.random() * 3); // 0:オフィス 1:会議室 2:ラウンジ
+                    state.windows.push({
+                        id: `w_${r}_${c}`,
+                        row: r,
+                        col: c,
+                        x: wx,
+                        y: wy,
+                        w: winW,
+                        h: winH,
+                        baseDist: floorDist,
+                        lit,
+                        isDim,
+                        palette,
+                        style,
+                        hasMonitorGlow: style === 0 && Math.random() < 0.65,
+                        blindHeight: Math.random() < 0.35 ? 11 + Math.random() * 12 : 4,
+                        mullionX: 0.5 // 中央の細い窓サッシ
+                    });
+                }
+            }
+        }
+
+        function createNPC(isTarget, spec, win, speed) {
+            const isRoof = !win;
+            const minX = isRoof ? 135 : win.x + 15;
+            const maxX = isRoof ? WORLD_W - 135 : win.x + win.w - 15;
+            const baseY = isRoof ? state.rooftopY : win.y + win.h;
+
+            // 室内の奥行き（0.0 = 窓際、1.0 = 部屋の奥）。屋上は0.2〜0.8
+            const depth = isRoof ? (0.2 + Math.random() * 0.6) : (0.1 + Math.random() * 0.8);
+
+            return {
+                isTarget,
+                hat: spec.hat,
+                accent: spec.accent,
+                item: spec.item,
+                isRoof,
+                win,
+                x: minX + Math.random() * (maxX - minX),
+                baseY,
+                y: baseY,
+                minX,
+                maxX,
+                depth,
+                targetDepth: depth,
+                depthTimer: 1.5 + Math.random() * 3.0,
+                vx: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 12) * speed,
+                waitTimer: Math.random() * 2.0,
+                walkPhase: Math.random() * Math.PI * 2,
+                alive: true,
+                fallProgress: 0,
+                facing: 1,
+                baseHeight: isRoof ? 26 : 28
+            };
+        }
+
+        // NPCの実際の物理距離（メートル）：階数基準距離＋室内奥行き（最大+16m）
+        function getNpcDistance(npc) {
+            if (npc.isRoof) {
+                return 462 + npc.depth * 14;
+            }
+            return npc.win.baseDist + npc.depth * 30;
+        }
+
+        // 望遠圧縮を反映したNPCの描画サイズとY座標（極端なパースではなくリアルな微差）
+        function getNpcRenderMetrics(npc) {
+            // 望遠レンズなので奥に行ってもサイズはごくわずか（最大12%）しか縮まない
+            const depthScale = 1.0 - npc.depth * 0.30;
+            const height = npc.baseHeight * depthScale;
+            // 奥の人物はわずかに足元が上に（遠くの床面）
+            const yOffset = npc.isRoof ? 0 : -npc.depth * 9;
+            return { height, y: npc.baseY + yOffset, depthScale };
+        }
+
+        function generateDecoySpec(targetSpec) {
+            const hatKeys = Object.keys(HATS);
+            const accKeys = Object.keys(ACCENTS);
+            const itemKeys = Object.keys(ITEMS);
+            const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+            for (let tries = 0; tries < 25; tries++) {
+                const spec = {
+                    hat: Math.random() < 0.35 ? targetSpec.hat : pick(hatKeys),
+                    accent: Math.random() < 0.35 ? targetSpec.accent : pick(accKeys),
+                    item: Math.random() < 0.35 ? targetSpec.item : pick(itemKeys)
+                };
+                if (
+                    spec.hat !== targetSpec.hat ||
+                    spec.accent !== targetSpec.accent ||
+                    spec.item !== targetSpec.item
+                ) {
+                    return spec;
+                }
+            }
+            return {
+                hat: targetSpec.hat === 'none' ? 'cap' : 'none',
+                accent: 'none',
+                item: 'none'
+            };
+        }
+
+        function setupMission(index) {
+            state.missionIndex = index;
+            const m = index < MISSIONS.length ? MISSIONS[index] : generateEndlessMission(index);
+            state.currentMission = m;
+            state.timeLeft = m.timeLimit;
+            state.ammo = m.ammo;
+            state.maxAmmo = m.ammo;
+            state.bulletHoles = [];
+            state.particles = [];
+            state.aimX = WORLD_W / 2;
+            state.aimY = state.rooftopY + 340;
+            state.zoom = 1.0;
+            state.targetZoom = 1.0;
+            state.isZoomed = false;
+            state.focusDist = 385;
+            state.focusBlur = 0;
+            state.focusLocked = false;
+            state.prevFocusLocked = false;
+            state.ringActive = false;
+            state.holdingBreath = false;
+            state.breathStamina = 100;
+            state.breathDepleted = false;
+            state.recoilY = 0;
+            state.flashAlpha = 0;
+            state.shakeTime = 0;
+
+            buildCityAndBuilding();
+
+            const litWindows = state.windows.filter((w) => w.lit);
+            const shuffledWins = litWindows.sort(() => Math.random() - 0.5);
+
+            state.npcs = [];
+
+            const targetOnRoof = Math.random() < 0.25 || shuffledWins.length === 0;
+            const targetWin = targetOnRoof ? null : shuffledWins.pop();
+            state.npcs.push(createNPC(true, m.targetSpec, targetWin, m.speed));
+
+            for (let i = 0; i < m.npcCount; i++) {
+                const decoySpec = generateDecoySpec(m.targetSpec);
+                const onRoof = Math.random() < 0.16 || shuffledWins.length === 0;
+                const win = onRoof ? null : shuffledWins.pop();
+                state.npcs.push(createNPC(false, decoySpec, win, m.speed * (0.85 + Math.random() * 0.3)));
+            }
+
+            updateHUD();
+            updateZoomUI();
+            updateApertureUI();
+            renderTargetPreview(m.targetSpec);
+
+            ui.briefCode.textContent = `${m.code} // ROOFTOP`;
+            ui.briefTitle.textContent = m.title;
+            ui.briefTime.textContent = `${m.timeLimit}s`;
+            ui.briefHat.textContent = HATS[m.targetSpec.hat].label;
+            ui.briefAccent.textContent = ACCENTS[m.targetSpec.accent].label;
+            ui.briefItem.textContent = ITEMS[m.targetSpec.item].label;
+            ui.briefDesc.textContent = m.desc;
+            ui.btnDeploy.textContent = 'DEPLOY SNIPER';
+
+            showPanel('briefing');
+            state.phase = 'briefing';
+        }
+
+        // =====================================================================
+        // 6. UI表示・HUD・レーザー測距
+        // =====================================================================
+        function showPanel(name) {
+            ui.panelTitle.classList.toggle('hidden-panel', name !== 'title');
+            ui.panelBriefing.classList.toggle('hidden-panel', name !== 'briefing');
+            ui.panelResult.classList.toggle('hidden-panel', name !== 'result');
+        }
+
+        function updateHUD() {
+            if (state.currentMission) {
+                ui.hudMission.textContent = state.currentMission.code;
+            }
+            ui.hudTime.textContent = `${Math.max(0, state.timeLeft).toFixed(1)}s`;
+            ui.hudTime.className = state.timeLeft <= 10
+                ? 'font-mono-tech text-sm font-bold text-rose-400 animate-pulse'
+                : 'font-mono-tech text-sm font-bold text-slate-100';
+            ui.hudScore.textContent = state.score.toLocaleString();
+
+            ui.hudAmmo.innerHTML = '';
+            for (let i = 0; i < state.maxAmmo; i++) {
+                const bullet = document.createElement('span');
+                bullet.className = i < state.ammo
+                    ? 'inline-block w-1.5 h-3.5 rounded-t-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]'
+                    : 'inline-block w-1.5 h-3.5 rounded-t-full bg-slate-700';
+                ui.hudAmmo.appendChild(bullet);
+            }
+        }
+
+        function updateZoomUI() {
+            const zoomed = state.targetZoom > 1.05;
+            if (zoomed) {
+                ui.btnZoom.classList.add('zoom-active');
+                ui.zoomLabel.textContent = `SCOPE ${state.targetZoom.toFixed(1)}x`;
+            } else {
+                ui.btnZoom.classList.remove('zoom-active');
+                ui.zoomLabel.textContent = 'SCOPE 1.0x';
+            }
+        }
+
+        function updateApertureUI() {
+            const ap = APERTURES[state.apertureIndex];
+            ui.apertureLabel.textContent = ap.label;
+        }
+
+        // 照準先のレーザー測距（照準付近にNPCがいればその実距離、いなければ窓や屋上の距離）
+        function measureAimDistance(aimX, aimY) {
+            // 1. 照準に近いNPCを優先測距
+            let closestNpc = null;
+            let closestD = 36;
+            for (const npc of state.npcs) {
+                if (!npc.alive) continue;
+                const m = getNpcRenderMetrics(npc);
+                const d = Math.hypot(aimX - npc.x, aimY - (m.y - m.height * 0.55));
+                if (d < closestD) {
+                    closestD = d;
+                    closestNpc = npc;
+                }
+            }
+            if (closestNpc) {
+                const dist = getNpcDistance(closestNpc);
+                const tag = closestNpc.isRoof
+                    ? 'ROOF'
+                    : (closestNpc.depth < 0.35 ? 'NEAR' : (closestNpc.depth > 0.68 ? 'DEEP' : 'MID'));
+                return { dist, tag };
+            }
+
+            // 2. 屋上エリア
+            if (aimY <= state.rooftopY + 22) {
+                return { dist: 468, tag: 'ROOF' };
+            }
+
+            // 3. 該当する窓
+            for (const w of state.windows) {
+                if (aimX >= w.x && aimX <= w.x + w.w && aimY >= w.y && aimY <= w.y + w.h) {
+                    return { dist: w.baseDist + 8, tag: 'ROOM' };
+                }
+            }
+
+            // 4. 外壁の高さに応じた距離
+            const ratio = Math.max(0, Math.min(1, (aimY - state.rooftopY) / (WORLD_H - state.rooftopY)));
+            return { dist: Math.round(435 - ratio * 115), tag: 'WALL' };
+        }
+
+        let floatingTimer = null;
+        function showFloatingMessage(text, type) {
+            ui.floatingMsg.textContent = text;
+            ui.floatingMsg.className = 'absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 px-5 py-2.5 rounded-xl font-mono-tech font-extrabold text-lg tracking-widest text-center shadow-2xl z-30 border ';
+            if (type === 'headshot') {
+                ui.floatingMsg.className += 'bg-rose-600/90 border-rose-300 text-white';
+            } else if (type === 'hit') {
+                ui.floatingMsg.className += 'bg-emerald-600/90 border-emerald-300 text-white';
+            } else {
+                ui.floatingMsg.className += 'bg-slate-900/95 border-rose-500 text-rose-400';
+            }
+            ui.floatingMsg.style.opacity = '1';
+            ui.floatingMsg.style.transform = 'translate(-50%, -50%) scale(1)';
+
+            clearTimeout(floatingTimer);
+            floatingTimer = setTimeout(() => {
+                ui.floatingMsg.style.opacity = '0';
+                ui.floatingMsg.style.transform = 'translate(-50%, -50%) scale(0.9)';
+            }, 1250);
+        }
+
+        function showResultScreen(res) {
+            state.phase = 'result';
+            state.holdingBreath = false;
+            ui.btnBreath.classList.remove('breath-active');
+
+            if (res.success) {
+                ui.resBadge.textContent = 'CONTRACT COMPLETED';
+                ui.resBadge.className = 'text-xs font-mono-tech tracking-widest font-bold mb-1 text-emerald-400';
+                ui.resTitle.textContent = res.bonusInfo.headshot ? 'HEADSHOT KILL!' : 'TARGET ELIMINATED';
+                ui.resReason.textContent = '見事な狙撃だ。次の契約が待機している。';
+                ui.resBreakdown.classList.remove('hidden');
+                ui.resTimeBonus.textContent = `+${res.bonusInfo.timeBonus}`;
+                ui.resHeadRow.style.display = res.bonusInfo.headshot ? 'flex' : 'none';
+                ui.resTotalScore.textContent = state.score.toLocaleString();
+                ui.btnNext.style.display = 'block';
+            } else {
+                ui.resBadge.textContent = 'MISSION FAILED';
+                ui.resBadge.className = 'text-xs font-mono-tech tracking-widest font-bold mb-1 text-rose-400';
+                ui.resTitle.textContent = 'CONTRACT ABORTED';
+                ui.resReason.textContent = res.reason;
+                ui.resBreakdown.classList.add('hidden');
+                ui.btnNext.style.display = 'none';
+            }
+
+            showPanel('result');
+        }
+
+        // =====================================================================
+        // 7. 射撃＆ヒット判定システム
+        // =====================================================================
+        function spawnImpactParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 25 + Math.random() * 95;
+                state.particles.push({
+                    x,
+                    y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed - 25,
+                    size: 1.0 + Math.random() * 1.8,
+                    color,
+                    life: 0.3 + Math.random() * 0.35,
+                    maxLife: 0.65
+                });
+            }
+        }
+
+        function fireWeapon() {
+            if (state.phase !== 'playing' || state.ammo <= 0) return;
+
+            sound.init();
+            sound.playSilencedShot();
+
+            state.ammo--;
+            updateHUD();
+
+            state.recoilY = 14 / Math.max(1, state.zoom * 0.45);
+            state.flashAlpha = 1.0;
+            state.shakeTime = 0.14;
+
+            const shotX = state.aimX + state.swayOffsetX;
+            const shotY = state.aimY + state.swayOffsetY;
+
+            let hitNpc = null;
+            let isHeadshot = false;
+
+            // 手前（depth小）のNPCから順に当たり判定
+            const sortedNpcs = [...state.npcs].sort((a, b) => a.depth - b.depth);
+            for (const npc of sortedNpcs) {
+                if (!npc.alive) continue;
+
+                const m = getNpcRenderMetrics(npc);
+                const scale = m.height / 62;
+                const headY = m.y - m.height + 10 * scale;
+                const headR = 10.0 * scale;
+                if (Math.hypot(shotX - npc.x, shotY - headY) <= headR) {
+                    hitNpc = npc;
+                    isHeadshot = true;
+                    break;
+                }
+
+                const bodyHalfW = 12.0 * scale;
+                const bodyTop = m.y - m.height + 15 * scale;
+                const bodyBottom = m.y;
+                if (
+                    shotX >= npc.x - bodyHalfW &&
+                    shotX <= npc.x + bodyHalfW &&
+                    shotY >= bodyTop &&
+                    shotY <= bodyBottom
+                ) {
+                    hitNpc = npc;
+                    isHeadshot = false;
+                    break;
+                }
+            }
+
+            if (hitNpc) {
+                hitNpc.alive = false;
+                sound.playImpact(true);
+                spawnImpactParticles(shotX, shotY, isHeadshot ? '#f43f5e' : '#fb7185', 14);
+
+                if (hitNpc.isTarget) {
+                    const timeBonus = Math.round(state.timeLeft * 25);
+                    const headBonus = isHeadshot ? 500 : 0;
+                    const totalGained = 1000 + timeBonus + headBonus;
+                    state.score += totalGained;
+                    updateHUD();
+
+                    showFloatingMessage(
+                        isHeadshot ? 'HEADSHOT!!' : 'TARGET ELIMINATED',
+                        isHeadshot ? 'headshot' : 'hit'
+                    );
+
+                    state.phase = 'slowmo_end';
+                    state.slowmoTimer = 1.2;
+                    state.pendingResult = {
+                        success: true,
+                        reason: '',
+                        bonusInfo: { timeBonus, headshot: isHeadshot, totalGained }
+                    };
+                } else {
+                    showFloatingMessage('CIVILIAN HIT!', 'fail');
+                    state.phase = 'slowmo_end';
+                    state.slowmoTimer = 1.1;
+                    state.pendingResult = {
+                        success: false,
+                        reason: '一般人を誤射してしまった！',
+                        bonusInfo: null
+                    };
+                }
+            } else {
+                sound.playImpact(false);
+                state.bulletHoles.push({ x: shotX, y: shotY });
+                spawnImpactParticles(shotX, shotY, '#cbd5e1', 10);
+
+                if (state.ammo <= 0) {
+                    showFloatingMessage('OUT OF AMMO', 'fail');
+                    state.phase = 'slowmo_end';
+                    state.slowmoTimer = 0.9;
+                    state.pendingResult = {
+                        success: false,
+                        reason: '残弾ゼロ！ターゲットを取り逃がした。',
+                        bonusInfo: null
+                    };
+                }
+            }
+        }
+
+        // =====================================================================
+        // 8. 入力イベント（レンズ内スワイプ照準・レンズ縁ダイヤル回転・2本指ピンチ）
+        // =====================================================================
+        let isDraggingAim = false;
+        let isRotatingRing = false;
+        let isPinching = false;
+        let lastPtrX = 0;
+        let lastPtrY = 0;
+        let lastRingAngle = 0;
+        let lastPinchDist = 0;
+
+        function getTouchDistance(t1, t2) {
+            return Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+        }
+
+        function getCanvasLocalPoint(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        }
+
+        function setZoomLevel(newZoom) {
+            state.targetZoom = Math.max(1.0, Math.min(8.5, newZoom));
+            updateZoomUI();
+        }
+
+        function adjustFocusByAngle(deltaRad) {
+            const prevDist = state.focusDist;
+            // 時計回りで遠距離へ、反時計回りで近距離へピント送り
+            const deltaM = deltaRad / RAD_PER_METER;
+            state.focusDist = Math.max(FOCUS_MIN_M, Math.min(FOCUS_MAX_M, state.focusDist + deltaM));
+
+            if (Math.abs(state.focusDist - prevDist) > 0.01) {
+                state.clickAccumRad += Math.abs(deltaRad);
+                if (state.clickAccumRad >= 0.085) {
+                    state.clickAccumRad = 0;
+                    sound.playDialClick();
+                }
+            }
+        }
+
+        function hideHintIfNeeded() {
+            if (!state.hasInteracted) {
+                state.hasInteracted = true;
+                ui.swipeHint.style.opacity = '0';
+            }
+        }
+
+        function handlePointerStart(clientX, clientY) {
+            if (state.phase !== 'playing') return;
+            hideHintIfNeeded();
+
+            // 非ズーム時（WIDE 1.0x）はダイヤル判定を無効にし、画面全域で照準移動を最優先
+            if (!state.isZoomed && state.targetZoom <= 1.05) {
+                isDraggingAim = true;
+                isRotatingRing = false;
+                state.ringActive = false;
+                lastPtrX = clientX;
+                lastPtrY = clientY;
+                return;
+            }
+
+            const pt = getCanvasLocalPoint(clientX, clientY);
+            const geo = getScopeGeometry();
+            const distFromCenter = Math.hypot(pt.x - geo.cx, pt.y - geo.cy);
+
+            // ズーム中：スコープの縁（フォーカスダイヤルリング帯）を触った場合は回転操作へ
+            if (distFromCenter >= geo.lensR - 10 && distFromCenter <= geo.ringOuterR + 26) {
+                isRotatingRing = true;
+                isDraggingAim = false;
+                state.ringActive = true;
+                lastRingAngle = Math.atan2(pt.y - geo.cy, pt.x - geo.cx);
+            } else {
+                isDraggingAim = true;
+                isRotatingRing = false;
+                state.ringActive = false;
+                lastPtrX = clientX;
+                lastPtrY = clientY;
+            }
+        }
+
+        function handlePointerMove(clientX, clientY) {
+            if (isPinching || state.phase !== 'playing') return;
+
+            if (isRotatingRing) {
+                const pt = getCanvasLocalPoint(clientX, clientY);
+                const geo = getScopeGeometry();
+                const curAngle = Math.atan2(pt.y - geo.cy, pt.x - geo.cx);
+                let delta = curAngle - lastRingAngle;
+                // -PI 〜 +PI 境界のラップ補正
+                if (delta > Math.PI) delta -= Math.PI * 2;
+                if (delta < -Math.PI) delta += Math.PI * 2;
+                lastRingAngle = curAngle;
+
+                adjustFocusByAngle(delta);
+                return;
+            }
+
+            if (isDraggingAim) {
+                const dx = clientX - lastPtrX;
+                const dy = clientY - lastPtrY;
+                lastPtrX = clientX;
+                lastPtrY = clientY;
+
+                const sensitivity = Math.max(0.18, 1.55 / state.zoom);
+                state.aimX = Math.max(60, Math.min(WORLD_W - 60, state.aimX + dx * sensitivity));
+                state.aimY = Math.max(120, Math.min(WORLD_H - 40, state.aimY + dy * sensitivity));
+            }
+        }
+
+        function handlePointerEnd() {
+            isDraggingAim = false;
+            isRotatingRing = false;
+            state.ringActive = false;
+        }
+
+        // タッチ操作（1本指内側:照準移動、1本指レンズ縁:ダイヤル回転、2本指:ピンチ拡大）
+        canvas.addEventListener('touchstart', (e) => {
+            if (state.phase !== 'playing') return;
+            e.preventDefault();
+            sound.init();
+            if (e.touches.length === 2) {
+                isPinching = true;
+                isDraggingAim = false;
+                isRotatingRing = false;
+                state.ringActive = false;
+                lastPinchDist = getTouchDistance(e.touches[0], e.touches[1]);
+                hideHintIfNeeded();
+            } else if (e.touches.length === 1) {
+                isPinching = false;
+                handlePointerStart(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (state.phase !== 'playing') return;
+            e.preventDefault();
+            if (e.touches.length === 2) {
+                const dist = getTouchDistance(e.touches[0], e.touches[1]);
+                if (!isPinching) {
+                    isPinching = true;
+                    lastPinchDist = dist;
+                    return;
+                }
+                const delta = dist - lastPinchDist;
+                lastPinchDist = dist;
+                setZoomLevel(state.targetZoom * (1 + delta * 0.0075));
+            } else if (e.touches.length === 1 && !isPinching) {
+                handlePointerMove(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            if (e.touches.length < 2) {
+                if (isPinching && state.targetZoom < 1.12) {
+                    setZoomLevel(1.0);
+                }
+                isPinching = false;
+            }
+            if (e.touches.length === 1) {
+                handlePointerStart(e.touches[0].clientX, e.touches[0].clientY);
+            } else if (e.touches.length === 0) {
+                handlePointerEnd();
+            }
+        });
+
+        // マウス操作（PCテスト・プレイ用：リングのドラッグ回転＋ホイールでズーム＋Shift+ホイールでピント）
+        canvas.addEventListener('mousedown', (e) => {
+            sound.init();
+            handlePointerStart(e.clientX, e.clientY);
+        });
+        window.addEventListener('mousemove', (e) => {
+            handlePointerMove(e.clientX, e.clientY);
+        });
+        window.addEventListener('mouseup', () => {
+            handlePointerEnd();
+        });
+        canvas.addEventListener('wheel', (e) => {
+            if (state.phase !== 'playing') return;
+            e.preventDefault();
+            sound.init();
+            if (e.shiftKey) {
+                adjustFocusByAngle(e.deltaY < 0 ? 0.14 : -0.14);
+            } else {
+                setZoomLevel(state.targetZoom * (e.deltaY < 0 ? 1.15 : 0.87));
+            }
+        }, { passive: false });
+
+        // ボタン操作
+        ui.btnStart.addEventListener('click', () => {
+            sound.init();
+            state.score = 0;
+            setupMission(0);
+        });
+
+        ui.btnDeploy.addEventListener('click', () => {
+            sound.init();
+            showPanel('none');
+            state.phase = 'playing';
+        });
+
+        ui.btnIntel.addEventListener('click', () => {
+            if (state.phase === 'playing') {
+                state.phase = 'paused';
+                state.holdingBreath = false;
+                ui.btnBreath.classList.remove('breath-active');
+                ui.btnDeploy.textContent = 'RESUME MISSION';
+                showPanel('briefing');
+            }
+        });
+
+        ui.btnRetry.addEventListener('click', () => {
+            sound.init();
+            setupMission(state.missionIndex);
+        });
+
+        ui.btnNext.addEventListener('click', () => {
+            sound.init();
+            setupMission(state.missionIndex + 1);
+        });
+
+        // 絞り切り替え（F1.4 → F2.8 → F5.6 → F11）
+        ui.btnAperture.addEventListener('click', () => {
+            if (state.phase !== 'playing') return;
+            sound.init();
+            state.apertureIndex = (state.apertureIndex + 1) % APERTURES.length;
+            state.irisAnimTimer = 0.28;
+            sound.playApertureClick();
+            updateApertureUI();
+        });
+
+        // クイックズーム
+        ui.btnZoom.addEventListener('click', () => {
+            if (state.phase !== 'playing') return;
+            sound.init();
+            if (state.targetZoom > 1.05) {
+                setZoomLevel(1.0);
+                sound.playZoom(false);
+            } else {
+                setZoomLevel(5.6);
+                sound.playZoom(true);
+            }
+        });
+
+        // 息止め（長押し）
+        function startBreath(e) {
+            if (e) e.preventDefault();
+            if (state.phase !== 'playing' || state.breathDepleted) return;
+            sound.init();
+            state.holdingBreath = true;
+            ui.btnBreath.classList.add('breath-active');
+        }
+        function endBreath() {
+            state.holdingBreath = false;
+            ui.btnBreath.classList.remove('breath-active');
+        }
+        ui.btnBreath.addEventListener('touchstart', startBreath, { passive: false });
+        ui.btnBreath.addEventListener('touchend', endBreath);
+        ui.btnBreath.addEventListener('touchcancel', endBreath);
+        ui.btnBreath.addEventListener('mousedown', startBreath);
+        window.addEventListener('mouseup', endBreath);
+
+        // 発射ボタン
+        let lastFireStamp = 0;
+        function triggerFire(e) {
+            if (e) e.preventDefault();
+            const now = performance.now();
+            if (now - lastFireStamp < 180) return;
+            lastFireStamp = now;
+            fireWeapon();
+        }
+        ui.btnFire.addEventListener('touchstart', triggerFire, { passive: false });
+        ui.btnFire.addEventListener('mousedown', triggerFire);
+
+        // =====================================================================
+        // 9. ゲーム更新ループ
+        // =====================================================================
+        function update(dt) {
+            state.zoom += (state.targetZoom - state.zoom) * Math.min(1, dt * 12);
+            if (Math.abs(state.targetZoom - state.zoom) < 0.01) {
+                state.zoom = state.targetZoom;
+            }
+            state.isZoomed = state.zoom > 1.05;
+            if (!state.isZoomed) {
+                isRotatingRing = false;
+                state.ringActive = false;
+            }
+            state.irisAnimTimer = Math.max(0, state.irisAnimTimer - dt);
+
+            // 照準先のレーザー測距＆光学ピント（絞りF値による被写界深度連動）
+            const curAimX = state.aimX + state.swayOffsetX;
+            const curAimY = state.aimY + state.swayOffsetY;
+            const measured = measureAimDistance(curAimX, curAimY);
+            state.measuredDist = measured.dist;
+            state.measuredDepthTag = measured.tag;
+
+            const ap = APERTURES[state.apertureIndex];
+
+            if (!state.isZoomed) {
+                state.focusBlur = 0;
+                state.focusLocked = false;
+                ui.focusPill.textContent = `WIDE ${state.zoom.toFixed(1)}x`;
+                ui.focusPill.className = 'text-[10px] font-mono-tech px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700';
+            } else {
+                const distDiff = Math.abs(state.focusDist - state.measuredDist);
+                if (distDiff <= ap.dofHalfM) {
+                    state.focusBlur = 0;
+                    state.focusLocked = true;
+                    ui.focusPill.textContent = `LOCK ${Math.round(state.focusDist)}m`;
+                    ui.focusPill.className = 'text-[10px] font-mono-tech px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/70 font-bold';
+                } else {
+                    const excess = distDiff - ap.dofHalfM;
+                    state.focusBlur = Math.min(4.6, excess * ap.blurMult);
+                    state.focusLocked = false;
+                    const dir = state.focusDist < state.measuredDist ? 'DIAL ↻ +' : 'DIAL ↺ -';
+                    ui.focusPill.textContent = `${dir} ${Math.round(state.focusDist)}m`;
+                    ui.focusPill.className = 'text-[10px] font-mono-tech px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-500/50';
+                }
+            }
+
+            if (state.focusLocked && !state.prevFocusLocked && state.phase === 'playing') {
+                sound.playFocusLock();
+            }
+            state.prevFocusLocked = state.focusLocked;
+
+            if (state.phase === 'slowmo_end') {
+                const slowDt = dt * 0.28;
+                updateWorldEntities(slowDt);
+                state.flashAlpha = Math.max(0, state.flashAlpha - dt * 3.5);
+                state.recoilY = Math.max(0, state.recoilY - dt * 38);
+                state.slowmoTimer -= dt;
+                if (state.slowmoTimer <= 0 && state.pendingResult) {
+                    showResultScreen(state.pendingResult);
+                    state.pendingResult = null;
+                }
+                return;
+            }
+
+            if (state.phase !== 'playing') {
+                updateWorldEntities(dt * 0.4);
+                return;
+            }
+
+            // 息止めスタミナ管理
+            if (state.holdingBreath && !state.breathDepleted) {
+                state.breathStamina = Math.max(0, state.breathStamina - dt * 28);
+                if (state.breathStamina <= 0) {
+                    state.breathDepleted = true;
+                    state.holdingBreath = false;
+                    ui.btnBreath.classList.remove('breath-active');
+                }
+            } else {
+                state.breathStamina = Math.min(100, state.breathStamina + dt * 18);
+                if (state.breathDepleted && state.breathStamina >= 30) {
+                    state.breathDepleted = false;
+                }
+            }
+            ui.breathBar.style.width = `${state.breathStamina}%`;
+
+            // 制限時間
+            const timeScale = (state.holdingBreath && !state.breathDepleted) ? 0.45 : 1.0;
+            state.timeLeft -= dt * timeScale;
+            if (state.timeLeft <= 0) {
+                state.timeLeft = 0;
+                updateHUD();
+                showFloatingMessage('TIME UP', 'fail');
+                showResultScreen({
+                    success: false,
+                    reason: '時間切れ！ターゲットが現場から撤収した。',
+                    bonusInfo: null
+                });
+                return;
+            }
+            updateHUD();
+
+            state.recoilY = Math.max(0, state.recoilY - dt * 45);
+            state.flashAlpha = Math.max(0, state.flashAlpha - dt * 5.0);
+            state.shakeTime = Math.max(0, state.shakeTime - dt);
+
+            const swayMult = state.currentMission ? state.currentMission.swayIntensity : 1.0;
+            const steadyFactor = (state.holdingBreath && !state.breathDepleted) ? 0.08 : 1.0;
+            const zoomSwayBase = 1.9 + (state.zoom - 1.0) * 0.38;
+
+            state.swayTime += dt * (state.holdingBreath ? 0.6 : 1.5);
+            state.swayOffsetX = Math.sin(state.swayTime * 1.1) * zoomSwayBase * swayMult * steadyFactor;
+            state.swayOffsetY = (Math.cos(state.swayTime * 1.7) * 0.75 + Math.sin(state.swayTime * 0.6) * 0.35) * zoomSwayBase * swayMult * steadyFactor - state.recoilY;
+
+            updateWorldEntities(dt * timeScale);
+        }
+
+        function updateWorldEntities(dt) {
+            for (const npc of state.npcs) {
+                if (!npc.alive) {
+                    npc.fallProgress = Math.min(1, npc.fallProgress + dt * 3.8);
+                    continue;
+                }
+
+                // 室内での緩やかな奥行き移動（窓際〜室内奥）
+                npc.depthTimer -= dt;
+                if (npc.depthTimer <= 0) {
+                    npc.depthTimer = 2.0 + Math.random() * 2.5;
+                    npc.targetDepth = npc.isRoof
+                        ? (0.2 + Math.random() * 0.6)
+                        : (0.08 + Math.random() * 0.84);
+                }
+                npc.depth += (npc.targetDepth - npc.depth) * Math.min(1, dt * 1.5);
+
+                if (npc.waitTimer > 0) {
+                    npc.waitTimer -= dt;
+                } else {
+                    npc.x += npc.vx * dt;
+                    npc.walkPhase += dt * 7.5;
+                    npc.facing = npc.vx >= 0 ? 1 : -1;
+                    if (npc.x <= npc.minX) {
+                        npc.x = npc.minX;
+                        npc.vx = Math.abs(npc.vx);
+                        npc.waitTimer = 0.6 + Math.random() * 1.8;
+                    } else if (npc.x >= npc.maxX) {
+                        npc.x = npc.maxX;
+                        npc.vx = -Math.abs(npc.vx);
+                        npc.waitTimer = 0.6 + Math.random() * 1.8;
+                    }
+                }
+            }
+
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                const p = state.particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vy += 180 * dt;
+                p.life -= dt;
+                if (p.life <= 0) state.particles.splice(i, 1);
+            }
+        }
+
+        // =====================================================================
+        // 10. 描画関数（望遠圧縮リアル室内・人物・回転フォーカスリング・絞り）
+        // =====================================================================
+        function drawPerson(targetCtx, npc, customMetrics) {
+            const metrics = customMetrics || getNpcRenderMetrics(npc);
+            targetCtx.save();
+            targetCtx.translate(npc.x, metrics.y);
+
+            if (!npc.alive) {
+                targetCtx.rotate(npc.fallProgress * (Math.PI / 2) * npc.facing);
+                targetCtx.globalAlpha = Math.max(0.25, 1 - npc.fallProgress * 0.65);
+            }
+
+            const s = metrics.height / 62;
+            targetCtx.scale(s, s);
+
+            const bob = npc.alive && npc.waitTimer <= 0 ? Math.abs(Math.sin(npc.walkPhase)) * 2.2 : 0;
+            const legSwing = npc.alive && npc.waitTimer <= 0 ? Math.sin(npc.walkPhase) * 4.5 : 0;
+            const f = npc.facing;
+
+            // 脚
+            targetCtx.strokeStyle = '#0f172a';
+            targetCtx.lineWidth = 4.6;
+            targetCtx.lineCap = 'round';
+            targetCtx.beginPath();
+            targetCtx.moveTo(-3, -22 - bob);
+            targetCtx.lineTo(-4 - legSwing, -2);
+            targetCtx.moveTo(3, -22 - bob);
+            targetCtx.lineTo(4 + legSwing, -2);
+            targetCtx.stroke();
+
+            // スーツ胴体
+            targetCtx.fillStyle = '#1e293b';
+            targetCtx.beginPath();
+            targetCtx.roundRect(-8.5, -45 - bob, 17, 25, 5);
+            targetCtx.fill();
+
+            // 白シャツVゾーン
+            targetCtx.fillStyle = '#e2e8f0';
+            targetCtx.beginPath();
+            targetCtx.moveTo(-3.2, -45 - bob);
+            targetCtx.lineTo(3.2, -45 - bob);
+            targetCtx.lineTo(0, -34 - bob);
+            targetCtx.closePath();
+            targetCtx.fill();
+
+            // 首元アクセント
+            if (npc.accent !== 'none') {
+                const accColor = ACCENTS[npc.accent].color;
+                targetCtx.fillStyle = accColor;
+                if (npc.accent.includes('Tie')) {
+                    targetCtx.beginPath();
+                    targetCtx.moveTo(-1.8, -44 - bob);
+                    targetCtx.lineTo(1.8, -44 - bob);
+                    targetCtx.lineTo(2.4, -31 - bob);
+                    targetCtx.lineTo(0, -28 - bob);
+                    targetCtx.lineTo(-2.4, -31 - bob);
+                    targetCtx.closePath();
+                    targetCtx.fill();
+                } else {
+                    targetCtx.fillRect(-7.5, -46 - bob, 15, 4.5);
+                    targetCtx.fillRect(2 * f, -43 - bob, 4.5, 11);
+                }
+            }
+
+            // 頭部
+            targetCtx.fillStyle = '#fcd5b5';
+            targetCtx.beginPath();
+            targetCtx.arc(0, -52 - bob, 6.6, 0, Math.PI * 2);
+            targetCtx.fill();
+
+            // 髪
+            targetCtx.fillStyle = '#0f172a';
+            targetCtx.beginPath();
+            targetCtx.arc(0, -53.5 - bob, 6.7, Math.PI, Math.PI * 2);
+            targetCtx.fill();
+
+            // 帽子
+            if (npc.hat !== 'none') {
+                const hatColor = HATS[npc.hat].color;
+                targetCtx.fillStyle = hatColor;
+                if (npc.hat === 'fedora' || npc.hat === 'white') {
+                    targetCtx.fillRect(-10.5, -57.5 - bob, 21, 2.5);
+                    targetCtx.beginPath();
+                    targetCtx.roundRect(-6.8, -64.5 - bob, 13.6, 7.5, 2);
+                    targetCtx.fill();
+                    targetCtx.fillStyle = npc.hat === 'white' ? '#334155' : '#f43f5e';
+                    targetCtx.fillRect(-6.8, -59.2 - bob, 13.6, 1.7);
+                } else if (npc.hat === 'cap') {
+                    targetCtx.beginPath();
+                    targetCtx.arc(0, -56 - bob, 7.2, Math.PI, Math.PI * 2);
+                    targetCtx.fill();
+                    targetCtx.fillRect(f > 0 ? 0 : -11, -57.5 - bob, 11, 2.5);
+                } else if (npc.hat === 'beanie') {
+                    targetCtx.beginPath();
+                    targetCtx.arc(0, -56 - bob, 7.4, Math.PI, Math.PI * 2);
+                    targetCtx.fill();
+                    targetCtx.beginPath();
+                    targetCtx.arc(0, -64.5 - bob, 2.4, 0, Math.PI * 2);
+                    targetCtx.fill();
+                }
+            }
+
+            // 持ち物
+            if (npc.item === 'briefcase') {
+                targetCtx.fillStyle = '#cbd5e1';
+                targetCtx.strokeStyle = '#475569';
+                targetCtx.lineWidth = 1.2;
+                targetCtx.fillRect(8 * f - 5, -24 - bob, 12, 9);
+                targetCtx.strokeRect(8 * f - 5, -24 - bob, 12, 9);
+            } else if (npc.item === 'phone') {
+                targetCtx.fillStyle = '#38bdf8';
+                targetCtx.shadowColor = '#38bdf8';
+                targetCtx.shadowBlur = 8;
+                targetCtx.fillRect(7 * f - 2, -41 - bob, 4.5, 7.5);
+                targetCtx.shadowBlur = 0;
+            } else if (npc.item === 'umbrella') {
+                targetCtx.strokeStyle = '#94a3b8';
+                targetCtx.lineWidth = 1.6;
+                targetCtx.beginPath();
+                targetCtx.moveTo(8 * f, -34 - bob);
+                targetCtx.lineTo(8 * f, -66 - bob);
+                targetCtx.stroke();
+                targetCtx.fillStyle = '#ef4444';
+                targetCtx.beginPath();
+                targetCtx.arc(8 * f, -64 - bob, 14, Math.PI, Math.PI * 2);
+                targetCtx.fill();
+            } else if (npc.item === 'dossier') {
+                targetCtx.fillStyle = '#fef08a';
+                targetCtx.strokeStyle = '#ca8a04';
+                targetCtx.lineWidth = 1;
+                targetCtx.fillRect(6 * f - 4, -36 - bob, 9, 11);
+                targetCtx.strokeRect(6 * f - 4, -36 - bob, 9, 11);
+            }
+
+            // 室の奥側にいる人物は光量減衰による自然な薄影を重ねる（遠隔からのリアル感）
+            if (!customMetrics && !npc.isRoof && npc.depth > 0.25) {
+                const shadowA = (npc.depth - 0.25) * 0.45;
+                targetCtx.fillStyle = `rgba(15, 23, 42, ${shadowA.toFixed(2)})`;
+                targetCtx.fillRect(-14, -68, 28, 70);
+            }
+
+            targetCtx.restore();
+        }
+
+        function renderTargetPreview(spec) {
+            const pCtx = ui.previewCanvas.getContext('2d');
+            pCtx.clearRect(0, 0, 96, 112);
+            const grad = pCtx.createLinearGradient(0, 0, 0, 112);
+            grad.addColorStop(0, '#1e293b');
+            grad.addColorStop(1, '#0f172a');
+            pCtx.fillStyle = grad;
+            pCtx.fillRect(0, 0, 96, 112);
+
+            pCtx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+            pCtx.lineWidth = 1;
+            for (let x = 16; x < 96; x += 16) {
+                pCtx.beginPath();
+                pCtx.moveTo(x, 0);
+                pCtx.lineTo(x, 112);
+                pCtx.stroke();
+            }
+
+            drawPerson(pCtx, {
+                x: 48,
+                alive: true,
+                fallProgress: 0,
+                waitTimer: 1,
+                walkPhase: 0,
+                facing: 1,
+                isRoof: true,
+                depth: 0,
+                hat: spec.hat,
+                accent: spec.accent,
+                item: spec.item
+            }, { height: 74, y: 96, depthScale: 1 });
+        }
+
+        // 遠距離から望遠で見たリアルな窓・室内描画（不自然な箱型パース線なし）
+        function drawRealisticWindow(c, w) {
+            c.save();
+            c.beginPath();
+            c.rect(w.x, w.y, w.w, w.h);
+            c.clip();
+
+            if (w.lit) {
+                // 1. 室内の自然な照明グラデーション（上から下へ穏やかに落ちる光）
+                const roomGrad = c.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
+                roomGrad.addColorStop(0, w.palette.top);
+                roomGrad.addColorStop(0.55, w.palette.mid);
+                roomGrad.addColorStop(1, w.palette.bot);
+                c.fillStyle = roomGrad;
+                c.fillRect(w.x, w.y, w.w, w.h);
+
+                // 天井の水平ライン照明（望遠越しに見える蛍光灯バー）
+                c.fillStyle = w.palette.lightBar;
+                c.globalAlpha = w.isDim ? 0.35 : 0.85;
+                c.fillRect(w.x + 12, w.y + 4, w.w - 24, 2.5);
+                c.globalAlpha = 1;
+
+                // 2. 奥の背景レイヤー（水平なオフィス家具・パーテーションの淡いシルエット）
+                c.fillStyle = 'rgba(15, 23, 42, 0.15)';
+                if (w.style === 0) {
+                    // オフィスパーテーションと奥の棚
+                    c.fillRect(w.x + 6, w.y + w.h - 24, w.w - 12, 24);
+                    c.fillStyle = 'rgba(15, 23, 42, 0.22)';
+                    c.fillRect(w.x + 10, w.y + w.h - 36, 16, 12);
+                    if (w.hasMonitorGlow) {
+                        c.fillStyle = 'rgba(125, 211, 252, 0.38)';
+                        c.fillRect(w.x + 11, w.y + w.h - 35, 14, 9);
+                    }
+                } else if (w.style === 1) {
+                    // 会議室ホワイトボード＆横長テーブルの奥影
+                    c.fillStyle = 'rgba(248, 250, 252, 0.25)';
+                    c.fillRect(w.x + 18, w.y + 20, 48, 22);
+                    c.fillStyle = 'rgba(15, 23, 42, 0.18)';
+                    c.fillRect(w.x + 14, w.y + w.h - 18, 56, 18);
+                } else {
+                    // ラウンジ本棚＆間接照明
+                    c.fillRect(w.x + w.w - 22, w.y + 18, 16, w.h - 18);
+                    c.fillStyle = 'rgba(251, 191, 36, 0.18)';
+                    c.beginPath();
+                    c.arc(w.x + 18, w.y + 38, 16, 0, Math.PI * 2);
+                    c.fill();
+                }
+
+                // 薄暗い部屋は室内に暗幕を重ねる（F1.4に開けると見やすくなる）
+                if (w.isDim) {
+                    c.fillStyle = 'rgba(2, 6, 23, 0.56)';
+                    c.fillRect(w.x, w.y, w.w, w.h);
+                }
+            } else {
+                // 消灯部屋
+                const darkGrad = c.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
+                darkGrad.addColorStop(0, '#091020');
+                darkGrad.addColorStop(1, '#040812');
+                c.fillStyle = darkGrad;
+                c.fillRect(w.x, w.y, w.w, w.h);
+            }
+
+            // 3. この部屋に所属するNPCを奥→手前（depth降順）で描画
+            const roomNpcs = state.npcs.filter((n) => n.win === w).sort((a, b) => b.depth - a.depth);
+            for (const npc of roomNpcs) {
+                drawPerson(c, npc);
+            }
+
+            // 4. 窓際の手前レイヤー（低いデスク・観葉植物・上部ブラインド）
+            if (w.lit) {
+                c.fillStyle = 'rgba(15, 23, 42, 0.42)';
+                c.fillRect(w.x, w.y + w.h - 7, w.w, 7);
+            }
+
+            // 上部ロールスクリーン／ブラインド
+            c.fillStyle = 'rgba(15, 23, 42, 0.72)';
+            c.fillRect(w.x, w.y, w.w, w.blindHeight);
+            c.fillStyle = 'rgba(148, 163, 184, 0.18)';
+            c.fillRect(w.x, w.y + w.blindHeight - 1, w.w, 1);
+
+            // 細い中央サッシ（高層ビル特有のガラス分割）
+            c.fillStyle = 'rgba(30, 41, 59, 0.65)';
+            c.fillRect(w.x + w.w * w.mullionX - 0.8, w.y, 1.6, w.h);
+
+            // 外窓ガラスの淡い夜空反射
+            const refl = c.createLinearGradient(w.x, w.y, w.x + w.w, w.y + w.h);
+            refl.addColorStop(0, 'rgba(186, 230, 253, 0.09)');
+            refl.addColorStop(0.45, 'rgba(186, 230, 253, 0.02)');
+            refl.addColorStop(1, 'rgba(2, 6, 23, 0.06)');
+            c.fillStyle = refl;
+            c.fillRect(w.x, w.y, w.w, w.h);
+
+            c.restore();
+
+            // 外壁の窓フレーム
+            c.strokeStyle = '#293548';
+            c.lineWidth = 2.0;
+            c.strokeRect(w.x, w.y, w.w, w.h);
+        }
+
+        function drawWorldScene(c) {
+            // 1. 夜空
+            const skyGrad = c.createLinearGradient(0, 0, 0, WORLD_H);
+            skyGrad.addColorStop(0, '#020617');
+            skyGrad.addColorStop(0.28, '#0b142c');
+            skyGrad.addColorStop(1, '#090d16');
+            c.fillStyle = skyGrad;
+            c.fillRect(-200, -200, WORLD_W + 400, WORLD_H + 400);
+
+            for (const st of state.bgStars) {
+                c.fillStyle = `rgba(226, 232, 240, ${st.alpha})`;
+                c.beginPath();
+                c.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+                c.fill();
+            }
+
+            // 遠景ビル群
+            c.fillStyle = '#091122';
+            for (const b of state.bgBuildings) {
+                const topY = state.rooftopY + 120 - b.h;
+                c.fillRect(b.x, topY, b.w, b.h + 400);
+            }
+
+            // 2. 向かいの高層ビル外壁
+            const bLeft = 96;
+            const bWidth = WORLD_W - 192;
+            const bGrad = c.createLinearGradient(bLeft, state.rooftopY, bLeft + bWidth, state.rooftopY);
+            bGrad.addColorStop(0, '#141c2d');
+            bGrad.addColorStop(0.5, '#1b2538');
+            bGrad.addColorStop(1, '#0e1525');
+            c.fillStyle = bGrad;
+            c.fillRect(bLeft, state.rooftopY, bWidth, WORLD_H - state.rooftopY + 200);
+
+            // 水平のフロア目地ライン
+            c.strokeStyle = 'rgba(51, 65, 85, 0.35)';
+            c.lineWidth = 1;
+            for (let y = state.rooftopY + 20; y < WORLD_H; y += 112) {
+                c.beginPath();
+                c.moveTo(bLeft, y);
+                c.lineTo(bLeft + bWidth, y);
+                c.stroke();
+            }
+
+            c.strokeStyle = '#334155';
+            c.lineWidth = 3;
+            c.strokeRect(bLeft, state.rooftopY, bWidth, WORLD_H - state.rooftopY + 200);
+
+            // 屋上ネオン看板
+            c.fillStyle = '#0f172a';
+            c.fillRect(WORLD_W / 2 - 95, state.rooftopY - 54, 190, 24);
+            c.strokeStyle = '#f43f5e';
+            c.lineWidth = 1.5;
+            c.strokeRect(WORLD_W / 2 - 95, state.rooftopY - 54, 190, 24);
+            c.fillStyle = '#fda4af';
+            c.font = '700 12px "JetBrains Mono", monospace';
+            c.textAlign = 'center';
+            c.fillText('APEX TOWER // 48F', WORLD_W / 2, state.rooftopY - 38);
+
+            // 3. 屋上NPC（奥→手前）＋手前フェンス
+            const roofNpcs = state.npcs.filter((n) => n.isRoof).sort((a, b) => b.depth - a.depth);
+            for (const npc of roofNpcs) {
+                drawPerson(c, npc);
+            }
+
+            c.strokeStyle = '#475569';
+            c.lineWidth = 1.5;
+            c.beginPath();
+            c.moveTo(bLeft, state.rooftopY - 10);
+            c.lineTo(bLeft + bWidth, state.rooftopY - 10);
+            c.stroke();
+            for (let fx = bLeft; fx <= bLeft + bWidth; fx += 20) {
+                c.beginPath();
+                c.moveTo(fx, state.rooftopY);
+                c.lineTo(fx, state.rooftopY - 10);
+                c.stroke();
+            }
+
+            // 4. 各窓の描画
+            for (const w of state.windows) {
+                drawRealisticWindow(c, w);
+            }
+
+            // 5. 弾痕
+            for (const hole of state.bulletHoles) {
+                c.fillStyle = '#020617';
+                c.beginPath();
+                c.arc(hole.x, hole.y, 1.8, 0, Math.PI * 2);
+                c.fill();
+                c.strokeStyle = 'rgba(226, 232, 240, 0.75)';
+                c.lineWidth = 0.7;
+                for (let i = 0; i < 5; i++) {
+                    const a = (i / 5) * Math.PI * 2 + 0.3;
+                    c.beginPath();
+                    c.moveTo(hole.x, hole.y);
+                    c.lineTo(hole.x + Math.cos(a) * 5, hole.y + Math.sin(a) * 5);
+                    c.stroke();
+                }
+            }
+
+            // 6. 着弾パーティクル
+            for (const p of state.particles) {
+                c.globalAlpha = Math.max(0, p.life / p.maxLife);
+                c.fillStyle = p.color;
+                c.beginPath();
+                c.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                c.fill();
+            }
+            c.globalAlpha = 1;
+        }
+
+        // 絞り羽根（6枚アイリス）開閉演出
+        function drawIrisBlades(cx, cy, r, openness) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.clip();
+
+            const innerR = r * openness;
+            ctx.fillStyle = 'rgba(9, 13, 24, 0.92)';
+            ctx.strokeStyle = 'rgba(100, 116, 139, 0.65)';
+            ctx.lineWidth = 1.2;
+
+            const blades = 6;
+            for (let i = 0; i < blades; i++) {
+                const a1 = (i / blades) * Math.PI * 2;
+                const a2 = ((i + 1) / blades) * Math.PI * 2;
+                const ix1 = cx + Math.cos(a1) * innerR;
+                const iy1 = cy + Math.sin(a1) * innerR;
+                const ix2 = cx + Math.cos(a2) * innerR;
+                const iy2 = cy + Math.sin(a2) * innerR;
+                const ox1 = cx + Math.cos(a1 - 0.35) * (r * 1.45);
+                const oy1 = cy + Math.sin(a1 - 0.35) * (r * 1.45);
+                const ox2 = cx + Math.cos(a2 - 0.35) * (r * 1.45);
+                const oy2 = cy + Math.sin(a2 - 0.35) * (r * 1.45);
+
+                ctx.beginPath();
+                ctx.moveTo(ix1, iy1);
+                ctx.lineTo(ix2, iy2);
+                ctx.lineTo(ox2, oy2);
+                ctx.lineTo(ox1, oy1);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        // スコープ外周の回転式フォーカスリング（ダイヤルベゼル）描画
+        function drawFocusDialRing(cx, cy, lensR, ringOuterR) {
+            const ringMidR = (lensR + ringOuterR) * 0.5;
+            const ringThickness = ringOuterR - lensR;
+
+            // 現在の焦点距離に応じた回転角（現在の距離目盛りがちょうど真上 -PI/2 に来るように回転）
+            const dialOffsetAngle = -(state.focusDist - FOCUS_MIN_M) * RAD_PER_METER;
+
+            ctx.save();
+
+            // 1. 金属ベゼル本体
+            const bezelGrad = ctx.createRadialGradient(cx, cy, lensR, cx, cy, ringOuterR);
+            bezelGrad.addColorStop(0, '#0f172a');
+            bezelGrad.addColorStop(0.25, '#1e293b');
+            bezelGrad.addColorStop(0.75, '#0f172a');
+            bezelGrad.addColorStop(1, '#334155');
+
+            ctx.beginPath();
+            ctx.arc(cx, cy, ringOuterR, 0, Math.PI * 2);
+            ctx.moveTo(cx + lensR, cy);
+            ctx.arc(cx, cy, lensR, 0, Math.PI * 2, true);
+            ctx.fillStyle = bezelGrad;
+            ctx.fill();
+
+            // 操作中またはピント合致時のリング発光
+            ctx.strokeStyle = state.focusLocked
+                ? '#10b981'
+                : (state.ringActive ? '#38bdf8' : '#475569');
+            ctx.lineWidth = state.ringActive || state.focusLocked ? 2.4 : 1.5;
+            if (state.focusLocked || state.ringActive) {
+                ctx.shadowColor = state.focusLocked ? 'rgba(16, 185, 129, 0.7)' : 'rgba(56, 189, 248, 0.65)';
+                ctx.shadowBlur = 12;
+            }
+            ctx.beginPath();
+            ctx.arc(cx, cy, ringOuterR, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            // 2. 外周ローレット（ギザギザ刻み）＆回転する距離目盛り
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(dialOffsetAngle);
+
+            // 細かいローレット（72本）
+            const notches = 72;
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+            ctx.lineWidth = 1.2;
+            for (let i = 0; i < notches; i++) {
+                const a = (i / notches) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * (ringOuterR - 5), Math.sin(a) * (ringOuterR - 5));
+                ctx.lineTo(Math.cos(a) * (ringOuterR - 1), Math.sin(a) * (ringOuterR - 1));
+                ctx.stroke();
+            }
+
+            // 距離目盛り（300m〜500m、10m刻み）
+            // 真上(-PI/2)を基準に角度配置
+            for (let m = FOCUS_MIN_M; m <= FOCUS_MAX_M; m += 10) {
+                const a = -Math.PI / 2 + (m - FOCUS_MIN_M) * RAD_PER_METER;
+                const isMajor = m % 50 === 0;
+                const cosA = Math.cos(a);
+                const sinA = Math.sin(a);
+
+                ctx.strokeStyle = isMajor ? 'rgba(248, 250, 252, 0.85)' : 'rgba(148, 163, 184, 0.45)';
+                ctx.lineWidth = isMajor ? 1.6 : 1;
+                ctx.beginPath();
+                ctx.moveTo(cosA * (lensR + 2), sinA * (lensR + 2));
+                ctx.lineTo(cosA * (lensR + (isMajor ? 7.5 : 4.5)), sinA * (lensR + (isMajor ? 7.5 : 4.5)));
+                ctx.stroke();
+
+                if (isMajor) {
+                    ctx.save();
+                    ctx.translate(cosA * (ringMidR + 2.5), sinA * (ringMidR + 2.5));
+                    ctx.rotate(a + Math.PI / 2);
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.font = '700 8.5px "JetBrains Mono", monospace';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(`${m}`, 0, 0);
+                    ctx.restore();
+                }
+            }
+
+            // レーザー測距された適正ピント位置マーカー（リング上の緑帯）
+            if (state.isZoomed) {
+                const ap = APERTURES[state.apertureIndex];
+                const startM = Math.max(FOCUS_MIN_M, state.measuredDist - ap.dofHalfM);
+                const endM = Math.min(FOCUS_MAX_M, state.measuredDist + ap.dofHalfM);
+                const startA = -Math.PI / 2 + (startM - FOCUS_MIN_M) * RAD_PER_METER;
+                const endA = -Math.PI / 2 + (endM - FOCUS_MIN_M) * RAD_PER_METER;
+
+                ctx.strokeStyle = state.focusLocked ? 'rgba(52, 211, 153, 0.9)' : 'rgba(52, 211, 153, 0.5)';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.arc(0, 0, lensR + 3, startA, endA);
+                ctx.stroke();
+            }
+
+            // 触って回しやすい物理グリップ突起（3箇所）
+            for (let g = 0; g < 3; g++) {
+                const ga = (g / 3) * Math.PI * 2 + 0.5;
+                ctx.save();
+                ctx.rotate(ga);
+                ctx.fillStyle = state.ringActive ? '#38bdf8' : '#64748b';
+                ctx.beginPath();
+                ctx.roundRect(ringOuterR - 2.5, -5.5, 5.5, 11, 2.5);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            ctx.restore(); // 回転終了
+
+            // 3. 真上の固定インデックス三角マーカー（現在の距離を読み取る基準線）
+            ctx.fillStyle = state.focusLocked ? '#10b981' : '#f43f5e';
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - ringOuterR + 4);
+            ctx.lineTo(cx - 5.5, cy - ringOuterR - 5);
+            ctx.lineTo(cx + 5.5, cy - ringOuterR - 5);
+            ctx.closePath();
+            ctx.fill();
+
+            // 内側レンズ縁リング
+            ctx.strokeStyle = state.focusLocked ? '#10b981' : 'rgba(148, 163, 184, 0.45)';
+            ctx.lineWidth = state.focusLocked ? 2.5 : 1.5;
+            ctx.beginPath();
+            ctx.arc(cx, cy, lensR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // ダイヤル操作ガイド（ズーム中でピントが外れているときリング左右に回転矢印）
+            if (state.isZoomed && !state.focusLocked) {
+                const needCW = state.focusDist < state.measuredDist;
+                ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+                ctx.font = '700 10px "JetBrains Mono", monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(
+                    needCW ? '↻ TURN RING' : '↺ TURN RING',
+                    cx,
+                    cy + ringOuterR + 17
+                );
+            } else if (state.isZoomed && state.focusLocked) {
+                ctx.fillStyle = '#34d399';
+                ctx.font = '700 10px "JetBrains Mono", monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(
+                    `FOCUS LOCKED (${Math.round(state.focusDist)}m)`,
+                    cx,
+                    cy + ringOuterR + 17
+                );
+            }
+
+            ctx.restore();
+        }
+
+        // 非ズーム時（WIDE 1.0x）のシンプルなターゲット照準描画
+        function drawWideReticle(cx, cy) {
+            const box = 24;
+            const corner = 7;
+
+            ctx.save();
+
+            // 四隅のタクティカルブラケット
+            ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            // 左上
+            ctx.moveTo(cx - box, cy - box + corner);
+            ctx.lineTo(cx - box, cy - box);
+            ctx.lineTo(cx - box + corner, cy - box);
+            // 右上
+            ctx.moveTo(cx + box - corner, cy - box);
+            ctx.lineTo(cx + box, cy - box);
+            ctx.lineTo(cx + box, cy - box + corner);
+            // 左下
+            ctx.moveTo(cx - box, cy + box - corner);
+            ctx.lineTo(cx - box, cy + box);
+            ctx.lineTo(cx - box + corner, cy + box);
+            // 右下
+            ctx.moveTo(cx + box - corner, cy + box);
+            ctx.lineTo(cx + box, cy + box);
+            ctx.lineTo(cx + box, cy + box - corner);
+            ctx.stroke();
+
+            // 短い十字線
+            ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(cx - 14, cy);
+            ctx.lineTo(cx - 5, cy);
+            ctx.moveTo(cx + 5, cy);
+            ctx.lineTo(cx + 14, cy);
+            ctx.moveTo(cx, cy - 14);
+            ctx.lineTo(cx, cy - 5);
+            ctx.moveTo(cx, cy + 5);
+            ctx.lineTo(cx, cy + 14);
+            ctx.stroke();
+
+            // 中央ドット
+            ctx.fillStyle = '#f43f5e';
+            ctx.beginPath();
+            ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // コンパクトな距離表示
+            ctx.font = '700 10px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.8)';
+            ctx.fillText(`LRF ${Math.round(state.measuredDist)}m`, cx, cy + box + 15);
+
+            ctx.restore();
+        }
+
+        function draw() {
+            ctx.save();
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, viewW, viewH);
+
+            let shakeX = 0;
+            let shakeY = 0;
+            if (state.shakeTime > 0) {
+                shakeX = (Math.random() - 0.5) * 6;
+                shakeY = (Math.random() - 0.5) * 6;
+            }
+
+            const geo = getScopeGeometry();
+            const centerX = geo.cx + shakeX;
+            const centerY = geo.cy + shakeY;
+            const scopeR = geo.lensR;
+
+            const baseScale = Math.min(viewW / (WORLD_W * 0.88), viewH / (WORLD_H * 0.78));
+            const curAimX = state.aimX + state.swayOffsetX;
+            const curAimY = state.aimY + state.swayOffsetY;
+            const ap = APERTURES[state.apertureIndex];
+
+            // -----------------------------------------------------------------
+            // A. 背景（裸眼 1.0x ビュー）
+            // -----------------------------------------------------------------
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            ctx.scale(baseScale, baseScale);
+            ctx.translate(-curAimX, -curAimY);
+            drawWorldScene(ctx);
+            ctx.restore();
+
+            // 非ズーム時（WIDE 1.0x）：シンプルなターゲット照準のみ描画して終了
+            if (!state.isZoomed) {
+                drawWideReticle(centerX, centerY);
+                if (state.flashAlpha > 0.01) {
+                    ctx.fillStyle = `rgba(255, 255, 255, ${state.flashAlpha * 0.45})`;
+                    ctx.fillRect(0, 0, viewW, viewH);
+                }
+                ctx.restore();
+                return;
+            }
+
+            // ズーム中：背景を暗転してスコープ＆回転ダイヤルを強調
+            const scopeAlpha = Math.max(0.25, Math.min(1, (state.zoom - 1.05) / 0.25));
+            ctx.fillStyle = `rgba(2, 6, 23, ${(0.68 * scopeAlpha).toFixed(2)})`;
+            ctx.fillRect(0, 0, viewW, viewH);
+
+            // -----------------------------------------------------------------
+            // B. 中央スコープ（ルーペ拡大レンズ＋絞り光量＋光学ピントボケ）
+            // -----------------------------------------------------------------
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, scopeR, 0, Math.PI * 2);
+            ctx.clip();
+
+            // 光学ボケ＋絞りによる明るさ（露出）変化
+            const filters = [];
+            if (state.focusBlur > 0.15) {
+                filters.push(`blur(${state.focusBlur.toFixed(1)}px)`);
+            }
+            if (Math.abs(ap.exposure) > 0.01) {
+                const bright = Math.max(0.45, 1 + ap.exposure);
+                filters.push(`brightness(${bright.toFixed(2)})`);
+            }
+            if (filters.length > 0) {
+                try {
+                    ctx.filter = filters.join(' ');
+                } catch (e) {}
+            }
+
+            const lensScale = baseScale * state.zoom;
+            ctx.translate(centerX, centerY);
+            ctx.scale(lensScale, lensScale);
+            ctx.translate(-curAimX, -curAimY);
+            drawWorldScene(ctx);
+
+            ctx.filter = 'none';
+
+            // 絞り込み時の物理減光オーバーレイ（ctx.filter非対応環境でも確実に効かせる）
+            if (ap.exposure < -0.05) {
+                ctx.fillStyle = `rgba(2, 6, 23, ${Math.abs(ap.exposure) * 0.55})`;
+                ctx.fillRect(-1000, -1000, 4000, 4000);
+            } else if (ap.exposure > 0.05) {
+                // F1.4開放時のほのかな集光ブースト
+                ctx.fillStyle = `rgba(224, 242, 254, ${ap.exposure * 0.22})`;
+                ctx.fillRect(-1000, -1000, 4000, 4000);
+            }
+            ctx.restore();
+
+            // 絞り切替直後の6枚羽根アイリス開閉アニメ
+            if (state.irisAnimTimer > 0) {
+                const t = state.irisAnimTimer / 0.28; // 1 -> 0
+                const pulse = Math.sin(t * Math.PI);
+                const openness = 1.0 - pulse * (1.0 - ap.irisOpen) * 0.65;
+                drawIrisBlades(centerX, centerY, scopeR, openness);
+            }
+
+            // レンズ内の周辺減光（ビネット）
+            const vig = ctx.createRadialGradient(centerX, centerY, scopeR * 0.6, centerX, centerY, scopeR);
+            vig.addColorStop(0, 'rgba(0,0,0,0)');
+            vig.addColorStop(1, 'rgba(2, 6, 23, 0.56)');
+            ctx.fillStyle = vig;
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, scopeR, 0, Math.PI * 2);
+            ctx.fill();
+
+            // -----------------------------------------------------------------
+            // C. レティクル（照準線）
+            // -----------------------------------------------------------------
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(centerX - scopeR, centerY);
+            ctx.lineTo(centerX + scopeR, centerY);
+            ctx.moveTo(centerX, centerY - scopeR);
+            ctx.lineTo(centerX, centerY + scopeR);
+            ctx.stroke();
+
+            // ミルドット目盛り
+            ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
+            ctx.lineWidth = 1;
+            for (let i = 1; i <= 4; i++) {
+                const d = i * (scopeR * 0.16);
+                ctx.beginPath();
+                ctx.moveTo(centerX - d, centerY - 3);
+                ctx.lineTo(centerX - d, centerY + 3);
+                ctx.moveTo(centerX + d, centerY - 3);
+                ctx.lineTo(centerX + d, centerY + 3);
+                ctx.moveTo(centerX - 3, centerY - d);
+                ctx.lineTo(centerX + 3, centerY - d);
+                ctx.moveTo(centerX - 3, centerY + d);
+                ctx.lineTo(centerX + 3, centerY + d);
+                ctx.stroke();
+            }
+
+            // 中央のレーザー照準ドット
+            ctx.fillStyle = state.focusLocked ? '#10b981' : '#f43f5e';
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // -----------------------------------------------------------------
+            // D. レンズ外周の回転式フォーカスダイヤルリング（ズーム中は常時表示）
+            // -----------------------------------------------------------------
+            drawFocusDialRing(centerX, centerY, scopeR, geo.ringOuterR);
+
+            // スコープ上部の測距＆光学テレメトリ表示
+            ctx.font = '700 10.5px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+            const depthLabel = state.measuredDepthTag ? `[${state.measuredDepthTag}]` : '';
+            ctx.fillText(
+                `LRF ${Math.round(state.measuredDist)}m ${depthLabel}  //  ${ap.label}  //  ${state.zoom.toFixed(1)}x`,
+                centerX,
+                centerY - geo.ringOuterR - 12
+            );
+
+            // マズルフラッシュ
+            if (state.flashAlpha > 0.01) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${state.flashAlpha * 0.45})`;
+                ctx.fillRect(0, 0, viewW, viewH);
+            }
+
+            ctx.restore();
+        }
+
+        // =====================================================================
+        // 11. メインループ起動
+        // =====================================================================
+        let lastTime = 0;
+        function gameLoop(timestamp) {
+            if (!lastTime) lastTime = timestamp;
+            const dt = Math.min(0.05, Math.max(0.001, (timestamp - lastTime) / 1000));
+            lastTime = timestamp;
+
+            try {
+                update(dt);
+                draw();
+            } catch (err) {
+                console.error('Game loop error:', err);
+            }
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        window.onload = function () {
+            resizeCanvas();
+            buildCityAndBuilding();
+            for (let i = 0; i < 8; i++) {
+                const win = state.windows[Math.floor(Math.random() * state.windows.length)];
+                state.npcs.push(createNPC(false, { hat: 'fedora', accent: 'redTie', item: 'none' }, win, 0.7));
+            }
+            requestAnimationFrame(gameLoop);
+        };
+    })();
+    </script>
+</body>
+</html>

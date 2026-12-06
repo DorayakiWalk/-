@@ -850,7 +850,11 @@
                         mullionX: 0.5, // 中央の細い窓サッシ
                         deco: Math.floor(Math.random() * 4),
                         curtain: Math.random() < 0.30,
-                        glow: Math.random()
+                        glow: Math.random(),
+                        setIdx: Math.floor(Math.random() * 4),
+                        flip: Math.random() < 0.5,
+                        useFurn: Math.random() < 0.78,
+                        useItems: Math.random() < 0.55
                     });
                 }
             }
@@ -903,10 +907,12 @@
         function getNpcRenderMetrics(npc) {
             // 望遠レンズなので奥に行ってもサイズはごくわずか（最大12%）しか縮まない
             const depthScale = 1.0 - npc.depth * 0.30;
-            const height = npc.baseHeight * depthScale;
+            const baseH = npc.isRoof ? 26 : (roomImgReady(npc.win) ? 44 : 28);
+            const height = baseH * depthScale;
             // 奥の人物はわずかに足元が上に（遠くの床面）
             const yOffset = npc.isRoof ? 0 : -npc.depth * 1.5;
-            return { height, y: npc.baseY + yOffset, depthScale };
+            const baseY = (!npc.isRoof && roomImgReady(npc.win)) ? npc.win.y + npc.win.h - 8.4 : npc.baseY;
+            return { height, y: baseY + yOffset, depthScale };
         }
 
         function generateDecoySpec(targetSpec) {
@@ -1097,6 +1103,32 @@
             // 4. 外壁の高さに応じた距離
             const ratio = Math.max(0, Math.min(1, (aimY - state.rooftopY) / (WORLD_H - state.rooftopY)));
             return { dist: Math.round(435 - ratio * 115), tag: 'WALL' };
+        }
+
+        // ===== 画像部屋セット（生成画像のレイヤーシート） =====
+        // 1枚に4区画：左上=前面（窓枠・カーテン） 右上=部屋 左下=家具 右下=小物
+        // 読み込めるまでは従来の図形描画にフォールバックする
+        const ROOM_IMG_SETS = [];
+        for (let i = 1; i <= 4; i++) {
+            const img = new Image();
+            img.onload = () => { if (state.windows.length) buildStaticLayers(); };
+            img.src = `scope-set${i}.webp`;
+            ROOM_IMG_SETS.push(img);
+        }
+        function roomImgReady(win) {
+            return !!(win && ROOM_IMG_SETS[win.setIdx] && ROOM_IMG_SETS[win.setIdx].complete && ROOM_IMG_SETS[win.setIdx].naturalWidth > 0);
+        }
+        function drawRoomQuad(c, img, qx, qy, win) {
+            const Q = img.naturalWidth / 2;
+            if (win.flip) {
+                c.save();
+                c.translate(win.x + win.w, win.y);
+                c.scale(-1, 1);
+                c.drawImage(img, qx * Q, qy * Q, Q, Q, 0, 0, win.w, win.h);
+                c.restore();
+            } else {
+                c.drawImage(img, qx * Q, qy * Q, Q, Q, win.x, win.y, win.w, win.h);
+            }
         }
 
         let floatingTimer = null;
@@ -1945,6 +1977,31 @@
 
             const flip = w.deco % 2 === 1;
 
+            if (roomImgReady(w)) {
+                const img = ROOM_IMG_SETS[w.setIdx];
+                drawRoomQuad(c, img, 1, 0, w);
+                if (w.useFurn) drawRoomQuad(c, img, 0, 1, w);
+                if (w.useFurn && w.useItems) drawRoomQuad(c, img, 1, 1, w);
+                if (!w.lit) {
+                    c.fillStyle = 'rgba(2, 6, 17, 0.86)';
+                    c.fillRect(w.x, w.y, w.w, w.h);
+                } else {
+                    if (w.isDim) {
+                        c.fillStyle = 'rgba(2, 6, 17, 0.30)';
+                        c.fillRect(w.x, w.y, w.w, w.h);
+                    }
+                    if (w.glow > 0.55) {
+                        c.fillStyle = `rgba(255, 251, 235, ${((w.glow - 0.55) * 0.30).toFixed(3)})`;
+                        c.fillRect(w.x, w.y, w.w, w.h);
+                    } else if (w.glow < 0.45) {
+                        c.fillStyle = `rgba(2, 6, 23, ${((0.45 - w.glow) * 0.35).toFixed(3)})`;
+                        c.fillRect(w.x, w.y, w.w, w.h);
+                    }
+                }
+                c.restore();
+                return;
+            }
+
             if (w.lit) {
                 // 奥の壁（一面の平面。上の光が下へ穏やかに落ちるだけ）
                 const roomGrad = c.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
@@ -2078,6 +2135,17 @@
             c.beginPath();
             c.rect(w.x, w.y, w.w, w.h);
             c.clip();
+
+            if (roomImgReady(w)) {
+                drawRoomQuad(c, ROOM_IMG_SETS[w.setIdx], 0, 0, w);
+                c.fillStyle = 'rgba(186, 230, 253, 0.05)';
+                c.fillRect(w.x, w.y, w.w, w.h);
+                c.strokeStyle = '#0f172a';
+                c.lineWidth = 2;
+                c.strokeRect(w.x, w.y, w.w, w.h);
+                c.restore();
+                return;
+            }
 
             if (w.lit) {
                 c.fillStyle = 'rgba(15, 23, 42, 0.42)';

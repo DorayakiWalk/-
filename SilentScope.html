@@ -525,6 +525,8 @@
         // =====================================================================
         const sound = {
             ctx: null,
+            ambBuffers: null,
+            ambLoading: false,
             init() {
                 try {
                     if (!this.ctx) {
@@ -534,7 +536,32 @@
                     if (this.ctx && this.ctx.state === 'suspended') {
                         this.ctx.resume();
                     }
+                    this.loadAmbientClips();
                 } catch (e) {}
+            },
+            // 実音源の環境音クリップ（グラス／注ぎ／氷／ピアノ／ざわめき）を読み込む
+            loadAmbientClips() {
+                if (!this.ctx || this.ambBuffers || this.ambLoading) return;
+                this.ambLoading = true;
+                const kinds = ['glass', 'pour', 'ice', 'piano', 'murmur'];
+                const bufs = {};
+                let done = 0;
+                kinds.forEach((k) => {
+                    fetch(`scope_se_${k}.mp3`).then((r) => r.arrayBuffer()).then((ab) => this.ctx.decodeAudioData(ab)).then((buf) => { bufs[k] = buf; }).catch(() => {}).finally(() => { done++; if (done === kinds.length) { this.ambBuffers = bufs; this.ambLoading = false; } });
+                });
+            },
+            playAmbientClip(kind) {
+                if (!this.ctx || !this.ambBuffers || !this.ambBuffers[kind]) return false;
+                try {
+                    const pan = Math.random() * 1.1 - 0.55;
+                    const vols = { glass: 0.5, pour: 0.5, ice: 0.55, piano: 0.42, murmur: 0.3 };
+                    const src = this.ctx.createBufferSource();
+                    src.buffer = this.ambBuffers[kind];
+                    const g = this._ambOut(vols[kind] || 0.45, pan);
+                    src.connect(g);
+                    src.start();
+                    return true;
+                } catch (e) { return false; }
             },
             playSilencedShot() {
                 if (!this.ctx) return;
@@ -827,7 +854,8 @@
             },
             playAmbientRandom() {
                 const kinds = ['glass', 'glass', 'glass', 'pour', 'pour', 'ice', 'ice', 'piano', 'piano', 'murmur'];
-                this.playAmbient(kinds[Math.floor(Math.random() * kinds.length)]);
+                const kind = kinds[Math.floor(Math.random() * kinds.length)];
+                if (!this.playAmbientClip(kind)) this.playAmbient(kind);
             },
             playZoom(zoomIn) {
                 if (!this.ctx) return;

@@ -724,6 +724,106 @@
                     osc.stop(now + 0.18);
                 } catch (e) {}
             },
+            // ---- 遠くの世界の環境音（グラス・注ぎ音・氷・ピアノ・ざわめき） ----
+            _ambOut(vol, pan) {
+                const g = this.ctx.createGain();
+                g.gain.value = vol;
+                let node = g;
+                if (this.ctx.createStereoPanner) {
+                    const p = this.ctx.createStereoPanner();
+                    p.pan.value = pan;
+                    g.connect(p);
+                    node = p;
+                }
+                node.connect(this.master || this.ctx.destination);
+                return g;
+            },
+            _ping(freq, at, dur, vol, pan, type) {
+                const t = this.ctx.currentTime + at;
+                const o = this.ctx.createOscillator();
+                o.type = type || 'sine';
+                o.frequency.value = freq;
+                const g = this._ambOut(0, pan);
+                g.gain.setValueAtTime(0.0001, t);
+                g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+                g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+                o.connect(g);
+                o.start(t); o.stop(t + dur + 0.05);
+            },
+            playAmbient(kind) {
+                if (!this.ctx) return;
+                try {
+                    const pan = (Math.random() * 1.1 - 0.55);
+                    const now = this.ctx.currentTime;
+                    if (kind === 'glass') {
+                        const base = 2250 + Math.random() * 350;
+                        this._ping(base, 0, 0.4, 0.045, pan);
+                        this._ping(base * 1.34, 0.07, 0.3, 0.03, pan);
+                        this._ping(base * 1.98, 0.02, 0.18, 0.014, pan);
+                    } else if (kind === 'pour') {
+                        const src = this.ctx.createBufferSource();
+                        src.buffer = this.noiseBuffer(1.15);
+                        const bp = this.ctx.createBiquadFilter();
+                        bp.type = 'bandpass'; bp.Q.value = 1.1;
+                        bp.frequency.setValueAtTime(480, now);
+                        bp.frequency.exponentialRampToValueAtTime(1020, now + 0.5);
+                        bp.frequency.exponentialRampToValueAtTime(760, now + 1.05);
+                        const g = this._ambOut(0, pan);
+                        g.gain.setValueAtTime(0.0001, now);
+                        g.gain.exponentialRampToValueAtTime(0.035, now + 0.14);
+                        for (let i = 0; i < 6; i++) {
+                            const gt = now + 0.22 + i * 0.14;
+                            g.gain.exponentialRampToValueAtTime(0.02, gt);
+                            g.gain.exponentialRampToValueAtTime(0.037, gt + 0.07);
+                        }
+                        g.gain.exponentialRampToValueAtTime(0.0001, now + 1.12);
+                        src.connect(bp); bp.connect(g);
+                        src.start(now); src.stop(now + 1.18);
+                    } else if (kind === 'ice') {
+                        for (let i = 0; i < 3; i++) {
+                            const at = i * (0.09 + Math.random() * 0.07);
+                            const t = now + at;
+                            const src = this.ctx.createBufferSource();
+                            src.buffer = this.noiseBuffer(0.05);
+                            const hp = this.ctx.createBiquadFilter();
+                            hp.type = 'highpass'; hp.frequency.value = 3800;
+                            const g = this._ambOut(0, pan);
+                            g.gain.setValueAtTime(0.05, t);
+                            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+                            src.connect(hp); hp.connect(g);
+                            src.start(t); src.stop(t + 0.06);
+                        }
+                        this._ping(4150 + Math.random() * 500, 0.05, 0.14, 0.02, pan);
+                    } else if (kind === 'piano') {
+                        const notes = [220.0, 261.63, 329.63, 392.0, 440.0];
+                        const n1 = notes[Math.floor(Math.random() * notes.length)];
+                        this._ping(n1, 0, 1.7, 0.026, pan, 'triangle');
+                        this._ping(n1 * 2, 0, 1.1, 0.008, pan);
+                        if (Math.random() < 0.65) {
+                            const n2 = notes[Math.floor(Math.random() * notes.length)];
+                            this._ping(n2, 0.42, 1.5, 0.02, pan, 'triangle');
+                        }
+                    } else if (kind === 'murmur') {
+                        const src = this.ctx.createBufferSource();
+                        src.buffer = this.noiseBuffer(2.4);
+                        src.loop = true;
+                        const bp = this.ctx.createBiquadFilter();
+                        bp.type = 'bandpass'; bp.frequency.value = 520; bp.Q.value = 0.5;
+                        const g = this._ambOut(0, pan);
+                        g.gain.setValueAtTime(0.0001, now);
+                        g.gain.exponentialRampToValueAtTime(0.015, now + 0.7);
+                        g.gain.exponentialRampToValueAtTime(0.009, now + 1.3);
+                        g.gain.exponentialRampToValueAtTime(0.014, now + 1.9);
+                        g.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
+                        src.connect(bp); bp.connect(g);
+                        src.start(now); src.stop(now + 2.45);
+                    }
+                } catch (e) {}
+            },
+            playAmbientRandom() {
+                const kinds = ['glass', 'glass', 'glass', 'pour', 'pour', 'ice', 'ice', 'piano', 'piano', 'murmur'];
+                this.playAmbient(kinds[Math.floor(Math.random() * kinds.length)]);
+            },
             playZoom(zoomIn) {
                 if (!this.ctx) return;
                 try {
@@ -3078,7 +3178,15 @@ const GAME_DICTIONARY = {
         // =====================================================================
         // 9. ゲーム更新ループ
         // =====================================================================
+        let ambientTimer = 9 + Math.random() * 8;
         function update(dt) {
+            if (state.phase === 'playing' && !document.hidden) {
+                ambientTimer -= dt;
+                if (ambientTimer <= 0) {
+                    ambientTimer = 14 + Math.random() * 18;
+                    try { sound.playAmbientRandom(); } catch (e) {}
+                }
+            }
             state.zoom += (state.targetZoom - state.zoom) * Math.min(1, dt * 12);
             if (Math.abs(state.targetZoom - state.zoom) < 0.01) {
                 state.zoom = state.targetZoom;

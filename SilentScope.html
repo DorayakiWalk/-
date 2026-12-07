@@ -461,6 +461,9 @@
                     <button id="btn-archive-open-result" type="button" class="w-full mt-2.5 py-2.5 rounded-xl bg-slate-800/70 border border-slate-700 text-slate-300 font-mono-tech font-bold text-[11px] tracking-wider active:scale-95 transition">
                         極秘文書庫
                     </button>
+                    <button id="btn-share-result" type="button" class="w-full mt-2.5 py-2.5 rounded-xl bg-slate-800/70 border border-slate-700 text-slate-300 font-mono-tech font-bold text-[11px] tracking-wider active:scale-95 transition" style="display:none">
+                        𝕏 始末報告ヲ共有
+                    </button>
                 </div>
             </section>
 
@@ -2768,6 +2771,96 @@ const GAME_DICTIONARY = {
             }
         }
 
+        // ===== 結果のX共有（始末報告） =====
+        let lastShareData = null;
+        const SHARE_GAME_URL = 'https://dorayakiwalk.github.io/-/SilentScope.html';
+        function buildShareText(d) {
+            const traits = `${HATS[d.spec.hat].label}／${FACES[d.spec.face || 'none'].label}／${ACCENTS[d.spec.accent].label}／${ITEMS[d.spec.item].label}`;
+            return `『${d.title}』を始末した。\n${traits}\n${d.code} ― ${d.elapsed.toFixed(1)}秒${d.headshot ? ' ・ HEADSHOT' : ''} ／ 連続達成 ×${d.streak}\n極秘文書庫 ${d.collCount} / ${d.totalCombos} 種\nSILENT SCOPE: ROOFTOP\n${SHARE_GAME_URL}\n#SilentScopeRooftop`;
+        }
+        function buildShareCardBlob(d) {
+            return new Promise((resolve) => {
+                const W = 720, H = 900;
+                const cv = document.createElement('canvas');
+                cv.width = W; cv.height = H;
+                const c = cv.getContext('2d');
+                c.fillStyle = '#f7efdb';
+                c.fillRect(0, 0, W, H);
+                c.strokeStyle = '#b8a888';
+                c.lineWidth = 3;
+                c.strokeRect(14, 14, W - 28, H - 28);
+                c.textAlign = 'center';
+                c.fillStyle = '#991b1b';
+                c.font = 'bold 25px monospace';
+                c.fillText('S I L E N T   S C O P E ― R O O F T O P', W / 2, 64);
+                c.fillStyle = '#57534e';
+                c.font = '19px monospace';
+                c.fillText('― 始末報告 ―', W / 2, 98);
+                const pc = document.createElement('canvas');
+                pc.width = 330; pc.height = 400;
+                drawPortrait(pc, d.spec);
+                c.fillStyle = '#ffffff';
+                c.fillRect(W / 2 - 177, 118, 354, 424);
+                c.drawImage(pc, W / 2 - 165, 130);
+                c.strokeStyle = '#a8a29e';
+                c.lineWidth = 2;
+                c.strokeRect(W / 2 - 177, 118, 354, 424);
+                let tSize = 40;
+                c.fillStyle = '#1c1917';
+                do { c.font = `bold ${tSize}px "Shippori Mincho", serif`; tSize -= 2; } while (c.measureText('『' + d.title + '』').width > W - 90 && tSize > 18);
+                c.fillText('『' + d.title + '』', W / 2, 606);
+                c.font = '23px "Shippori Mincho", serif';
+                c.fillStyle = '#44403c';
+                c.fillText(`${HATS[d.spec.hat].label}`, W / 2, 652);
+                c.fillText(`${FACES[d.spec.face || 'none'].label} ／ ${ACCENTS[d.spec.accent].label} ／ ${ITEMS[d.spec.item].label}`, W / 2, 688);
+                c.font = 'bold 27px monospace';
+                c.fillStyle = '#1c1917';
+                c.fillText(`${d.code} ― ${d.elapsed.toFixed(1)}s${d.headshot ? ' ・ HEADSHOT' : ''}`, W / 2, 742);
+                c.font = '21px monospace';
+                c.fillStyle = '#57534e';
+                c.fillText(`連続達成 ×${d.streak} ／ 極秘文書庫 ${d.collCount} / ${d.totalCombos} 種`, W / 2, 782);
+                c.save();
+                c.translate(W - 118, H - 92);
+                c.rotate(-0.21);
+                c.strokeStyle = 'rgba(185, 28, 28, 0.75)';
+                c.lineWidth = 3;
+                c.strokeRect(-34, -34, 68, 68);
+                c.fillStyle = 'rgba(185, 28, 28, 0.75)';
+                c.font = 'bold 44px "Shippori Mincho", serif';
+                c.fillText('済', 0, 16);
+                c.restore();
+                c.fillStyle = '#78716c';
+                c.font = '17px monospace';
+                c.textAlign = 'left';
+                c.fillText(SHARE_GAME_URL, 34, H - 34);
+                if (cv.toBlob) cv.toBlob(resolve, 'image/png');
+                else resolve(null);
+            });
+        }
+        async function shareResult() {
+            const d = lastShareData;
+            if (!d) return;
+            const text = buildShareText(d);
+            try {
+                const blob = await buildShareCardBlob(d);
+                if (blob) {
+                    const file = new File([blob], 'silentscope-result.png', { type: 'image/png' });
+                    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                        await navigator.share({ files: [file], text });
+                        return;
+                    }
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = 'silentscope-result.png';
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+                }
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+            }
+            window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(text), '_blank');
+        }
+
         function showResultScreen(res) {
             const bgmEl = document.getElementById('bgm');
             if (bgmEl) bgmEl.volume = 0.45;
@@ -2812,6 +2905,8 @@ const GAME_DICTIONARY = {
                     dora.saveArchive(archivePayload());
                     publishMyRanking();
                 }
+                lastShareData = { spec, title: titleForSpec(spec), code: mRec.code, elapsed, headshot: !!res.bonusInfo.headshot, streak: recs.streak, collCount: Object.keys(coll).length, totalCombos: Object.keys(HATS).length * Object.keys(FACES).length * Object.keys(ACCENTS).length * Object.keys(ITEMS).length };
+                document.getElementById('btn-share-result').style.display = 'block';
                 ui.resRecords.innerHTML = `達成タイム ${elapsed.toFixed(1)}s${isNewBest ? ' ― 自己ベスト更新！' : ` ／ 自己ベスト ${prevBest.toFixed(1)}s`}<br>連続達成 ×${recs.streak} ・ 指令書を文書庫に保管した${rewardNote}`;
                 ui.resBadge.textContent = 'CONTRACT COMPLETED';
                 ui.resBadge.className = 'text-xs font-mono-tech tracking-widest font-bold mb-1 text-emerald-400';
@@ -2827,6 +2922,8 @@ const GAME_DICTIONARY = {
                 const brokenStreak = recsF.streak;
                 recsF.streak = 0;
                 saveScopeRecords(recsF);
+                lastShareData = null;
+                document.getElementById('btn-share-result').style.display = 'none';
                 ui.resRecords.textContent = brokenStreak >= 2 ? `連続達成は ×${brokenStreak} で途切れた` : '';
                 ui.resBadge.textContent = 'MISSION FAILED';
                 ui.resBadge.className = 'text-xs font-mono-tech tracking-widest font-bold mb-1 text-rose-400';
@@ -3206,6 +3303,7 @@ const GAME_DICTIONARY = {
         document.getElementById('btn-dora-rename').addEventListener('click', () => promptDoraName(true));
         document.getElementById('btn-archive-open').addEventListener('click', () => openArchive('title'));
         document.getElementById('btn-archive-open-result').addEventListener('click', () => openArchive('result'));
+        document.getElementById('btn-share-result').addEventListener('click', () => { shareResult(); });
         document.getElementById('btn-archive-close').addEventListener('click', () => showPanel(archiveReturn));
 
         ui.btnDeploy.addEventListener('click', () => {

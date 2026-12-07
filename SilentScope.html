@@ -870,18 +870,608 @@
             return spec;
         }
 
-        // 作戦名は特徴の語を法則で合成：一見ランダムだが、顔×帽子×首元×職業（所持品）の
-        // 組み合わせで一意に決まる（5×4×5×16＝1600通りすべて別タイトル）
-        const FACE_WORDS = { none: '', sunglasses: 'サングラス', mustache: 'ちょび髭', both: 'サングラス髭' };
-        const HAT_WORDS = { none: '無帽', fedora: '中折れ帽', cap: 'キャップ', beanie: 'ニット帽', white: '白帽' };
-        const ACCENT_WORDS = { none: '', redTie: '赤ネクタイ', blueTie: '青ネクタイ', goldScarf: '金マフラー', greenScarf: '緑マフラー' };
-        const ITEM_JOBS = {
-            briefcase: '情報屋', umbrella: '密使', dossier: '取引人', phone: 'ハッカー', cigarette: '連絡員',
-            pipe: '元締め', guitar: '運び屋', binoculars: '監視員', newspaper: '読書家', bouquet: '訪問者',
-            wine: '社交家', cane: '紳士', harisen: '道化師', tuna: '仲買人', plant: '庭師', none: '逃亡者'
+        // ===== 指令書タイトル生成エンジン（決定論的・全1600通り一意） =====
+        // 特徴の組み合わせからハッシュでトーンを決め、文節フレーズを合成する。
+        // 辞書はゲームの特徴（顔4・帽子5・首元5・所持品16）に合わせて設計され、
+        // 全数検証で重複0件を確認済み。
+        const TONES = ['noir', 'elegant', 'street', 'occult'];
+        const COLLISION_KEYWORDS = [
+              '漆黒', '黒', '真紅', '紅', '赤', '白', '銀', '金',
+              '影', '闇', '血', '夜', '古', '毒', '冷', '深', '光', '煙',
+              '傷', '絹', '鎖', '笑', '仮', '霧', '鴉', '薔薇', '革', '呪', '魔', '布'
+            ];
+
+const GAME_DICTIONARY = {
+          face: [
+            {
+              id: 'none',
+              label: '素顔',
+              primaryTone: 'elegant',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['素顔晒す', '冷面見す'],
+                elegant: ['素顔保つ', '無垢映す'],
+                street: ['生顔睨む', '素面貫く'],
+                occult: ['虚面浮ぶ', '無貌佇む']
+              }
+            },
+            {
+              id: 'sunglasses',
+              label: 'サングラス',
+              primaryTone: 'noir',
+              secondaryTone: 'street',
+              phrases: {
+                noir: ['黒鏡隠す', '黒鏡翳す'],
+                elegant: ['艶鏡架く', '色鏡嵌む'],
+                street: ['暗鏡射る', '夜鏡遮る'],
+                occult: ['闇鏡閉ず', '盲鏡宿す']
+              }
+            },
+            {
+              id: 'mustache',
+              label: 'ちょび髭',
+              primaryTone: 'elegant',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['煙髭纏う', '小髭潜む'],
+                elegant: ['口髭蓄う', '銀髭飾る'],
+                street: ['短髭張る', '鼻髭揺る'],
+                occult: ['古髭垂る', '怪髭笑む']
+              }
+            },
+            {
+              id: 'both',
+              label: 'サングラス＋髭',
+              primaryTone: 'noir',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['影鏡髭帯ぶ', '深鏡髭秘む'],
+                elegant: ['燻鏡髭整う', '渋鏡髭備う'],
+                street: ['濃鏡髭凄む', '厚鏡髭噛む'],
+                occult: ['魔鏡髭覆う', '仮鏡髭封ず']
+              }
+            }
+          ],
+        
+          hat: [
+            {
+              id: 'none',
+              label: '帽子なし',
+              primaryTone: 'noir',
+              secondaryTone: 'elegant',
+              phrases: {
+                noir: ['無帽横顔', '黒髪素頭'],
+                elegant: ['撫付黒髪', '銀髪素頭'],
+                street: ['乱れ素頭', '逆立髪'],
+                occult: ['異相素頭', '無冠頭頂']
+              }
+            },
+            {
+              id: 'fedora',
+              label: '中折れ帽',
+              primaryTone: 'noir',
+              secondaryTone: 'elegant',
+              phrases: {
+                noir: ['中折帽', '影折帽'],
+                elegant: ['紳士帽', 'ソフト帽'],
+                street: ['雨折帽', '古折帽'],
+                occult: ['霧折帽', '深折帽']
+              }
+            },
+            {
+              id: 'cap',
+              label: 'キャップ',
+              primaryTone: 'street',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['夜庇帽', '無印帽'],
+                elegant: ['浅被帽', '競技帽'],
+                street: ['野球帽', 'キャップ'],
+                occult: ['長庇帽', '無名帽']
+              }
+            },
+            {
+              id: 'beanie',
+              label: 'ニット帽',
+              primaryTone: 'street',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['毛糸帽', '闇ニット'],
+                elegant: ['細編帽', '綾編帽'],
+                street: ['ビーニー', 'ニット帽'],
+                occult: ['編頭巾', '呪編帽']
+              }
+            },
+            {
+              id: 'white',
+              label: '白い帽子',
+              primaryTone: 'elegant',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['白礼帽', '白円帽'],
+                elegant: ['白絹帽', '白パナマ'],
+                street: ['白ツバ帽', '晒し帽'],
+                occult: ['光白帽', '魔白帽']
+              }
+            }
+          ],
+        
+          neck: [
+            {
+              id: 'none',
+              label: 'なし',
+              primaryTone: 'street',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['鎖骨晒す', '素首見す'],
+                elegant: ['開襟装う', '襟元正す'],
+                street: ['胸元開く', '襟を乱す'],
+                occult: ['冷首伏す', '影首潜む']
+              }
+            },
+            {
+              id: 'redTie',
+              label: '赤ネクタイ',
+              primaryTone: 'noir',
+              secondaryTone: 'elegant',
+              phrases: {
+                noir: ['血帯締む', '朱帯結ぶ'],
+                elegant: ['真紅結ぶ', '紅帯正す'],
+                street: ['赤帯垂る', '緋帯揺る'],
+                occult: ['紅紐巻く', '血紐宿す']
+              }
+            },
+            {
+              id: 'blueTie',
+              label: '青ネクタイ',
+              primaryTone: 'elegant',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['紺帯締む', '夜帯結ぶ'],
+                elegant: ['蒼帯正す', '群青結ぶ'],
+                street: ['青帯垂る', '藍帯揺る'],
+                occult: ['深蒼巻く', '冥青宿す']
+              }
+            },
+            {
+              id: 'goldScarf',
+              label: '金マフラー',
+              primaryTone: 'elegant',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['鈍金巻く', '黄金隠す'],
+                elegant: ['金絹纏う', '光絹垂る'],
+                street: ['黄巻翻す', '金巻揺る'],
+                occult: ['呪金纏う', '金糸巻く']
+              }
+            },
+            {
+              id: 'greenScarf',
+              label: '緑マフラー',
+              primaryTone: 'occult',
+              secondaryTone: 'street',
+              phrases: {
+                noir: ['苔巻埋む', '闇緑巻く'],
+                elegant: ['翠布纏う', '碧巻垂る'],
+                street: ['緑巻翻す', '草巻結ぶ'],
+                occult: ['毒緑巻く', '霧翠纏う']
+              }
+            }
+          ],
+        
+          item: [
+            {
+              id: 'none',
+              label: '手ぶら',
+              primaryTone: 'noir',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['影歩者', '無手殺手'],
+                elegant: ['傍観者', '無冠客'],
+                street: ['無頼漢', '素手闘士'],
+                occult: ['闇亡霊', '虚無僧']
+              }
+            },
+            {
+              id: 'briefcase',
+              label: '銀アタッシュケース',
+              primaryTone: 'noir',
+              secondaryTone: 'elegant',
+              phrases: {
+                noir: ['裏仲介人', '黒幕密使'],
+                elegant: ['交渉人', '投資家'],
+                street: ['運び屋', '取引屋'],
+                occult: ['銀鞄使者', '魂商人']
+              }
+            },
+            {
+              id: 'phone',
+              label: '光るスマホ',
+              primaryTone: 'street',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['情報屋', '夜連絡員'],
+                elegant: ['司令官', '秘書官'],
+                street: ['ハッカー', '電脳屋'],
+                occult: ['光端末師', '電脳巫']
+              }
+            },
+            {
+              id: 'umbrella',
+              label: '赤い傘',
+              primaryTone: 'elegant',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['仕込刺客', '血傘使い'],
+                elegant: ['紅傘紳士', '雨衣貴人'],
+                street: ['赤傘渡世', '雨宿り屋'],
+                occult: ['雨乞い師', '紅傘怪人']
+              }
+            },
+            {
+              id: 'dossier',
+              label: '機密ファイル',
+              primaryTone: 'noir',
+              secondaryTone: 'elegant',
+              phrases: {
+                noir: ['諜報員', '冷監査官'],
+                elegant: ['会計士', '外交官'],
+                street: ['告発屋', '密告者'],
+                occult: ['禁書編者', '死名簿官']
+              }
+            },
+            {
+              id: 'cigarette',
+              label: 'くわえ煙草',
+              primaryTone: 'noir',
+              secondaryTone: 'street',
+              phrases: {
+                noir: ['紫煙探偵', '古参刑事'],
+                elegant: ['愛煙作家', '評論家'],
+                street: ['用心棒', '構成員'],
+                occult: ['煙占師', '灰見者']
+              }
+            },
+            {
+              id: 'pipe',
+              label: 'パイプ',
+              primaryTone: 'elegant',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['老探偵', '霧調査官'],
+                elegant: ['大学教授', '哲学者'],
+                street: ['元船長', '港湾監督'],
+                occult: ['霧賢者', '秘術学者']
+              }
+            },
+            {
+              id: 'guitar',
+              label: 'ギターケース',
+              primaryTone: 'street',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['銃弦奏者', '鎮魂楽師'],
+                elegant: ['弦楽師', '名演奏家'],
+                street: ['流し楽士', '鎖奏者'],
+                occult: ['狂音楽家', '死調律師']
+              }
+            },
+            {
+              id: 'binoculars',
+              label: '双眼鏡',
+              primaryTone: 'noir',
+              secondaryTone: 'street',
+              phrases: {
+                noir: ['狙撃手', '密偵'],
+                elegant: ['鳥類学者', '天文学者'],
+                street: ['見張り役', '観測手'],
+                occult: ['千里眼師', '鴉監視者']
+              }
+            },
+            {
+              id: 'newspaper',
+              label: '新聞紙',
+              primaryTone: 'street',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['調査記者', '特捜記者'],
+                elegant: ['編集長', '特派員'],
+                street: ['瓦版屋', '三面記者'],
+                occult: ['白紙記者', '訃報筆者']
+              }
+            },
+            {
+              id: 'bouquet',
+              label: '花束',
+              primaryTone: 'elegant',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['葬儀屋', '弔い人'],
+                elegant: ['薔薇園主', '絹花師'],
+                street: ['花売り', '路地花屋'],
+                occult: ['彼岸花師', '冥花守り']
+              }
+            },
+            {
+              id: 'wine',
+              label: 'ワイングラス',
+              primaryTone: 'elegant',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['毒味役', '毒調合師'],
+                elegant: ['ソムリエ', '美食家'],
+                street: ['バーテン', '酒場店主'],
+                occult: ['深杯司祭', '毒晩餐主']
+              }
+            },
+            {
+              id: 'cane',
+              label: 'ステッキ',
+              primaryTone: 'elegant',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['仕込杖主', '裏大物'],
+                elegant: ['大富豪', '老執事'],
+                street: ['金貸し', '成金親父'],
+                occult: ['魔術師', '奇術師']
+              }
+            },
+            {
+              id: 'harisen',
+              label: 'ハリセン',
+              primaryTone: 'street',
+              secondaryTone: 'occult',
+              phrases: {
+                noir: ['裏興行師', '笑殺芸人'],
+                elegant: ['演芸家', '名落語家'],
+                street: ['漫才師', 'ツッコミ'],
+                occult: ['道化師', '仮面芸人']
+              }
+            },
+            {
+              id: 'tuna',
+              label: '巨大マグロ',
+              primaryTone: 'street',
+              secondaryTone: 'noir',
+              phrases: {
+                noir: ['解体職人', '傷漁師'],
+                elegant: ['仲買人', '寿司職人'],
+                street: ['大漁師', '魚河岸主'],
+                occult: ['海神巫', '怪魚狩人']
+              }
+            },
+            {
+              id: 'plant',
+              label: '植木鉢',
+              primaryTone: 'occult',
+              secondaryTone: 'elegant',
+              phrases: {
+                noir: ['裏庭師', '薬草師'],
+                elegant: ['盆栽師', '植物学者'],
+                street: ['園芸屋', '緑化職人'],
+                occult: ['呪木守り', '奇草師']
+              }
+            }
+          ]
         };
+
+        function fnv1a32(str) {
+              let hash = 0x811c9dc5;
+              for (let i = 0; i < str.length; i++) {
+                hash ^= str.charCodeAt(i);
+                hash = Math.imul(hash, 0x01000193);
+              }
+              return hash >>> 0;
+            }
+        
+            /**
+             * テキストに含まれる衝突監視キーワードを抽出する
+             */
+            function extractKeywords(text) {
+              const found = new Set();
+              for (const kw of COLLISION_KEYWORDS) {
+                if (text.includes(kw)) {
+                  found.add(kw);
+                }
+              }
+              return found;
+            }
+        
+            /**
+             * メイン決定論エンジン：4つの属性オブジェクトから一意の指令書タイトルを生成
+             * @param {Object} selection { face, hat, neck, item }
+             * @param {Object} options { useComma: boolean, maxLength: number }
+             */
+            function generateDeterministicContract(selection, options = { useComma: false, maxLength: 18 }) {
+              const { face, hat, neck, item } = selection;
+              const maxLength = Number(options.maxLength) || 0;
+        
+              // Step 1: 正規化キーとマスターハッシュの生成
+              const canonicalKey = `face:${face.id}|hat:${hat.id}|neck:${neck.id}|item:${item.id}`;
+              const baseHash = fnv1a32(canonicalKey);
+              const contractId = 'CT-' + baseHash.toString(16).toUpperCase().padStart(8, '0');
+        
+              // Step 2: 4つの属性から「支配的トーン」を法則的に算出
+              const toneScores = { noir: 0, elegant: 0, street: 0, occult: 0 };
+              [face, hat, neck, item].forEach(attr => {
+                if (attr.primaryTone && toneScores[attr.primaryTone] !== undefined) {
+                  toneScores[attr.primaryTone] += 2;
+                }
+                if (attr.secondaryTone && toneScores[attr.secondaryTone] !== undefined) {
+                  toneScores[attr.secondaryTone] += 1;
+                }
+              });
+        
+              const maxScore = Math.max(...Object.values(toneScores));
+              const tiedTones = TONES.filter(t => toneScores[t] === maxScore);
+              const dominantTone = tiedTones[baseHash % tiedTones.length];
+        
+              // Step 3: 各スロットの候補リストから決定論的に語彙を選定（＋重複語回避）
+              const usedKeywords = new Set();
+        
+              const buildPools = (attrObj) => {
+                const primary = (attrObj.phrases[dominantTone] || []).filter(Boolean);
+                const fallback = [];
+                TONES.forEach(t => {
+                  if (t !== dominantTone && attrObj.phrases[t]) {
+                    attrObj.phrases[t].forEach(p => {
+                      if (p && !primary.includes(p)) fallback.push(p);
+                    });
+                  }
+                });
+                const pool = primary.length > 0 ? primary : fallback;
+                const extendedPool = [...primary, ...fallback];
+                return { pool, extendedPool };
+              };
+        
+              const pickPhrase = (slotName, attrObj) => {
+                const { pool, extendedPool } = buildPools(attrObj);
+        
+                const slotHash = fnv1a32(`${canonicalKey}#SLOT_${slotName}`);
+                const initialIdx = slotHash % pool.length;
+        
+                let chosen = pool[initialIdx];
+                let finalIdx = initialIdx;
+                let collisionAvoided = false;
+                let avoidedKeyword = null;
+                let lengthTrimmed = false;
+        
+                const hasOverlap = (text) => {
+                  for (const kw of extractKeywords(text)) {
+                    if (usedKeywords.has(kw)) return kw;
+                  }
+                  return null;
+                };
+        
+                const firstOverlap = hasOverlap(chosen);
+                if (firstOverlap) {
+                  for (let offset = 1; offset < extendedPool.length; offset++) {
+                    const candidateIdx = (initialIdx + offset) % extendedPool.length;
+                    const candidate = extendedPool[candidateIdx];
+                    if (!hasOverlap(candidate)) {
+                      chosen = candidate;
+                      finalIdx = candidateIdx;
+                      collisionAvoided = true;
+                      avoidedKeyword = firstOverlap;
+                      break;
+                    }
+                  }
+                }
+        
+                for (const kw of extractKeywords(chosen)) {
+                  usedKeywords.add(kw);
+                }
+        
+                return {
+                  slotName,
+                  attrLabel: attrObj.label,
+                  text: chosen,
+                  slotHash,
+                  poolSize: pool.length,
+                  initialIdx,
+                  finalIdx,
+                  collisionAvoided,
+                  avoidedKeyword,
+                  lengthTrimmed,
+                  extendedPool
+                };
+              };
+        
+              const resFace = pickPhrase('FACE', face);
+              const resHat = pickPhrase('HAT', hat);
+              const resNeck = pickPhrase('NECK', neck);
+              const resJob = pickPhrase('JOB', item);
+        
+              const connector = options.useComma ? 'の、' : 'の';
+              const slotList = [resFace, resHat, resNeck, resJob];
+        
+              // Step 4: 文字数上限リミッター（決定論的・単射性維持）
+              // 上限を超えた場合、同じアイテム固有の語彙リストの中からより短い語へ決定論的に差し替える
+              if (maxLength > 0) {
+                const getCurrentLen = () =>
+                  resFace.text.length + resHat.text.length + connector.length + resNeck.text.length + resJob.text.length;
+        
+                let guard = 0;
+                while (getCurrentLen() > maxLength && guard < 8) {
+                  guard++;
+                  let bestSlot = null;
+                  let bestCandidate = null;
+                  let bestSaving = 0;
+                  let bestCandidateIdx = -1;
+        
+                  slotList.forEach((slotObj, sIdx) => {
+                    const otherKeywords = new Set();
+                    slotList.forEach((other, oIdx) => {
+                      if (oIdx !== sIdx) {
+                        extractKeywords(other.text).forEach(kw => otherKeywords.add(kw));
+                      }
+                    });
+        
+                    slotObj.extendedPool.forEach((cand, cIdx) => {
+                      const saving = slotObj.text.length - cand.length;
+                      if (saving <= 0) return;
+        
+                      const overlap = [...extractKeywords(cand)].some(kw => otherKeywords.has(kw));
+                      // 重複語なしを優先（重み付けで決定論比較）
+                      const effectiveSaving = saving * 10 + (overlap ? 0 : 5);
+                      if (effectiveSaving > bestSaving) {
+                        bestSaving = effectiveSaving;
+                        bestSlot = slotObj;
+                        bestCandidate = cand;
+                        bestCandidateIdx = cIdx;
+                      }
+                    });
+                  });
+        
+                  if (!bestSlot || !bestCandidate) break;
+                  bestSlot.text = bestCandidate;
+                  bestSlot.finalIdx = bestCandidateIdx;
+                  bestSlot.lengthTrimmed = true;
+                }
+              }
+        
+              const fullTitle = `${resFace.text}${resHat.text}${connector}${resNeck.text}${resJob.text}`;
+        
+              return {
+                contractId,
+                canonicalKey,
+                baseHash,
+                dominantTone,
+                toneScores,
+                tiedTones,
+                connector,
+                fullTitle,
+                titleLength: fullTitle.length,
+                maxLength,
+                parts: {
+                  face: resFace,
+                  hat: resHat,
+                  neck: resNeck,
+                  job: resJob
+                },
+                selectionIds: {
+                  face: face.id,
+                  hat: hat.id,
+                  neck: neck.id,
+                  item: item.id
+                }
+              };
+            }
+
+        const TITLE_CACHE = new Map();
         function titleForSpec(spec) {
-            return `${FACE_WORDS[spec.face || 'none'] || ''}${HAT_WORDS[spec.hat] || ''}の${ACCENT_WORDS[spec.accent] || ''}${ITEM_JOBS[spec.item] || '逃亡者'}`;
+            const key = `${spec.face || 'none'}|${spec.hat}|${spec.accent}|${spec.item}`;
+            if (TITLE_CACHE.has(key)) return TITLE_CACHE.get(key);
+            const sel = {
+                face: GAME_DICTIONARY.face.find(e => e.id === (spec.face || 'none')),
+                hat: GAME_DICTIONARY.hat.find(e => e.id === spec.hat),
+                neck: GAME_DICTIONARY.neck.find(e => e.id === spec.accent),
+                item: GAME_DICTIONARY.item.find(e => e.id === spec.item)
+            };
+            let title = '素顔の逃亡者';
+            try { title = generateDeterministicContract(sel, { useComma: false, maxLength: 18 }).fullTitle; } catch (e) {}
+            TITLE_CACHE.set(key, title);
+            return title;
         }
 
         function generateEndlessMission(index) {

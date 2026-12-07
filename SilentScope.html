@@ -491,6 +491,9 @@
                     <span class="inline-block w-2 h-2 rounded-full border border-amber-300/80"></span>
                     <span id="aperture-label">F2.8</span>
                 </button>
+                <button id="btn-nv" type="button" class="btn-aperture flex items-center gap-1 px-2 py-0.5 rounded-md font-mono-tech text-[10px] font-bold text-slate-400" title="ナイトスコープ（暗視）切替">
+                    <span>🌙</span><span>NV</span>
+                </button>
                 <span id="focus-status-pill" class="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
                     WIDE 1.0x
                 </span>
@@ -1730,6 +1733,7 @@ const GAME_DICTIONARY = {
             hudAmmo: document.getElementById('hud-ammo'),
             breathBar: document.getElementById('breath-bar-fill'),
             btnAperture: document.getElementById('btn-aperture'),
+            btnNv: document.getElementById('btn-nv'),
             apertureLabel: document.getElementById('aperture-label'),
             focusPill: document.getElementById('focus-status-pill'),
             swipeHint: document.getElementById('swipe-hint'),
@@ -1815,6 +1819,7 @@ const GAME_DICTIONARY = {
 
             // 光学絞り（F値）
             apertureIndex: 1,       // デフォルト F2.8
+            nightVision: false,     // ナイトスコープ（暗視）
             irisAnimTimer: 0,       // 絞り羽根開閉アニメ用タイマー
 
             // 呼吸手ブレ＆息止め
@@ -3168,6 +3173,20 @@ const GAME_DICTIONARY = {
             state.irisAnimTimer = 0.28;
             sound.playApertureClick();
             updateApertureUI();
+        });
+
+        // ナイトスコープ切替
+        function updateNvUI() {
+            ui.btnNv.className = state.nightVision
+                ? 'btn-aperture flex items-center gap-1 px-2 py-0.5 rounded-md font-mono-tech text-[10px] font-bold text-emerald-300 border border-emerald-400/70 bg-emerald-950/80'
+                : 'btn-aperture flex items-center gap-1 px-2 py-0.5 rounded-md font-mono-tech text-[10px] font-bold text-slate-400';
+        }
+        ui.btnNv.addEventListener('click', () => {
+            if (state.phase !== 'playing') return;
+            sound.init();
+            state.nightVision = !state.nightVision;
+            sound.playApertureClick();
+            updateNvUI();
         });
 
         // クイックズーム
@@ -5091,11 +5110,16 @@ const GAME_DICTIONARY = {
                 c.rect(w.x, w.y, w.w, w.h);
                 c.clip();
                 for (const npc of roomNpcs) {
-                    if (!w.lit) {
+                    if (!w.lit && !state.nightVision) {
                         drawPersonSilhouette(c, npc);
                         drawEmberOnly(c, npc);
                     } else {
                         drawPerson(c, npc);
+                        if (state.nightVision && w.lit) {
+                            // NVでは明るい部屋は白飛びして特徴が読めなくなる
+                            c.fillStyle = 'rgba(205, 255, 210, 0.42)';
+                            c.fillRect(w.x, w.y, w.w, w.h);
+                        }
                     }
                 }
                 c.restore();
@@ -5387,6 +5411,42 @@ const GAME_DICTIONARY = {
 
         // 画面端の影：世界の切れ目が画面のどこに現れても闇に溶けるように、
         // 世界ではなく画面に固定して落とす
+        // ナイトスコープのポスト処理：彩度を落として緑に寄せ、砂嵐ノイズを足す
+        const nvNoiseCanvas = document.createElement('canvas');
+        nvNoiseCanvas.width = 140; nvNoiseCanvas.height = 140;
+        (function () {
+            const nctx = nvNoiseCanvas.getContext('2d');
+            const img = nctx.createImageData(140, 140);
+            for (let i = 0; i < img.data.length; i += 4) {
+                const v = 90 + Math.floor(Math.random() * 90);
+                img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
+            }
+            nctx.putImageData(img, 0, 0);
+        })();
+        function applyNightVision(x, y, w, h) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x, y, w, h);
+            ctx.clip();
+            ctx.globalCompositeOperation = 'saturation';
+            ctx.fillStyle = '#7a7a7a';
+            ctx.fillRect(x, y, w, h);
+            ctx.globalCompositeOperation = 'multiply';
+            ctx.fillStyle = '#69f07c';
+            ctx.fillRect(x, y, w, h);
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = 'rgba(24, 90, 36, 0.10)';
+            ctx.fillRect(x, y, w, h);
+            ctx.globalAlpha = 0.05;
+            const ox = Math.floor(Math.random() * 140), oy = Math.floor(Math.random() * 140);
+            for (let nx = x - ox; nx < x + w; nx += 140) {
+                for (let ny = y - oy; ny < y + h; ny += 140) {
+                    ctx.drawImage(nvNoiseCanvas, nx, ny);
+                }
+            }
+            ctx.restore();
+        }
+
         function drawScreenVignette() {
             const fx = Math.max(60, viewW * 0.17), fy = Math.max(50, viewH * 0.13);
             let g;
@@ -5478,6 +5538,7 @@ const GAME_DICTIONARY = {
 
             // 非ズーム時（WIDE 1.0x）：シンプルなターゲット照準のみ描画して終了
             if (!state.isZoomed) {
+                if (state.nightVision) applyNightVision(0, 0, viewW, viewH);
                 drawWideReticle(centerX, centerY);
                 drawScreenVignette();
                 drawSnow();
@@ -5537,6 +5598,9 @@ const GAME_DICTIONARY = {
             } else if (ap.exposure > 0.05) {
                 ctx.fillStyle = `rgba(224, 242, 254, ${(ap.exposure * 0.35).toFixed(2)})`;
                 ctx.fillRect(centerX - scopeR, centerY - scopeR, scopeR * 2, scopeR * 2);
+            }
+            if (state.nightVision) {
+                applyNightVision(centerX - scopeR, centerY - scopeR, scopeR * 2, scopeR * 2);
             }
             ctx.restore();
 

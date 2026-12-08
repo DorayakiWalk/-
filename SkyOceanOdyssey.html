@@ -7738,6 +7738,7 @@
         // 広域レイヤー(z10/1024ユニット)で視界全体を覆う単層方式
         const tileCache = new Map();
         function tileFloatY(lat, max) { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * max; }
+        function tileYToLat(ty, max) { const n = Math.PI - 2 * Math.PI * ty / max; return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); }
         function getTileImg(z, tx, ty, kind) {
             const key = kind + '/' + z + '/' + tx + '/' + ty;
             if (tileCache.has(key)) return tileCache.get(key);
@@ -7782,6 +7783,13 @@
             const mesh = new THREE.Mesh(geo, mat);
             mesh.renderOrder = renderOrder; mesh.frustumCulled = false; mesh.visible = false;
             scene.add(mesh);
+            const isEsri = (kind === 'esri');
+            const FEATHER_PX = 8;
+            const PAD_PX = FEATHER_PX * 0.5;
+            const tileScratch = isEsri ? document.createElement('canvas') : null;
+            const tileScratchCtx = tileScratch ? tileScratch.getContext('2d') : null;
+            const rowScratch = isEsri ? document.createElement('canvas') : null;
+            const rowScratchCtx = rowScratch ? rowScratch.getContext('2d') : null;
             const layer = { z, units, max, canvas, ctx, tex, mat, mesh, center: null, yOff, kind,
                 draw() {
                     if (!this.center) return;
@@ -7792,28 +7800,148 @@
                     const xMin = (lonMin + 180) / 360 * this.max, xMax = (lonMax + 180) / 360 * this.max;
                     const S = this.canvas.width, STRIPS = 32;
                     this.ctx.clearRect(0, 0, S, S);
-                    for (let s = 0; s < STRIPS; s++) {
-                        const latT = latMax - (latMax - latMin) * s / STRIPS;
-                        const latB = latMax - (latMax - latMin) * (s + 1) / STRIPS;
-                        const yT = tileFloatY(latT, this.max), yB = tileFloatY(latB, this.max);
-                        const dy = s / STRIPS * S, dh = S / STRIPS;
-                        for (let tx = Math.floor(xMin); tx <= Math.floor(xMax); tx++) {
-                            if (tx < 0 || tx >= this.max) continue;
-                            for (let ty = Math.floor(yT); ty <= Math.floor(yB); ty++) {
-                                if (ty < 0 || ty >= this.max) continue;
-                                const rec = getTileImg(this.z, tx, ty, this.kind);
-                                if (!rec.ready) continue;
-                                const sy0 = Math.max(yT, ty), sy1 = Math.min(yB, ty + 1);
-                                if (sy1 <= sy0) continue;
-                                const srcY = (sy0 - ty) * 256, srcH = (sy1 - sy0) * 256;
-                                const dstY = dy + (sy0 - yT) / (yB - yT) * dh, dstH = (sy1 - sy0) / (yB - yT) * dh + 1.2;
-                                const dx = (tx - xMin) / (xMax - xMin) * S, dw = S / (xMax - xMin);
-                                this.ctx.drawImage(rec.img, 0, srcY, 256, srcH, dx, dstY, dw, dstH);
+                    if (isEsri) {
+                        const tyMin = Math.max(0, Math.floor(tileFloatY(Math.min(85, latMax), this.max)));
+                        const tyMax = Math.min(this.max - 1, Math.floor(tileFloatY(Math.max(-85, latMin), this.max)));
+                        const txMin = Math.max(0, Math.floor(xMin));
+                        const txMax = Math.min(this.max - 1, Math.floor(xMax));
+                        const dw = S / (xMax - xMin);
+                        const padX = Math.min(PAD_PX, dw * 0.4);
+                        const featherX = padX * 2;
+                        const cols = txMax - txMin + 1;
+                        const rows = tyMax - tyMin + 1;
+                        if (cols > 0 && rows > 0) {
+                            const cells = new Array(rows * cols);
+                            for (let r = 0; r < rows; r++) {
+                                const ty = tyMin + r;
+                                for (let c = 0; c < cols; c++) {
+                                    const tx = txMin + c;
+                                    const rec10 = getTileImg(this.z, tx, ty, this.kind);
+                                    if (rec10.ready) {
+                                        const iw = rec10.img.naturalWidth || 256;
+                                        const ih = rec10.img.naturalHeight || 256;
+                                        cells[r * cols + c] = { img: rec10.img, sx: 0, sy: 0, sw: iw, sh: ih };
+                                    } else {
+                                        const rec9 = getTileImg(this.z - 1, tx >> 1, ty >> 1, this.kind);
+                                        if (rec9.ready) {
+                                            const hw = (rec9.img.naturalWidth || 256) * 0.5;
+                                            const hh = (rec9.img.naturalHeight || 256) * 0.5;
+                                            cells[r * cols + c] = { img: rec9.img, sx: (tx & 1) * hw, sy: (ty & 1) * hh, sw: hw, sh: hh };
+                                        } else {
+                                            cells[r * cols + c] = null;
+                                        }
+                                    }
+                                }
+                            }
+                            if (rowScratch.width < S) rowScratch.width = S;
+                            for (let r = 0; r < rows; r++) {
+                                const ty = tyMin + r;
+                                const latTop = tileYToLat(ty, this.max);
+                                const latBot = tileYToLat(ty + 1, this.max);
+                                const rowY0 = (latMax - latTop) / (latMax - latMin) * S;
+                                const rowY1 = (latMax - latBot) / (latMax - latMin) * S;
+                                const rowH = rowY1 - rowY0;
+                                if (rowH <= 0.1) continue;
+                                const padY = Math.min(PAD_PX, rowH * 0.4);
+                                const featherY = padY * 2;
+                                const fullW = Math.ceil(dw + padX * 2) + 1;
+                                const fullH = Math.ceil(rowH + padY * 2) + 1;
+                                if (tileScratch.width < fullW) tileScratch.width = fullW;
+                                if (tileScratch.height < fullH) tileScratch.height = fullH;
+                                if (rowScratch.height < fullH) rowScratch.height = fullH;
+                                rowScratchCtx.clearRect(0, 0, S, fullH);
+                                let rowHasAny = false;
+                                for (let c = 0; c < cols; c++) {
+                                    const cell = cells[r * cols + c];
+                                    if (!cell) continue;
+                                    rowHasAny = true;
+                                    const tx = txMin + c;
+                                    const dx = (tx - xMin) / (xMax - xMin) * S;
+                                    const hasRight = c < cols - 1 && !!cells[r * cols + c + 1];
+                                    const hasBottom = r < rows - 1 && !!cells[(r + 1) * cols + c];
+                                    const { img, sx, sy, sw, sh } = cell;
+                                    const eSW = Math.max(1, sw * (2 / Math.max(dw, 1)));
+                                    const eSH = Math.max(1, sh * (2 / Math.max(rowH, 1)));
+                                    const rPadX = padX + 0.5;
+                                    const bPadY = padY + 0.5;
+                                    tileScratchCtx.globalCompositeOperation = 'source-over';
+                                    tileScratchCtx.clearRect(0, 0, fullW, fullH);
+                                    tileScratchCtx.drawImage(img, sx, sy, sw, sh, padX, padY, dw, rowH);
+                                    tileScratchCtx.drawImage(img, sx, sy, eSW, sh, 0, padY, padX, rowH);
+                                    tileScratchCtx.drawImage(img, sx + sw - eSW, sy, eSW, sh, padX + dw, padY, rPadX, rowH);
+                                    tileScratchCtx.drawImage(img, sx, sy, sw, eSH, padX, 0, dw, padY);
+                                    tileScratchCtx.drawImage(img, sx, sy + sh - eSH, sw, eSH, padX, padY + rowH, dw, bPadY);
+                                    tileScratchCtx.drawImage(img, sx, sy, eSW, eSH, 0, 0, padX, padY);
+                                    tileScratchCtx.drawImage(img, sx + sw - eSW, sy, eSW, eSH, padX + dw, 0, rPadX, padY);
+                                    tileScratchCtx.drawImage(img, sx, sy + sh - eSH, eSW, eSH, 0, padY + rowH, padX, bPadY);
+                                    tileScratchCtx.drawImage(img, sx + sw - eSW, sy + sh - eSH, eSW, eSH, padX + dw, padY + rowH, rPadX, bPadY);
+
+                                    tileScratchCtx.globalCompositeOperation = 'destination-out';
+                                    if (c > 0) {
+                                        const gL = tileScratchCtx.createLinearGradient(0, 0, featherX, 0);
+                                        gL.addColorStop(0, 'rgba(0,0,0,1)');
+                                        gL.addColorStop(1, 'rgba(0,0,0,0)');
+                                        tileScratchCtx.fillStyle = gL;
+                                        tileScratchCtx.fillRect(0, 0, featherX, fullH);
+                                    }
+                                    if (!hasRight && c < cols - 1) {
+                                        const rx0 = dw;
+                                        const rx1 = padX + dw + rPadX;
+                                        const gR = tileScratchCtx.createLinearGradient(rx0, 0, rx1, 0);
+                                        gR.addColorStop(0, 'rgba(0,0,0,0)');
+                                        gR.addColorStop(1, 'rgba(0,0,0,1)');
+                                        tileScratchCtx.fillStyle = gR;
+                                        tileScratchCtx.fillRect(rx0, 0, rx1 - rx0, fullH);
+                                    }
+                                    if (!hasBottom && r < rows - 1) {
+                                        const by0 = rowH;
+                                        const by1 = padY + rowH + bPadY;
+                                        const gB = tileScratchCtx.createLinearGradient(0, by0, 0, by1);
+                                        gB.addColorStop(0, 'rgba(0,0,0,0)');
+                                        gB.addColorStop(1, 'rgba(0,0,0,1)');
+                                        tileScratchCtx.fillStyle = gB;
+                                        tileScratchCtx.fillRect(0, by0, fullW, by1 - by0);
+                                    }
+                                    tileScratchCtx.globalCompositeOperation = 'source-over';
+                                    rowScratchCtx.drawImage(tileScratch, 0, 0, fullW, fullH, dx - padX, 0, fullW, fullH);
+                                }
+                                if (!rowHasAny) continue;
+                                if (r > 0) {
+                                    rowScratchCtx.globalCompositeOperation = 'destination-out';
+                                    const gT = rowScratchCtx.createLinearGradient(0, 0, 0, featherY);
+                                    gT.addColorStop(0, 'rgba(0,0,0,1)');
+                                    gT.addColorStop(1, 'rgba(0,0,0,0)');
+                                    rowScratchCtx.fillStyle = gT;
+                                    rowScratchCtx.fillRect(0, 0, S, featherY);
+                                    rowScratchCtx.globalCompositeOperation = 'source-over';
+                                }
+                                this.ctx.drawImage(rowScratch, 0, 0, S, fullH, 0, rowY0 - padY, S, fullH);
                             }
                         }
-                    }
-                    if (typeof this.ctx.filter === 'string') {
-                        try { this.ctx.save(); this.ctx.globalAlpha = 0.5; this.ctx.filter = 'blur(2px)'; this.ctx.drawImage(this.canvas, 0, 0); this.ctx.restore(); } catch (e) {}
+                    } else {
+                        for (let s = 0; s < STRIPS; s++) {
+                            const latT = latMax - (latMax - latMin) * s / STRIPS;
+                            const latB = latMax - (latMax - latMin) * (s + 1) / STRIPS;
+                            const yT = tileFloatY(latT, this.max), yB = tileFloatY(latB, this.max);
+                            const dy = s / STRIPS * S, dh = S / STRIPS;
+                            for (let tx = Math.floor(xMin); tx <= Math.floor(xMax); tx++) {
+                                if (tx < 0 || tx >= this.max) continue;
+                                for (let ty = Math.floor(yT); ty <= Math.floor(yB); ty++) {
+                                    if (ty < 0 || ty >= this.max) continue;
+                                    const rec = getTileImg(this.z, tx, ty, this.kind);
+                                    if (!rec.ready) continue;
+                                    const sy0 = Math.max(yT, ty), sy1 = Math.min(yB, ty + 1);
+                                    if (sy1 <= sy0) continue;
+                                    const srcY = (sy0 - ty) * 256, srcH = (sy1 - sy0) * 256;
+                                    const dstY = dy + (sy0 - yT) / (yB - yT) * dh, dstH = (sy1 - sy0) / (yB - yT) * dh + 1.2;
+                                    const dx = (tx - xMin) / (xMax - xMin) * S, dw = S / (xMax - xMin);
+                                    this.ctx.drawImage(rec.img, 0, srcY, 256, srcH, dx, dstY, dw, dstH);
+                                }
+                            }
+                        }
+                        if (typeof this.ctx.filter === 'string') {
+                            try { this.ctx.save(); this.ctx.globalAlpha = 0.5; this.ctx.filter = 'blur(2px)'; this.ctx.drawImage(this.canvas, 0, 0); this.ctx.restore(); } catch (e) {}
+                        }
                     }
                     this.ctx.globalCompositeOperation = 'destination-out';
                     const g = this.ctx.createRadialGradient(S / 2, S / 2, S * fadeStart, S / 2, S / 2, S * 0.50);
@@ -7833,6 +7961,16 @@
                     const halfDeg = (this.units / 2) / GAME_ASSETS.worldUnitsPerDegree;
                     const xMin = (cl[0] - halfDeg + 180) / 360 * this.max, xMax = (cl[0] + halfDeg + 180) / 360 * this.max;
                     const yT = tileFloatY(cl[1] + halfDeg, this.max), yB = tileFloatY(cl[1] - halfDeg, this.max);
+                    if (isEsri) {
+                        const pMax = this.max >> 1;
+                        const px0 = Math.max(0, Math.floor(xMin) >> 1), px1 = Math.min(pMax - 1, Math.floor(xMax) >> 1);
+                        const py0 = Math.max(0, Math.floor(yT) >> 1), py1 = Math.min(pMax - 1, Math.floor(yB) >> 1);
+                        for (let ptx = px0; ptx <= px1; ptx++) {
+                            for (let pty = py0; pty <= py1; pty++) {
+                                getTileImg(this.z - 1, ptx, pty, this.kind);
+                            }
+                        }
+                    }
                     for (let tx = Math.floor(xMin); tx <= Math.floor(xMax); tx++) {
                         if (tx < 0 || tx >= this.max) continue;
                         for (let ty = Math.floor(yT); ty <= Math.floor(yB); ty++) {
@@ -7865,6 +8003,7 @@
                     for (let ty = Math.floor(yT); ty <= Math.floor(yB); ty++) {
                         if (ty < 0 || ty >= L.max) continue;
                         keep.add(L.kind + '/' + L.z + '/' + tx + '/' + ty);
+                        if (L.kind === 'esri') keep.add(L.kind + '/' + (L.z - 1) + '/' + (tx >> 1) + '/' + (ty >> 1));
                     }
                 }
             }

@@ -191,8 +191,8 @@
     .settings-row label{flex:0 0 92px;font-size:14px;font-weight:800;letter-spacing:.04em}
     .settings-row input[type=range]{flex:1;min-width:0;height:32px;accent-color:var(--accent-gold);cursor:pointer;touch-action:none}
     .settings-val{flex:0 0 44px;text-align:right;font-size:15px;font-weight:800;color:var(--accent-cyan);font-variant-numeric:tabular-nums}
-    #btnVibrateToggle{margin-left:auto;padding:8px 20px;min-height:38px;font-size:14px;font-weight:800;letter-spacing:.06em;color:#8bfcf4;background:linear-gradient(180deg,rgba(28,38,66,.9),rgba(12,17,32,.95));border:1px solid rgba(94,240,230,.65);border-radius:999px;cursor:pointer}
-    #btnVibrateToggle.off{color:var(--text-sub);border-color:rgba(255,255,255,.18)}
+    #btnVibrateToggle,#btnNudgeToggle{margin-left:auto;padding:8px 20px;min-height:38px;font-size:14px;font-weight:800;letter-spacing:.06em;color:#8bfcf4;background:linear-gradient(180deg,rgba(28,38,66,.9),rgba(12,17,32,.95));border:1px solid rgba(94,240,230,.65);border-radius:999px;cursor:pointer}
+    #btnVibrateToggle.off,#btnNudgeToggle.off{color:var(--text-sub);border-color:rgba(255,255,255,.18)}
     #btnSettingsClose{display:block;margin:18px auto 0;padding:10px 40px;min-height:44px;font-size:14px;font-weight:800;color:#1c1200;background:linear-gradient(180deg,#f5b942,#c47e10);border:1px solid rgba(255,232,155,.55);border-radius:12px;box-shadow:0 4px 16px rgba(246,196,83,.35);cursor:pointer}
     #btnGuideClose{display:block;margin:20px auto 0;padding:10px 34px;min-height:42px;font-size:14px;font-weight:800;color:#1c1200;background:linear-gradient(180deg,#f5b942,#c47e10);border:1px solid rgba(255,232,155,.55);border-radius:12px;box-shadow:0 4px 16px rgba(246,196,83,.35);cursor:pointer}
 
@@ -417,7 +417,7 @@
         </div>
       </div>
       <div id="touch-bar">
-        <button id="btnNudgeLeft" class="touch-pill" type="button">NUDGE</button>
+        <button id="btnNudgeLeft" class="touch-pill" type="button" style="display:none">NUDGE</button>
         <button id="btnPlunge" class="touch-pill" type="button">LAUNCH</button>
       </div>
     </div>
@@ -447,6 +447,10 @@
       <div class="settings-row">
         <label>バイブ</label>
         <button id="btnVibrateToggle" type="button">ON</button>
+      </div>
+      <div class="settings-row">
+        <label>NUDGEボタン</label>
+        <button id="btnNudgeToggle" type="button" class="off">OFF</button>
       </div>
       <button id="btnSettingsClose" type="button">とじる</button>
     </div>
@@ -9717,7 +9721,7 @@
     // Speaker vs earphone balance differs, so defaults are moderate
     // (BGM 35, SFX 50) rather than the old fixed maxed SFX gain.
     const audioSettings = (() => {
-      const def = { bgm: 35, sfx: 50, vibrate: true };
+      const def = { bgm: 35, sfx: 50, vibrate: true, nudgeBtn: false }; // NUDGE button off by default (accidental taps); shake nudge always on
       let cur = { ...def };
       try {
         const raw = localStorage.getItem("misty_audio_settings");
@@ -9726,6 +9730,7 @@
           if (Number.isFinite(p.bgm)) cur.bgm = Math.max(0, Math.min(100, p.bgm));
           if (Number.isFinite(p.sfx)) cur.sfx = Math.max(0, Math.min(100, p.sfx));
           if (typeof p.vibrate === "boolean") cur.vibrate = p.vibrate;
+          if (typeof p.nudgeBtn === "boolean") cur.nudgeBtn = p.nudgeBtn;
         } else if (localStorage.getItem("misty_bgm_enabled") === "0") {
           cur.bgm = 0; // migrate old BGM OFF
         }
@@ -9734,6 +9739,7 @@
         get bgm() { return cur.bgm; },
         get sfx() { return cur.sfx; },
         get vibrate() { return cur.vibrate; },
+        get nudgeBtn() { return cur.nudgeBtn; },
         save() {
           try { localStorage.setItem("misty_audio_settings", JSON.stringify(cur)); } catch (e) {}
         },
@@ -9744,6 +9750,10 @@
     game.sound.setVibrateEnabled(audioSettings.vibrate);
     const btnReset = document.getElementById("btnReset");
     const btnNudge = document.getElementById("btnNudgeLeft");
+    function applyNudgeBtnVisibility() {
+      btnNudge.style.display = audioSettings.nudgeBtn ? "" : "none";
+    }
+    applyNudgeBtnVisibility();
     const btnPlunge = document.getElementById("btnPlunge");
 
     // Shake-to-nudge: use the phone motion sensor. A sharp sideways or
@@ -9868,6 +9878,7 @@
     const setBgmVal = document.getElementById("setBgmVal");
     const setSfxVal = document.getElementById("setSfxVal");
     const btnVibrateToggle = document.getElementById("btnVibrateToggle");
+    const btnNudgeToggle = document.getElementById("btnNudgeToggle");
     function syncSettingsUI() {
       setBgmVol.value = String(audioSettings.bgm);
       setSfxVol.value = String(audioSettings.sfx);
@@ -9875,6 +9886,9 @@
       setSfxVal.textContent = String(audioSettings.sfx);
       btnVibrateToggle.textContent = audioSettings.vibrate ? "ON" : "OFF";
       btnVibrateToggle.classList.toggle("off", !audioSettings.vibrate);
+      btnNudgeToggle.textContent = audioSettings.nudgeBtn ? "ON" : "OFF";
+      btnNudgeToggle.classList.toggle("off", !audioSettings.nudgeBtn);
+      applyNudgeBtnVisibility();
     }
     syncSettingsUI();
     setBgmVol.addEventListener("input", () => {
@@ -9896,6 +9910,11 @@
       game.sound.setVibrateEnabled(audioSettings.vibrate);
       syncSettingsUI();
       if (audioSettings.vibrate) game.sound.vibrateTest();
+    });
+    btnNudgeToggle.addEventListener("click", (e) => {
+      e.stopPropagation();
+      audioSettings.set({ nudgeBtn: !audioSettings.nudgeBtn });
+      syncSettingsUI();
     });
     function toggleDebug() {
       // Keyboard D only; no visible DBG button (removed 2026-12-11).

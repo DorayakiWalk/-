@@ -800,10 +800,10 @@
         const lHex = '#' + rimColor.getHexString();
 
         const bgGrad = ctx.createRadialGradient(cx, cy, 18, cx, cy, size * 0.5);
-        bgGrad.addColorStop(0.0, '#3a4a78');
-        bgGrad.addColorStop(0.35, '#2c3a63');
-        bgGrad.addColorStop(0.75, '#243157');
-        bgGrad.addColorStop(1.0, '#42548a');
+        bgGrad.addColorStop(0.0, '#33477a');
+        bgGrad.addColorStop(0.35, '#24335e');
+        bgGrad.addColorStop(0.75, '#1a2547');
+        bgGrad.addColorStop(1.0, '#31467c');
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, size, size);
 
@@ -859,6 +859,16 @@
           ctx.restore();
         }
         ctx.restore();
+
+        // Baked moonlight gradient: bright upper-right, shadow lower-left,
+        // matching the key light direction so light/shadow reads even
+        // where the funnel slope faces away from the light.
+        const shadeGrad = ctx.createLinearGradient(size, 0, 0, size);
+        shadeGrad.addColorStop(0.0, 'rgba(200,222,255,0.22)');
+        shadeGrad.addColorStop(0.45, 'rgba(120,150,220,0.04)');
+        shadeGrad.addColorStop(1.0, 'rgba(4,6,22,0.42)');
+        ctx.fillStyle = shadeGrad;
+        ctx.fillRect(0, 0, size, size);
 
         const tex = new THREE.CanvasTexture(canvas);
         tex.anisotropy = 4;
@@ -1560,7 +1570,7 @@
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.setClearColor(0x000000, 0);
-        renderer.toneMappingExposure = 1.38;
+        renderer.toneMappingExposure = 1.18;
         renderer.outputEncoding = THREE.sRGBEncoding;
         container.appendChild(renderer.domElement);
         attachCameraDrag(renderer.domElement);
@@ -1572,11 +1582,16 @@
         }
 
         // ライティング設定
-        const hemiLight = new THREE.HemisphereLight(0xdbe8ff, 0x2a2148, 1.0);
+        // Moonlight rig (user: 陰影、光と影を出して背景雰囲気に合わせて):
+        // low ambient so shadow sides actually read as shadow, one strong
+        // cool key from upper-right, weak cyan fill so the dark side stays
+        // readable (previous black-crush came from ambient+AO+cast dishes;
+        // dishes still never cast and fill/AO stay moderate).
+        const hemiLight = new THREE.HemisphereLight(0xaac4ff, 0x1c1436, 0.55);
         scene.add(hemiLight);
 
-        const dirLight1 = new THREE.DirectionalLight(0xfff4dd, 1.55);
-        dirLight1.position.set(22, 36, 24);
+        const dirLight1 = new THREE.DirectionalLight(0xdfe9ff, 2.3);
+        dirLight1.position.set(26, 38, 14);
         // Key light casts soft shadows: dishes shade the tiers/frame below,
         // balls drop contact shadows onto the glass dishes.
         dirLight1.castShadow = true;
@@ -1592,13 +1607,18 @@
         scene.add(dirLight1);
         scene.add(dirLight1.target);
 
-        const dirLight2 = new THREE.DirectionalLight(0x66ccff, 0.95);
+        const dirLight2 = new THREE.DirectionalLight(0x66ccff, 0.38);
         dirLight2.position.set(-24, 18, -20);
         scene.add(dirLight2);
 
-        const rimBackLight = new THREE.PointLight(0xff3556, 1.2, 55);
+        const rimBackLight = new THREE.PointLight(0xff3556, 1.9, 55);
         rimBackLight.position.set(0, 8, -22);
         scene.add(rimBackLight);
+
+        // Low violet front-left glow: horror tint on the shadow side.
+        const violetFill = new THREE.PointLight(0x7a4dff, 0.55, 60);
+        violetFill.position.set(-16, 0, 26);
+        scene.add(violetFill);
 
         // 筐体ルートグループ（台の傾き角を適用）
         machineGroup = new THREE.Group();
@@ -1638,12 +1658,12 @@
           const dishTex = createDishTexture(tier);
           const dishMat = new THREE.MeshStandardMaterial({
             map: dishTex,
-            metalness: 0.45,
-            roughness: 0.32,
+            metalness: 0.28,
+            roughness: 0.38,
             side: THREE.DoubleSide,
             emissive: tier.accentHex,
-            emissiveIntensity: 0.10,
-            envMapIntensity: 1.3
+            emissiveIntensity: 0.05,
+            envMapIntensity: 0.6
           });
 
           // 外側漏斗リング（固定形状）
@@ -1664,6 +1684,18 @@
           const rimTorus = new THREE.Mesh(rimTorusGeo, rimTorusMat);
           rimTorus.position.y = dishHeight(tier, tier.outerR) + tier.wallHeight;
           dishGroup.add(rimTorus);
+
+          // Dark underside skirt: the dish's shadow side, deep indigo so
+          // the lit glass top contrasts against it (horror night palette).
+          const skirtGeo = new THREE.CylinderGeometry(
+            tier.outerR + 0.10, tier.outerR * 0.80, 1.7, 56, 1, true);
+          const skirtMat = new THREE.MeshStandardMaterial({
+            color: 0x1a2148, metalness: 0.35, roughness: 0.55,
+            side: THREE.DoubleSide, envMapIntensity: 0.35
+          });
+          const skirt = new THREE.Mesh(skirtGeo, skirtMat);
+          skirt.position.y = dishHeight(tier, tier.outerR) + tier.wallHeight - 0.85;
+          dishGroup.add(skirt);
 
           // 中央貫通4穴プレート（当たり穴サイズ変更時に再構築可能）
           const innerGeo = createPerforatedInnerPlateGeometry(tier, params.winHoleRadius);
@@ -1708,7 +1740,7 @@
           const aoGeo = new THREE.CircleGeometry(tier2.outerR * 0.95, 48);
           aoGeo.rotateX(-Math.PI * 0.5);
           const aoMat = new THREE.MeshBasicMaterial({
-            color: 0x000000, transparent: true, opacity: 0.12, depthWrite: false
+            color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false
           });
           const ao = new THREE.Mesh(aoGeo, aoMat);
           ao.position.y = tier2.yBase - 1.15;
@@ -3824,16 +3856,16 @@
             if (!AudioCtx) return;
             this.ctx = new AudioCtx();
             this.masterGain = this.ctx.createGain();
-            // SFX doubled (user: 効果音倍に): master 1.5 -> 3.0 (+6dB).
-            // Limiter threshold raised with it (-18 -> -10) so the extra
-            // gain becomes loudness instead of just more squashing, while
-            // ratio 16 still catches peaks before clipping.
-            this.masterGain.gain.value = this.muted ? 0 : 3.0;
+            // SFX raised again (user: 効果音更に上げて): master 3.0 -> 5.0
+            // (+4.4dB). Limiter threshold raised with it (-10 -> -6) so the
+            // extra gain becomes loudness instead of just more squashing,
+            // while ratio 16 still catches peaks before clipping.
+            this.masterGain.gain.value = this.muted ? 0 : 5.0;
             const comp = this.ctx.createDynamicsCompressor();
-            comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 16;
+            comp.threshold.value = -6; comp.knee.value = 8; comp.ratio.value = 16;
             comp.attack.value = 0.002; comp.release.value = 0.16;
             const makeup = this.ctx.createGain();
-            makeup.gain.value = 1.15;
+            makeup.gain.value = 1.25;
             this.masterGain.connect(comp); comp.connect(makeup); makeup.connect(this.ctx.destination);
             this._createNoiseBuffer();
           }
@@ -3848,7 +3880,7 @@
       setMuted(m) {
         this.muted = m;
         if (this.masterGain && this.ctx) {
-          this.masterGain.gain.setTargetAtTime(m ? 0 : 3.0, this.ctx.currentTime, 0.02);
+          this.masterGain.gain.setTargetAtTime(m ? 0 : 5.0, this.ctx.currentTime, 0.02);
         }
       }
 
@@ -3858,19 +3890,37 @@
       // patterns lock out small ones until they finish. No-op where
       // navigator.vibrate is unavailable (desktop / iOS Safari).
       vibrate(pattern, minGap = 90, force = false) {
-        if (this.muted) return;
+        if (this.muted) return false;
         try {
-          if (typeof navigator === "undefined" || !navigator.vibrate) return;
+          if (typeof navigator === "undefined" || !navigator.vibrate) return false;
           const now = Date.now();
-          if (!force && (now < this._vibeLockUntil || now - this._lastVibeAt < minGap)) return;
+          if (!force && (now < this._vibeLockUntil || now - this._lastVibeAt < minGap)) return false;
+          // User report: バイブが機能しない. The old pulses (flipper 12ms,
+          // bumper 35ms, dial notch 4ms) are shorter than a phone vibration
+          // motor's spin-up, so they never registered. Scale every pulse
+          // to a feelable floor: singles >= 50ms, pattern pulses >= 55ms.
+          const scaled = Array.isArray(pattern)
+            ? pattern.map((v, i) => i % 2 === 0 ? Math.min(180, Math.max(55, Math.round(v * 1.9))) : v)
+            : Math.min(140, Math.max(50, Math.round(pattern * 2.4)));
           this._lastVibeAt = now;
           if (force) {
-            const total = Array.isArray(pattern)
-              ? pattern.reduce((a, b) => a + b, 0) : pattern;
+            const total = Array.isArray(scaled)
+              ? scaled.reduce((a, b) => a + b, 0) : scaled;
             this._vibeLockUntil = now + total;
           }
-          navigator.vibrate(pattern);
-        } catch (e) { /* noop */ }
+          return navigator.vibrate(scaled);
+        } catch (e) { return false; }
+      }
+
+      // Direct-gesture test buzz (flipper/handle/SFX-toggle taps): bypasses
+      // throttle+lockout so the user can feel the path works on the spot.
+      vibrateTest() {
+        if (this.muted) return false;
+        try {
+          if (typeof navigator === "undefined" || !navigator.vibrate) return false;
+          this._lastVibeAt = Date.now();
+          return navigator.vibrate(60);
+        } catch (e) { return false; }
       }
 
       _createNoiseBuffer() {
@@ -4606,6 +4656,7 @@
           return;
         }
         if (pressed && !f.pressed) {
+          this.sound.vibrateTest(); // direct gesture: always feelable
           this.sound.flipperUp();
           this._rotateUpperLanes(side === "left" ? -1 : 1);
           // Allow speeding up bonus countdown with flipper press
@@ -9656,6 +9707,7 @@
     function toggleMute() {
       game.sound.unlock();
       game.sound.setMuted(!game.sound.muted);
+      if (!game.sound.muted) game.sound.vibrateTest();
       btnMute.textContent = game.sound.muted ? "SFX OFF" : "SFX ON";
       btnMute.classList.toggle("active", game.sound.muted);
     }
@@ -9720,12 +9772,13 @@
       const strength = v <= 0 ? 0 : Math.max(1, Math.min(25, Math.ceil(v / 4)));
       if (strength !== (game.cruun.strength || 0) && strength > 0 &&
           typeof navigator !== "undefined" && navigator.vibrate) {
-        try { navigator.vibrate(4); } catch (e) { /* noop */ }
+        try { navigator.vibrate(18); } catch (e) { /* noop */ } // 4ms was imperceptible
       }
       game.cruunSetStrength(strength);
     };
     function startDial(x, y) {
       game.sound.unlock();
+      game.sound.vibrateTest(); // handle grab: confirm haptics in-gesture
       dialTouching = true; dialStartPos = { x, y };
       clearTimeout(dialReturnTimeout); clearInterval(dialReturnInterval);
       if (dialDecreaseInterval) clearInterval(dialDecreaseInterval);

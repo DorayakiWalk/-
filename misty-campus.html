@@ -182,6 +182,18 @@
     .guide-flow .box.gold{background:linear-gradient(180deg,rgba(255,53,86,.22),rgba(246,196,83,.18));border-color:rgba(246,196,83,.5);color:var(--accent-gold)}
     .guide-flow .box.purple{background:rgba(56,228,255,.10);border-color:rgba(56,228,255,.35);color:var(--accent-cyan)}
     .guide-flow .arr{color:var(--accent-gold);font-size:17px}
+    #settings-overlay{position:fixed;inset:0;background:rgba(3,4,8,.72);z-index:80;display:none;align-items:center;justify-content:center;padding:16px}
+    #settings-overlay.open{display:flex}
+    .settings-sheet{width:min(420px,100%);padding:20px 20px 22px;background:rgba(9,13,25,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--panel-border);border-radius:var(--radius-lg);box-shadow:var(--shadow-glow);color:var(--text-main)}
+    .settings-sheet h1{font-size:20px;font-weight:800;letter-spacing:.08em;margin:2px 0 4px;text-align:center;background:linear-gradient(90deg,#ffe08a,#ff5c77);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+    .settings-sheet .sub{text-align:center;color:var(--text-sub);font-size:12px;line-height:1.6;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,.08)}
+    .settings-row{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid rgba(255,255,255,.06)}
+    .settings-row label{flex:0 0 92px;font-size:14px;font-weight:800;letter-spacing:.04em}
+    .settings-row input[type=range]{flex:1;min-width:0;height:32px;accent-color:var(--accent-gold);cursor:pointer;touch-action:none}
+    .settings-val{flex:0 0 44px;text-align:right;font-size:15px;font-weight:800;color:var(--accent-cyan);font-variant-numeric:tabular-nums}
+    #btnVibrateToggle{margin-left:auto;padding:8px 20px;min-height:38px;font-size:14px;font-weight:800;letter-spacing:.06em;color:#8bfcf4;background:linear-gradient(180deg,rgba(28,38,66,.9),rgba(12,17,32,.95));border:1px solid rgba(94,240,230,.65);border-radius:999px;cursor:pointer}
+    #btnVibrateToggle.off{color:var(--text-sub);border-color:rgba(255,255,255,.18)}
+    #btnSettingsClose{display:block;margin:18px auto 0;padding:10px 40px;min-height:44px;font-size:14px;font-weight:800;color:#1c1200;background:linear-gradient(180deg,#f5b942,#c47e10);border:1px solid rgba(255,232,155,.55);border-radius:12px;box-shadow:0 4px 16px rgba(246,196,83,.35);cursor:pointer}
     #btnGuideClose{display:block;margin:20px auto 0;padding:10px 34px;min-height:42px;font-size:14px;font-weight:800;color:#1c1200;background:linear-gradient(180deg,#f5b942,#c47e10);border:1px solid rgba(255,232,155,.55);border-radius:12px;box-shadow:0 4px 16px rgba(246,196,83,.35);cursor:pointer}
 
     /* ===== 三段クルーン 3D bonus stage: simulator UI language ===== */
@@ -370,8 +382,7 @@
 
       <div id="top-controls">
         <button id="btnGuide" class="ctrl-btn" type="button" title="ルール解説">📖 ルール</button>
-        <button id="btnMute" class="ctrl-btn" type="button" title="効果音切替 (M)">SFX ON</button>
-        <button id="btnBgm" class="ctrl-btn" type="button" title="BGM切替">BGM ON</button>
+        <button id="btnSettings" class="ctrl-btn" type="button" title="音量・バイブ設定">⚙ 設定</button>
         <button id="btnReset" class="ctrl-btn" type="button" title="リセット (R)">RST</button>
       </div>
       <div id="on-air-container">
@@ -418,6 +429,28 @@
     </div>
   </div>
 
+
+  <div id="settings-overlay" role="dialog" aria-label="設定">
+    <div class="settings-sheet">
+      <h1>⚙ 設定</h1>
+      <div class="sub">スピーカー／イヤホンに合わせて調整できます。<br>開いている間はゲームが止まります。設定は保存されます。</div>
+      <div class="settings-row">
+        <label for="setBgmVol">BGM音量</label>
+        <input id="setBgmVol" type="range" min="0" max="100" step="1" value="35" />
+        <span class="settings-val" id="setBgmVal">35</span>
+      </div>
+      <div class="settings-row">
+        <label for="setSfxVol">効果音音量</label>
+        <input id="setSfxVol" type="range" min="0" max="100" step="1" value="50" />
+        <span class="settings-val" id="setSfxVal">50</span>
+      </div>
+      <div class="settings-row">
+        <label>バイブ</label>
+        <button id="btnVibrateToggle" type="button">ON</button>
+      </div>
+      <button id="btnSettingsClose" type="button">とじる</button>
+    </div>
+  </div>
 
   <div id="guide-overlay">
     <div class="guide-sheet">
@@ -3843,6 +3876,8 @@
       constructor() {
         this.ctx = null;
         this.muted = false;
+        this.volumeGain = 1.65; // settings default (SFX slider 50); setVolumeGain overrides
+        this.vibrateEnabled = true;
         this.masterGain = null;
         this.noiseBuffer = null;
         this._lastVibeAt = 0;
@@ -3856,11 +3891,10 @@
             if (!AudioCtx) return;
             this.ctx = new AudioCtx();
             this.masterGain = this.ctx.createGain();
-            // SFX raised again (user: 効果音更に上げて): master 3.0 -> 5.0
-            // (+4.4dB). Limiter threshold raised with it (-10 -> -6) so the
-            // extra gain becomes loudness instead of just more squashing,
-            // while ratio 16 still catches peaks before clipping.
-            this.masterGain.gain.value = this.muted ? 0 : 5.0;
+            // Master gain comes from the settings slider (default 50 ->
+            // ~1.65, max 100 -> 5.0). Limiter threshold -6 / ratio 16
+            // catches peaks before clipping at high settings.
+            this.masterGain.gain.value = this.muted ? 0 : this.volumeGain;
             const comp = this.ctx.createDynamicsCompressor();
             comp.threshold.value = -6; comp.knee.value = 8; comp.ratio.value = 16;
             comp.attack.value = 0.002; comp.release.value = 0.16;
@@ -3880,17 +3914,37 @@
       setMuted(m) {
         this.muted = m;
         if (this.masterGain && this.ctx) {
-          this.masterGain.gain.setTargetAtTime(m ? 0 : 5.0, this.ctx.currentTime, 0.02);
+          this.masterGain.gain.setTargetAtTime(m ? 0 : this.volumeGain, this.ctx.currentTime, 0.02);
         }
       }
 
-      // Haptics tied to impacts. Follows the SFX toggle (muted = no buzz),
+      // Settings slider (0-100) -> master gain. Perceptual curve:
+      // 50 -> ~1.65 (moderate), 100 -> 5.0 (the old maxed level), 0 -> silent.
+      setVolumeGain(slider) {
+        const v = Math.max(0, Math.min(100, Number(slider) || 0));
+        this.volumeGain = 5.0 * Math.pow(v / 100, 1.6);
+        if (this.masterGain && this.ctx && !this.muted) {
+          this.masterGain.gain.setTargetAtTime(this.volumeGain, this.ctx.currentTime, 0.02);
+        }
+        return this.volumeGain;
+      }
+
+      setVibrateEnabled(v) { this.vibrateEnabled = !!v; }
+
+      // Confirmation blip when the SFX slider is released.
+      testBlip() {
+        this.unlock();
+        this._tone(880, 660, 0.14, "triangle", 0.3);
+        this._thud(90, 0.18, 0.5);
+      }
+
+      // Haptics tied to impacts. Follows the settings バイブ toggle,
       // throttled so multiball doesn't turn into a constant vibration:
       // small hits need minGap ms since the last buzz, and big forced
       // patterns lock out small ones until they finish. No-op where
       // navigator.vibrate is unavailable (desktop / iOS Safari).
       vibrate(pattern, minGap = 90, force = false) {
-        if (this.muted) return false;
+        if (!this.vibrateEnabled) return false;
         try {
           if (typeof navigator === "undefined" || !navigator.vibrate) return false;
           const now = Date.now();
@@ -3915,7 +3969,7 @@
       // Direct-gesture test buzz (flipper/handle/SFX-toggle taps): bypasses
       // throttle+lockout so the user can feel the path works on the spot.
       vibrateTest() {
-        if (this.muted) return false;
+        if (!this.vibrateEnabled) return false;
         try {
           if (typeof navigator === "undefined" || !navigator.vibrate) return false;
           this._lastVibeAt = Date.now();
@@ -9594,8 +9648,49 @@
     btnGuide.addEventListener("click", (e) => { e.stopPropagation(); setGuide(true); });
     document.getElementById("btnGuideClose").addEventListener("click", (e) => { e.stopPropagation(); setGuide(false); });
     guideOverlay.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
-    const btnMute = document.getElementById("btnMute");
-    const btnBgm = document.getElementById("btnBgm");
+    const btnSettings = document.getElementById("btnSettings");
+    const settingsOverlay = document.getElementById("settings-overlay");
+    let settingsOpen = false;
+    function setSettings(open) {
+      settingsOpen = open;
+      settingsOverlay.classList.toggle("open", open);
+    }
+    btnSettings.addEventListener("click", (e) => { e.stopPropagation(); setSettings(true); });
+    document.getElementById("btnSettingsClose").addEventListener("click", (e) => { e.stopPropagation(); setSettings(false); });
+    settingsOverlay.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.target === settingsOverlay) setSettings(false); // tap outside closes
+    });
+
+    // Audio settings (persisted): BGM / SFX sliders 0-100 + vibrate toggle.
+    // Speaker vs earphone balance differs, so defaults are moderate
+    // (BGM 35, SFX 50) rather than the old fixed maxed SFX gain.
+    const audioSettings = (() => {
+      const def = { bgm: 35, sfx: 50, vibrate: true };
+      let cur = { ...def };
+      try {
+        const raw = localStorage.getItem("misty_audio_settings");
+        if (raw) {
+          const p = JSON.parse(raw);
+          if (Number.isFinite(p.bgm)) cur.bgm = Math.max(0, Math.min(100, p.bgm));
+          if (Number.isFinite(p.sfx)) cur.sfx = Math.max(0, Math.min(100, p.sfx));
+          if (typeof p.vibrate === "boolean") cur.vibrate = p.vibrate;
+        } else if (localStorage.getItem("misty_bgm_enabled") === "0") {
+          cur.bgm = 0; // migrate old BGM OFF
+        }
+      } catch (e) {}
+      return {
+        get bgm() { return cur.bgm; },
+        get sfx() { return cur.sfx; },
+        get vibrate() { return cur.vibrate; },
+        save() {
+          try { localStorage.setItem("misty_audio_settings", JSON.stringify(cur)); } catch (e) {}
+        },
+        set(patch) { Object.assign(cur, patch); this.save(); },
+      };
+    })();
+    game.sound.setVolumeGain(audioSettings.sfx);
+    game.sound.setVibrateEnabled(audioSettings.vibrate);
     const btnReset = document.getElementById("btnReset");
     const btnNudge = document.getElementById("btnNudgeLeft");
     const btnPlunge = document.getElementById("btnPlunge");
@@ -9645,9 +9740,13 @@
     // Starts on first user gesture (autoplay policy), loops, ducks during cruun.
     const bgm = (() => {
       let audio = null, ducked = false, started = false, fadeTimer = null;
-      let enabled = true;
-      try { enabled = localStorage.getItem("misty_bgm_enabled") !== "0"; } catch (e) {}
-      const target = () => enabled ? (ducked ? 0.03 : 0.07) : 0;
+      let enabled = audioSettings.bgm > 0;
+      // Slider 35 (default) -> 0.07, 100 -> 0.20; cruun duck keeps ~43%.
+      const target = () => {
+        if (!enabled) return 0;
+        const base = 0.20 * (audioSettings.bgm / 100);
+        return ducked ? base * 0.43 : base;
+      };
       function applyVolume() {
         if (!audio) return;
         const goal = target();
@@ -9678,22 +9777,24 @@
         } catch (e) {}
         applyVolume();
       }
-      function syncButton() {
-        btnBgm.textContent = enabled ? "BGM ON" : "BGM OFF";
-        btnBgm.classList.toggle("active", !enabled);
-      }
       function setEnabled(v) {
         enabled = !!v;
-        try { localStorage.setItem("misty_bgm_enabled", enabled ? "1" : "0"); } catch (e) {}
-        syncButton();
         if (enabled) start();
         else if (audio) { try { audio.pause(); } catch (e) {} }
       }
-      syncButton();
       return {
         start,
         duck(v) { ducked = !!v; applyVolume(); },
         toggle() { setEnabled(!enabled); },
+        // Settings slider moved: apply immediately (no slow fade).
+        setLevel() {
+          if (audioSettings.bgm > 0 && !enabled) setEnabled(true);
+          if (audio) {
+            if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
+            audio.volume = target();
+          }
+          if (audioSettings.bgm > 0) start();
+        },
         get enabled() { return enabled; },
         get ducked() { return ducked; },
         get started() { return started; },
@@ -9701,22 +9802,55 @@
       };
     })();
     window.PinballBgm = bgm;
-    btnBgm.addEventListener("click", (e) => { e.stopPropagation(); bgm.toggle(); });
+    window.PinballAudioSettings = audioSettings;
     window.addEventListener("pointerdown", () => bgm.start(), { passive: true });
     window.addEventListener("keydown", () => bgm.start());
     function toggleMute() {
       game.sound.unlock();
       game.sound.setMuted(!game.sound.muted);
       if (!game.sound.muted) game.sound.vibrateTest();
-      btnMute.textContent = game.sound.muted ? "SFX OFF" : "SFX ON";
-      btnMute.classList.toggle("active", game.sound.muted);
     }
+
+    // Settings panel controls: live-apply + persist.
+    const setBgmVol = document.getElementById("setBgmVol");
+    const setSfxVol = document.getElementById("setSfxVol");
+    const setBgmVal = document.getElementById("setBgmVal");
+    const setSfxVal = document.getElementById("setSfxVal");
+    const btnVibrateToggle = document.getElementById("btnVibrateToggle");
+    function syncSettingsUI() {
+      setBgmVol.value = String(audioSettings.bgm);
+      setSfxVol.value = String(audioSettings.sfx);
+      setBgmVal.textContent = String(audioSettings.bgm);
+      setSfxVal.textContent = String(audioSettings.sfx);
+      btnVibrateToggle.textContent = audioSettings.vibrate ? "ON" : "OFF";
+      btnVibrateToggle.classList.toggle("off", !audioSettings.vibrate);
+    }
+    syncSettingsUI();
+    setBgmVol.addEventListener("input", () => {
+      audioSettings.set({ bgm: Number(setBgmVol.value) });
+      setBgmVal.textContent = setBgmVol.value;
+      bgm.setLevel(); // immediate
+    });
+    setSfxVol.addEventListener("input", () => {
+      audioSettings.set({ sfx: Number(setSfxVol.value) });
+      setSfxVal.textContent = setSfxVol.value;
+      game.sound.unlock();
+      game.sound.setMuted(false);
+      game.sound.setVolumeGain(audioSettings.sfx);
+    });
+    setSfxVol.addEventListener("change", () => { game.sound.testBlip(); }); // on release
+    btnVibrateToggle.addEventListener("click", (e) => {
+      e.stopPropagation();
+      audioSettings.set({ vibrate: !audioSettings.vibrate });
+      game.sound.setVibrateEnabled(audioSettings.vibrate);
+      syncSettingsUI();
+      if (audioSettings.vibrate) game.sound.vibrateTest();
+    });
     function toggleDebug() {
       // Keyboard D only; no visible DBG button (removed 2026-12-11).
       game.debugMode = !game.debugMode;
     }
 
-    btnMute.addEventListener("click", (e) => { e.stopPropagation(); toggleMute(); });
     btnReset.addEventListener("click", (e) => {
       e.stopPropagation();
       game.sound.unlock();
@@ -9771,6 +9905,7 @@
       // Strength steps: any swipe starts at 1, +1 notch per 4 dial units.
       const strength = v <= 0 ? 0 : Math.max(1, Math.min(25, Math.ceil(v / 4)));
       if (strength !== (game.cruun.strength || 0) && strength > 0 &&
+          game.sound.vibrateEnabled &&
           typeof navigator !== "undefined" && navigator.vibrate) {
         try { navigator.vibrate(18); } catch (e) { /* noop */ } // 4ms was imperceptible
       }
@@ -9937,6 +10072,10 @@
           break;
         case "KeyM":
           toggleMute();
+          break;
+        case "Escape":
+          if (settingsOpen) setSettings(false);
+          else if (guideOpen) setGuide(false);
           break;
         default:
           break;
@@ -10161,7 +10300,7 @@
     function frame(now) {
       const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
-      if (!guideOpen) game.update(dt);
+      if (!guideOpen && !settingsOpen) game.update(dt);
       const ctx = canvas.getContext("2d");
       ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
       game.render();

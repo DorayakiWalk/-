@@ -3822,8 +3822,11 @@
             if (!AudioCtx) return;
             this.ctx = new AudioCtx();
             this.masterGain = this.ctx.createGain();
-            this.masterGain.gain.value = this.muted ? 0 : 0.42;
-            this.masterGain.connect(this.ctx.destination);
+            this.masterGain.gain.value = this.muted ? 0 : 0.85;
+            const comp = this.ctx.createDynamicsCompressor();
+            comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 6;
+            comp.attack.value = 0.003; comp.release.value = 0.18;
+            this.masterGain.connect(comp); comp.connect(this.ctx.destination);
             this._createNoiseBuffer();
           }
           if (this.ctx.state === "suspended") {
@@ -3837,7 +3840,7 @@
       setMuted(m) {
         this.muted = m;
         if (this.masterGain && this.ctx) {
-          this.masterGain.gain.setTargetAtTime(m ? 0 : 0.42, this.ctx.currentTime, 0.02);
+          this.masterGain.gain.setTargetAtTime(m ? 0 : 0.85, this.ctx.currentTime, 0.02);
         }
       }
 
@@ -9539,7 +9542,7 @@
       let audio = null, ducked = false, started = false, fadeTimer = null;
       let enabled = true;
       try { enabled = localStorage.getItem("misty_bgm_enabled") !== "0"; } catch (e) {}
-      const target = () => enabled ? (ducked ? 0.14 : 0.35) : 0;
+      const target = () => enabled ? (ducked ? 0.08 : 0.20) : 0;
       function applyVolume() {
         if (!audio) return;
         const goal = target();
@@ -9928,7 +9931,8 @@
         if (loginBtn) loginBtn.style.display = "none";
         if (logoutBtn) logoutBtn.style.display = "";
       } else {
-        st.textContent = `ゲストプレイ中 ・ 無料あと${doraFreeLeft()}回` + (doraMsg ? ` ・ ${doraMsg}` : "");
+        const authMsg = (doraBridge && doraBridge.state && (doraBridge.state.loginError || doraBridge.state.loginStatus)) || doraMsg;
+        st.textContent = `ゲストプレイ中 ・ 無料あと${doraFreeLeft()}回` + (authMsg ? ` ・ ${authMsg}` : "");
         if (loginBtn) loginBtn.style.display = "";
         if (logoutBtn) logoutBtn.style.display = "none";
       }
@@ -9965,6 +9969,7 @@
         doraMsg = "無料分終了・ログインで続きが遊べます"; renderDoraBar();
         // Start tap must DO something visible: open the login flow.
         if (doraBridge && doraBridge.login) { try { doraBridge.login(); } catch (e) {} }
+        else { doraMsg = "認証を読み込み中…少し待って再タップ"; renderDoraBar(); }
         return false;
       },
       onJackpot(kind) {
@@ -10007,6 +10012,7 @@
       render: renderDoraBar
     };
     window.pinballDoraReady = function (bridge) { doraBridge = bridge; renderDoraBar(); };
+    window.pinballDoraLoginError = function (msg) { doraMsg = msg || "ログインに失敗しました"; renderDoraBar(); };
     window.pinballDoraChanged = function () { renderDoraBar(); };
     window.pinballDoraSignedIn = async function () {
       if (!doraBridge) return;
@@ -10034,6 +10040,7 @@
     document.getElementById("btn-dora-login").addEventListener("click", (e) => {
       e.stopPropagation();
       if (doraBridge && doraBridge.login) doraBridge.login();
+      else { doraMsg = "認証を読み込み中…少し待って再タップ"; renderDoraBar(); }
     });
     document.getElementById("btn-dora-logout").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -10059,7 +10066,7 @@
 
     <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-import { getAuth, signInWithPopup, signOut, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getAuth, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
 import { getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, onSnapshot, increment } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -10075,7 +10082,7 @@ const firebaseConfig = {
 const DORA_APP_ID = 'streamer-card-game';
 
 const bridge = {
-    state: { user: null, name: '', coins: 0, synced: false },
+    state: { user: null, name: '', coins: 0, synced: false, loginStatus: '', loginError: '' },
     login, logout, addCoins, saveArchive, loadArchive, publishRanking
 };
 
@@ -10115,12 +10122,46 @@ function subscribeAccount(user) {
     }, () => {});
 }
 
+let loginPending = false;
+function loginFail(msg) {
+    bridge.state.loginStatus = '';
+    bridge.state.loginError = msg;
+    notify();
+    if (typeof window.pinballDoraLoginError === 'function') window.pinballDoraLoginError(msg);
+}
 async function login() {
-    if (!auth) return;
+    if (loginPending) return;
+    if (!auth) { loginFail('認証を初期化できませんでした。再読み込みしてね'); return; }
+    loginPending = true;
+    bridge.state.loginError = '';
+    bridge.state.loginStatus = '認証画面を開いています…';
+    notify();
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const ua = navigator.userAgent || '';
+    // Portal方式: in-app browsers (LINE/X/Instagram/Facebook/WebView) block
+    // popups, so go straight to redirect there.
+    const inApp = /LINE|Twitter|Instagram|FBAV|FBAN|; wv\)/i.test(ua);
     try {
-        const provider = new GoogleAuthProvider();
+        if (inApp) { await signInWithRedirect(auth, provider); return; }
         await signInWithPopup(auth, provider);
-    } catch (e) { console.warn('login failed', e); }
+        bridge.state.loginStatus = '';
+        notify();
+    } catch (e) {
+        const code = (e && e.code) || '';
+        console.warn('login failed', e);
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+            loginFail('認証がキャンセルされました。もう一度タップしてね');
+        } else if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') {
+            // Popup never appeared: fall back to full-page redirect.
+            bridge.state.loginStatus = '認証画面へ移動します…';
+            notify();
+            try { await signInWithRedirect(auth, provider); return; }
+            catch (e2) { loginFail('ログインに失敗しました（' + ((e2 && e2.code) || '不明') + '）'); }
+        } else {
+            loginFail('ログインに失敗しました（' + (code || '不明') + '）');
+        }
+    } finally { loginPending = false; }
 }
 
 async function logout() {
@@ -10160,9 +10201,13 @@ async function publishRanking(payload) {
 }
 
 if (auth) {
+    getRedirectResult(auth).catch((e) => {
+        console.warn('redirect login failed', e);
+        loginFail('ログインに失敗しました（' + ((e && e.code) || '不明') + '）');
+    });
     onAuthStateChanged(auth, (user) => {
         bridge.state.user = user || null;
-        if (user) {
+        if (user) { bridge.state.loginStatus = ''; bridge.state.loginError = '';
             if (user.displayName) bridge.state.name = user.displayName;
             subscribeAccount(user);
         } else {

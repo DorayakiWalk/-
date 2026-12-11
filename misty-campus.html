@@ -204,6 +204,13 @@
     #cruun3d-overlay .pachi-lamps i:nth-child(2){background:var(--accent-gold);box-shadow:0 0 10px rgba(246,196,83,.8);animation-delay:.3s}
     #cruun3d-overlay .pachi-lamps i:nth-child(3){background:var(--accent-cyan);box-shadow:0 0 10px rgba(56,228,255,.8);animation-delay:.6s}
     @keyframes pachiBlink{from{opacity:.45}to{opacity:1}}
+    /* Horror atmosphere around the cruun: 2D canvases sandwiching the
+       transparent 3D canvas (bg z1 < GL z2 < fg mist), all below the
+       sign/counter (z3) and handle/remaining (z65/66). Never interactive. */
+    #cruun-horror-bg,#cruun-horror-fg{position:absolute;inset:0;width:100%;height:100%;
+      pointer-events:none;display:block}
+    #cruun-horror-bg{z-index:1}
+    #cruun-horror-fg{z-index:2}
     #cruun3d-gl{position:absolute;inset:0;z-index:2;overflow:hidden;pointer-events:auto;touch-action:none;cursor:grab}
     #cruun3d-gl:active{cursor:grabbing}
     #cruun3d-gl canvas{display:block}
@@ -302,7 +309,7 @@
       100%{transform:translate(40px,5px) rotate(15deg);opacity:0}}
     #cruun-handle-wrap.done #dial-container{opacity:.5;filter:saturate(.4)}
     /* DORA-PASS bar: title / game-over only, above the panel */
-    #dora-bar{position:absolute;top:44px;left:50%;transform:translateX(-50%);z-index:30;
+    #dora-bar{position:absolute;top:44px;left:50%;transform:translateX(-50%);z-index:30;pointer-events:none;
       display:none;align-items:center;gap:8px;max-width:94%;white-space:nowrap;
       background:linear-gradient(180deg,rgba(16,24,48,.92),rgba(8,11,22,.94));
       border:1px solid rgba(255,215,110,.35);border-radius:999px;padding:5px 8px 5px 14px;
@@ -311,7 +318,7 @@
     #dora-bar.show{display:flex}
     #dora-status{overflow:hidden;text-overflow:ellipsis}
     #dora-status b{color:var(--accent-gold)}
-    .dora-btn{appearance:none;border:1px solid rgba(94,240,230,.55);cursor:pointer;
+    .dora-btn{pointer-events:auto;appearance:none;border:1px solid rgba(94,240,230,.55);cursor:pointer;
       background:linear-gradient(180deg,rgba(20,60,66,.9),rgba(10,32,40,.94));color:#bdf3ff;
       font-size:11px;font-weight:800;letter-spacing:.04em;padding:5px 11px;border-radius:999px}
     .dora-btn:active{transform:translateY(1px) scale(.97)}
@@ -350,7 +357,9 @@
         <div class="pachi-lamps"><i></i><i></i><i></i></div>
         <div class="pachi-sign"><div class="numa">三段クルーン</div></div>
         <div class="pachi-counter" id="cruun3d-counter">ストック <b>-</b>球<br>総取り <b>-</b>点</div>
+        <canvas id="cruun-horror-bg" aria-hidden="true"></canvas>
         <div id="cruun3d-gl"></div>
+        <canvas id="cruun-horror-fg" aria-hidden="true"></canvas>
         <div id="cruun3d-result"></div>
         <div class="pachi-bottom">
           <div class="tulip"><div class="wings">🪽</div>羽根</div>
@@ -1547,6 +1556,8 @@
         });
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.setSize(cw, ch);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.22;
         renderer.outputEncoding = THREE.sRGBEncoding;
@@ -1560,12 +1571,25 @@
         }
 
         // ライティング設定
-        const hemiLight = new THREE.HemisphereLight(0xdbe8ff, 0x1a1333, 0.85);
+        const hemiLight = new THREE.HemisphereLight(0xdbe8ff, 0x14102a, 0.62);
         scene.add(hemiLight);
 
         const dirLight1 = new THREE.DirectionalLight(0xfff4dd, 1.35);
         dirLight1.position.set(22, 36, 24);
+        // Key light casts soft shadows: dishes shade the tiers/frame below,
+        // balls drop contact shadows onto the glass dishes.
+        dirLight1.castShadow = true;
+        dirLight1.shadow.mapSize.set(1024, 1024);
+        dirLight1.shadow.camera.left = -19;
+        dirLight1.shadow.camera.right = 19;
+        dirLight1.shadow.camera.top = 22;
+        dirLight1.shadow.camera.bottom = -22;
+        dirLight1.shadow.camera.near = 8;
+        dirLight1.shadow.camera.far = 95;
+        dirLight1.shadow.bias = -0.0006;
+        dirLight1.shadow.normalBias = 0.03;
         scene.add(dirLight1);
+        scene.add(dirLight1.target);
 
         const dirLight2 = new THREE.DirectionalLight(0x66ccff, 0.75);
         dirLight2.position.set(-24, 18, -20);
@@ -1673,6 +1697,30 @@
         buildJackpotTray();
         buildMachineFrame();
 
+        // Soft AO contact discs under each dish (depth cue over the tier below).
+        for (let t2 = 0; t2 < TIER_CONFIGS.length; t2++) {
+          const tier2 = TIER_CONFIGS[t2];
+          const aoGeo = new THREE.CircleGeometry(tier2.outerR * 1.04, 48);
+          aoGeo.rotateX(-Math.PI * 0.5);
+          const aoMat = new THREE.MeshBasicMaterial({
+            color: 0x000000, transparent: true, opacity: 0.30, depthWrite: false
+          });
+          const ao = new THREE.Mesh(aoGeo, aoMat);
+          ao.position.y = tier2.yBase - 1.15;
+          ao.renderOrder = 1;
+          machineGroup.add(ao);
+        }
+        // Shadow flags: opaque parts cast+receive; glass/transparent and
+        // emissive-basic parts neither cast nor receive (keeps glass clean).
+        machineGroup.traverse((obj) => {
+          if (!obj.isMesh) return;
+          const m = obj.material;
+          const isBasic = m && m.type === 'MeshBasicMaterial';
+          const isGlass = m && m.transparent && m.opacity < 0.72;
+          obj.castShadow = !isBasic && !isGlass;
+          obj.receiveShadow = !isBasic && !isGlass;
+        });
+
         // 初期傾き適用
         applyMachineTilt();
         updateCameraTransform(1.0);
@@ -1698,6 +1746,15 @@
             if (obj.material) obj.material.dispose();
           });
           vis.holesGroup = buildHoleDecorations(tier, params.winHoleRadius);
+          vis.holesGroup.traverse((obj) => {
+            if (!obj.isMesh) return;
+            const m = obj.material;
+            const isGlass = m && m.transparent && m.opacity < 0.72;
+            obj.castShadow = !isGlass;
+            obj.receiveShadow = !isGlass;
+          });
+          vis.innerMesh.castShadow = true;
+          vis.innerMesh.receiveShadow = true;
           vis.dishGroup.add(vis.holesGroup);
         }
       }
@@ -1844,6 +1901,7 @@
         }
 
         const mesh = new THREE.Mesh(ballGeo, ballMatNormal);
+        mesh.castShadow = true;
         mesh.position.set(x, y, z);
         machineGroup.add(mesh);
 
@@ -2752,6 +2810,389 @@
 
   </script>
   <script>
+  /* ===== Cruun horror atmosphere =====
+     2D canvases sandwiching the transparent 3D cruun canvas:
+     bg = moonlit university/clock-tower silhouettes, drifting ghosts,
+          bat flocks, fog banks (behind the dishes);
+     fg = low mist wisps + vignette only (alpha kept tiny over the
+          dishes so balls/handle/remaining count stay readable).
+     Driven from _updateCruun(dt) - no own rAF loop. Static scenery is
+     pre-rendered on resize; per-frame work is ~30 sprite blits. */
+  window.CruunHorrorFX = (function () {
+    'use strict';
+    var bg = null, fg = null, bctx = null, fctx = null;
+    var W = 0, H = 0, dpr = 1, running = false, t = 0;
+    var staticCv = null, puffCv = null, windows = [];
+    var ghosts = [], fogs = [], bats = [], batTimer = 2.5, batDir = 1;
+    // Foreground crossers: occasionally pass IN FRONT of the dishes.
+    var fgBats = [], fgGhosts = [], fgBatTimer = 5, fgGhostTimer = 7.5, fgDir = 1;
+    var fgBatSeen = 0, fgGhostSeen = 0;
+    var reduced = false;
+    try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+
+    function mkCanvas(w, h) {
+      var c = document.createElement('canvas'); c.width = Math.max(2, w); c.height = Math.max(2, h); return c;
+    }
+    function makePuff() {
+      puffCv = mkCanvas(256, 128);
+      var g = puffCv.getContext('2d');
+      var blobs = [[128,70,110],[80,78,70],[178,76,76],[108,56,62],[152,54,58]];
+      for (var i = 0; i < blobs.length; i++) {
+        var b = blobs[i];
+        var rg = g.createRadialGradient(b[0], b[1], 0, b[0], b[1], b[2]);
+        rg.addColorStop(0, 'rgba(196,214,238,0.55)');
+        rg.addColorStop(0.55, 'rgba(160,180,220,0.22)');
+        rg.addColorStop(1, 'rgba(150,170,215,0)');
+        g.fillStyle = rg;
+        g.save(); g.translate(b[0], b[1]); g.scale(1, 0.45); g.translate(-b[0], -b[1]);
+        g.beginPath(); g.arc(b[0], b[1], b[2], 0, 6.2832); g.fill(); g.restore();
+      }
+    }
+    function building(g, x, baseY, w, h, spire) {
+      g.beginPath();
+      g.moveTo(x, baseY); g.lineTo(x, baseY - h);
+      g.lineTo(x + w * 0.5, baseY - h - w * 0.34); g.lineTo(x + w, baseY - h);
+      g.lineTo(x + w, baseY); g.closePath(); g.fill();
+      if (spire) {
+        var cx = x + w * 0.5, top = baseY - h - w * 0.34;
+        g.beginPath();
+        g.moveTo(cx - w * 0.13, top + 2); g.lineTo(cx, top - h * 0.42); g.lineTo(cx + w * 0.13, top + 2);
+        g.closePath(); g.fill();
+        g.fillRect(cx - 1, top - h * 0.42 - 12, 2, 12);
+      }
+    }
+    function deadTree(g, x, baseY, h, dir) {
+      g.strokeStyle = 'rgba(6,7,18,0.95)'; g.lineCap = 'round';
+      function branch(x0, y0, ang, len, wid, depth) {
+        if (depth <= 0 || len < 4) return;
+        var x1 = x0 + Math.cos(ang) * len, y1 = y0 + Math.sin(ang) * len;
+        g.lineWidth = wid; g.beginPath(); g.moveTo(x0, y0);
+        g.quadraticCurveTo(x0 + Math.cos(ang + 0.25 * dir) * len * 0.55,
+                           y0 + Math.sin(ang + 0.25 * dir) * len * 0.55, x1, y1); g.stroke();
+        branch(x1, y1, ang - 0.38 * dir, len * 0.72, wid * 0.62, depth - 1);
+        branch(x1, y1, ang + 0.30 * dir, len * 0.66, wid * 0.58, depth - 1);
+      }
+      branch(x, baseY, -Math.PI / 2 + 0.12 * dir, h * 0.52, Math.max(3, h * 0.045), 5);
+    }
+    function renderStatic() {
+      staticCv = mkCanvas(Math.round(W * dpr), Math.round(H * dpr));
+      var g = staticCv.getContext('2d');
+      g.scale(dpr, dpr);
+      windows = [];
+      // Night sky, deeper purple-black than the overlay gradient.
+      var sky = g.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, 'rgba(10,8,30,0.92)');
+      sky.addColorStop(0.45, 'rgba(16,14,42,0.78)');
+      sky.addColorStop(0.8, 'rgba(10,10,28,0.88)');
+      sky.addColorStop(1, 'rgba(4,4,14,0.96)');
+      g.fillStyle = sky; g.fillRect(0, 0, W, H);
+      // Cold moonlight wash from upper left.
+      var wash = g.createRadialGradient(W * 0.16, H * 0.12, 0, W * 0.16, H * 0.12, Math.max(W, H) * 0.75);
+      wash.addColorStop(0, 'rgba(150,180,235,0.20)');
+      wash.addColorStop(0.5, 'rgba(110,130,200,0.07)');
+      wash.addColorStop(1, 'rgba(100,120,190,0)');
+      g.fillStyle = wash; g.fillRect(0, 0, W, H);
+      // Stars (deterministic scatter, upper 60%).
+      var seed = 1234567;
+      function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+      for (var i = 0; i < 110; i++) {
+        var sx = rnd() * W, sy = rnd() * H * 0.6, sr = 0.5 + rnd() * 1.2;
+        g.fillStyle = 'rgba(210,225,255,' + (0.25 + rnd() * 0.6).toFixed(2) + ')';
+        g.beginPath(); g.arc(sx, sy, sr, 0, 6.2832); g.fill();
+      }
+      // Crescent moon, upper left (clear of sign centre / counter right).
+      var mx = W * 0.155, my = H * 0.115, mr = Math.min(W, H) * 0.072;
+      var halo = g.createRadialGradient(mx, my, mr * 0.4, mx, my, mr * 3.4);
+      halo.addColorStop(0, 'rgba(200,218,250,0.34)');
+      halo.addColorStop(1, 'rgba(200,218,250,0)');
+      g.fillStyle = halo; g.beginPath(); g.arc(mx, my, mr * 3.4, 0, 6.2832); g.fill();
+      g.fillStyle = '#e8eefc'; g.beginPath(); g.arc(mx, my, mr, 0, 6.2832); g.fill();
+      g.fillStyle = 'rgba(14,13,38,0.96)';
+      g.beginPath(); g.arc(mx + mr * 0.48, my - mr * 0.22, mr * 0.86, 0, 6.2832); g.fill();
+      // Far skyline: faint university roofs across the back.
+      g.fillStyle = 'rgba(18,17,44,0.85)';
+      building(g, -W * 0.06, H * 0.99, W * 0.34, H * 0.30, false);
+      building(g, W * 0.70, H * 0.99, W * 0.38, H * 0.34, false);
+      building(g, W * 0.24, H * 1.0, W * 0.20, H * 0.16, false);
+      building(g, W * 0.58, H * 1.0, W * 0.18, H * 0.14, false);
+      // Near silhouettes hugging the edges so the dishes stay centre-clear.
+      g.fillStyle = 'rgba(7,7,20,0.96)';
+      building(g, -W * 0.10, H * 1.01, W * 0.30, H * 0.44, true);          // left hall + spire
+      // Clock tower, right edge.
+      var tw = W * 0.17, tx = W * 0.90, tBase = H * 1.01, tH = H * 0.58;
+      g.fillRect(tx, tBase - tH, tw, tH);
+      g.beginPath();
+      g.moveTo(tx - tw * 0.12, tBase - tH); g.lineTo(tx + tw * 0.5, tBase - tH - H * 0.11);
+      g.lineTo(tx + tw * 1.12, tBase - tH); g.closePath(); g.fill();
+      g.fillRect(tx + tw * 0.5 - 1, tBase - tH - H * 0.11 - 14, 2, 14);
+      // Clock face: pale disc, hands stopped just before midnight.
+      var ccx = tx + tw * 0.5, ccy = tBase - tH + H * 0.075, cr = tw * 0.34;
+      g.fillStyle = 'rgba(216,224,244,0.88)';
+      g.beginPath(); g.arc(ccx, ccy, cr, 0, 6.2832); g.fill();
+      g.strokeStyle = 'rgba(20,18,44,0.9)'; g.lineWidth = 2;
+      g.beginPath(); g.arc(ccx, ccy, cr, 0, 6.2832); g.stroke();
+      g.lineCap = 'round';
+      g.lineWidth = Math.max(2, cr * 0.14);
+      g.beginPath(); g.moveTo(ccx, ccy); g.lineTo(ccx + cr * 0.18, ccy - cr * 0.62); g.stroke();
+      g.lineWidth = Math.max(1.5, cr * 0.10);
+      g.beginPath(); g.moveTo(ccx, ccy); g.lineTo(ccx - cr * 0.10, ccy - cr * 0.86); g.stroke();
+      // Lit windows on the edge buildings (flickered dynamically).
+      var spots = [[0.045,0.66],[0.085,0.74],[0.03,0.80],[0.11,0.86],[0.06,0.90],
+                   [0.935,0.62],[0.965,0.72],[0.93,0.82],[0.97,0.88],[0.945,0.94]];
+      for (var j = 0; j < spots.length; j++) {
+        windows.push({ x: W * spots[j][0], y: H * spots[j][1],
+                       w: Math.max(4, W * 0.016), h: Math.max(7, H * 0.018),
+                       ph: j * 1.7, warm: j % 3 !== 2 });
+      }
+      // Dead trees in the bottom corners + low iron fence along the base.
+      deadTree(g, W * 0.035, H * 1.005, H * 0.30, 1);
+      deadTree(g, W * 0.975, H * 1.005, H * 0.26, -1);
+      g.fillStyle = 'rgba(5,5,16,0.92)';
+      var fy = H * 0.972;
+      g.fillRect(0, fy, W, 2.5);
+      for (var fx = W * 0.02; fx < W; fx += W * 0.045) {
+        g.fillRect(fx, fy - H * 0.022, 2, H * 0.05);
+        g.beginPath();
+        g.moveTo(fx - 2.5, fy - H * 0.022); g.lineTo(fx + 1, fy - H * 0.034); g.lineTo(fx + 4.5, fy - H * 0.022);
+        g.closePath(); g.fill();
+      }
+    }
+    function seedActors() {
+      ghosts = [
+        { lane: 0.10, y: 0.34, s: 1.0, ph: 0.0, sp: 0.55 },
+        { lane: 0.885, y: 0.46, s: 0.8, ph: 2.1, sp: 0.42 },
+        { lane: 0.135, y: 0.68, s: 0.62, ph: 4.0, sp: 0.7 }
+      ];
+      fogs = [];
+      for (var i = 0; i < 12; i++) {
+        fogs.push({ x: (i * 0.173) % 1.2 - 0.1, y: 0.30 + (i % 5) * 0.155,
+                    w: 0.55 + (i % 4) * 0.16, v: (i % 2 ? -1 : 1) * (0.006 + (i % 3) * 0.003),
+                    a: 0.10 + (i % 3) * 0.045, ph: i * 1.31 });
+      }
+      bats = []; batTimer = 2.2;
+      fgBats = []; fgGhosts = []; fgBatTimer = 5; fgGhostTimer = 7.5;
+    }
+    function resize() {
+      if (!bg) return;
+      var ov = document.getElementById('cruun3d-overlay');
+      var r = (ov && ov.getBoundingClientRect) ? ov.getBoundingClientRect() : null;
+      W = Math.max(2, (r && r.width) || window.innerWidth || 360);
+      H = Math.max(2, (r && r.height) || window.innerHeight || 640);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      bg.width = Math.round(W * dpr); bg.height = Math.round(H * dpr);
+      fg.width = Math.round(W * dpr); fg.height = Math.round(H * dpr);
+      renderStatic();
+    }
+    function drawGhost(g, x, y, s, alpha, sway) {
+      var w = Math.min(W, H) * 0.105 * s, h = w * 1.45;
+      g.save(); g.translate(x, y); g.rotate(sway * 0.05);
+      var body = g.createLinearGradient(0, -h * 0.5, 0, h * 0.55);
+      body.addColorStop(0, 'rgba(226,238,255,' + (alpha).toFixed(3) + ')');
+      body.addColorStop(0.65, 'rgba(178,200,238,' + (alpha * 0.55).toFixed(3) + ')');
+      body.addColorStop(1, 'rgba(160,185,230,0)');
+      g.fillStyle = body;
+      g.beginPath();
+      g.moveTo(-w * 0.5, h * 0.42);
+      g.bezierCurveTo(-w * 0.56, -h * 0.18, -w * 0.34, -h * 0.52, 0, -h * 0.52);
+      g.bezierCurveTo(w * 0.34, -h * 0.52, w * 0.56, -h * 0.18, w * 0.5, h * 0.42);
+      // Wavy tattered hem.
+      var hem = 5;
+      for (var i = 1; i <= hem; i++) {
+        var hx = w * 0.5 - (i / hem) * w;
+        var hy = h * (0.42 + ((i % 2) ? 0.10 : -0.02) + Math.sin(t * 3 + i * 1.4 + sway * 4) * 0.02);
+        g.quadraticCurveTo(hx + w / hem * 0.5, h * 0.52, hx, hy);
+      }
+      g.closePath(); g.fill();
+      // Hollow eyes + small wailing mouth.
+      g.fillStyle = 'rgba(10,12,34,' + Math.min(0.85, alpha * 1.9).toFixed(3) + ')';
+      g.beginPath(); g.ellipse(-w * 0.17, -h * 0.20, w * 0.075, h * 0.085, 0, 0, 6.2832); g.fill();
+      g.beginPath(); g.ellipse(w * 0.17, -h * 0.20, w * 0.075, h * 0.085, 0, 0, 6.2832); g.fill();
+      g.beginPath(); g.ellipse(0, -h * 0.015, w * 0.085, h * 0.075, 0, 0, 6.2832); g.fill();
+      g.restore();
+    }
+    function drawBat(g, b) {
+      var flap = Math.sin(t * 16 + b.ph) * 0.55;
+      var w = b.s, dir = b.vx >= 0 ? 1 : -1;
+      g.save(); g.translate(b.x * W, b.y * H); g.scale(dir, 1);
+      g.fillStyle = 'rgba(8,8,22,' + (b.alpha != null ? b.alpha : 0.88).toFixed(2) + ')';
+      for (var side = -1; side <= 1; side += 2) {
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.quadraticCurveTo(side * w * 0.55, -w * (0.34 + flap * 0.4), side * w, -w * (0.05 + flap * 0.55));
+        g.quadraticCurveTo(side * w * 0.72, w * 0.10, side * w * 0.52, w * 0.02);
+        g.quadraticCurveTo(side * w * 0.34, w * 0.16, side * w * 0.16, w * 0.06);
+        g.quadraticCurveTo(side * w * 0.05, w * 0.12, 0, w * 0.05);
+        g.closePath(); g.fill();
+      }
+      g.beginPath(); g.ellipse(0, 0, w * 0.14, w * 0.20, 0, 0, 6.2832); g.fill();
+      g.beginPath();
+      g.moveTo(-w * 0.11, -w * 0.14); g.lineTo(-w * 0.16, -w * 0.34); g.lineTo(-w * 0.02, -w * 0.20);
+      g.moveTo(w * 0.11, -w * 0.14); g.lineTo(w * 0.16, -w * 0.34); g.lineTo(w * 0.02, -w * 0.20);
+      g.closePath(); g.fill();
+      g.restore();
+    }
+    function draw(dt) {
+      if (!bctx || !fctx || !staticCv) return;
+      bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bctx.clearRect(0, 0, W, H);
+      bctx.drawImage(staticCv, 0, 0, W, H);
+      // Flickering windows.
+      for (var i = 0; i < windows.length; i++) {
+        var wn = windows[i];
+        var fl = 0.55 + 0.45 * Math.sin(t * 2.3 + wn.ph) * Math.sin(t * 7.1 + wn.ph * 2.0);
+        bctx.fillStyle = wn.warm ? 'rgba(255,190,90,' + (0.28 + fl * 0.5).toFixed(3) + ')'
+                                 : 'rgba(140,220,255,' + (0.22 + fl * 0.42).toFixed(3) + ')';
+        bctx.fillRect(wn.x, wn.y, wn.w, wn.h);
+      }
+      // Fog banks behind the dishes.
+      for (var j = 0; j < fogs.length; j++) {
+        var f = fogs[j];
+        if (!reduced) { f.x += f.v * dt; if (f.x > 1.25) f.x = -0.45; if (f.x < -0.5) f.x = 1.2; }
+        var fw = W * f.w, fh = fw * 0.34;
+        bctx.globalAlpha = f.a * (0.8 + 0.2 * Math.sin(t * 0.5 + f.ph));
+        bctx.drawImage(puffCv, f.x * W, f.y * H + Math.sin(t * 0.4 + f.ph) * H * 0.008, fw, fh);
+      }
+      bctx.globalAlpha = 1;
+      // Ghosts drifting along the side lanes (never over the dishes).
+      for (var k = 0; k < ghosts.length; k++) {
+        var gh = ghosts[k];
+        var gx = (gh.lane + Math.sin(t * gh.sp + gh.ph) * 0.018) * W;
+        var gy = (gh.y + Math.sin(t * gh.sp * 0.8 + gh.ph * 1.7) * 0.035) * H;
+        var ga = 0.34 + 0.16 * Math.sin(t * 0.7 + gh.ph * 2.3);
+        drawGhost(bctx, gx, gy, gh.s, Math.max(0.14, ga), Math.sin(t * gh.sp + gh.ph));
+      }
+      // Bat flocks crossing the upper sky.
+      if (!reduced) {
+        batTimer -= dt;
+        if (batTimer <= 0 && bats.length === 0) {
+          batDir = -batDir;
+          var n = 5 + Math.floor(Math.random() * 3);
+          for (var m = 0; m < n; m++) {
+            bats.push({ x: batDir > 0 ? -0.06 - m * 0.045 : 1.06 + m * 0.045,
+                        y: 0.10 + Math.random() * 0.16 + m * 0.012,
+                        vx: batDir * (0.16 + Math.random() * 0.07),
+                        s: Math.min(W, H) * (0.030 + Math.random() * 0.020),
+                        ph: Math.random() * 6.28 });
+          }
+          batTimer = 8 + Math.random() * 6;
+        }
+        for (var q = bats.length - 1; q >= 0; q--) {
+          var b = bats[q];
+          b.x += b.vx * dt;
+          b.y += Math.sin(t * 3.1 + b.ph) * 0.012 * dt * 8;
+          if (b.x < -0.25 || b.x > 1.25) { bats.splice(q, 1); continue; }
+          drawBat(bctx, b);
+        }
+      }
+      // Foreground: vignette + low mist only, dishes stay readable.
+      fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fctx.clearRect(0, 0, W, H);
+      var vg = fctx.createRadialGradient(W * 0.5, H * 0.46, Math.min(W, H) * 0.42,
+                                         W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+      vg.addColorStop(0, 'rgba(2,2,10,0)');
+      vg.addColorStop(0.72, 'rgba(2,2,10,0.10)');
+      vg.addColorStop(1, 'rgba(1,1,8,0.52)');
+      fctx.fillStyle = vg; fctx.fillRect(0, 0, W, H);
+      for (var r2 = 0; r2 < 4; r2++) {
+        var mx2 = ((t * 0.008 * (r2 % 2 ? -1 : 1) + r2 * 0.31) % 1.3 + 1.3) % 1.3 - 0.15;
+        fctx.globalAlpha = 0.10 + r2 * 0.012;
+        fctx.drawImage(puffCv, mx2 * W, H * (0.80 + r2 * 0.045), W * 0.85, W * 0.30);
+      }
+      fctx.globalAlpha = 1;
+      // Foreground crossers in front of the dishes (occasional, translucent,
+      // mid-height only so handle / remaining count at the bottom stay clear).
+      if (!reduced) {
+        fgBatTimer -= dt;
+        if (fgBatTimer <= 0 && fgBats.length === 0) {
+          fgDir = -fgDir;
+          // Deterministic variation (no Math.random: keeps game RNG untouched).
+          var fseed = fgBatSeen * 0.618 + fgGhostSeen * 1.37;
+          var fn = 3 + Math.floor(((fseed * 7) % 1) * 3);
+          for (var fm = 0; fm < fn; fm++) {
+            var fr = ((fseed + fm * 0.381966) % 1 + 1) % 1;
+            fgBats.push({ x: fgDir > 0 ? -0.08 - fm * 0.07 : 1.08 + fm * 0.07,
+                          y: 0.26 + fr * 0.30 + fm * 0.02,
+                          vx: fgDir * (0.22 + fr * 0.08),
+                          s: Math.min(W, H) * (0.055 + fr * 0.030),
+                          alpha: 0.42 + fr * 0.18,
+                          ph: fr * 6.28 });
+          }
+          fgBatSeen += fn;
+          fgBatTimer = 9 + ((fseed * 3) % 1) * 7;
+        }
+        for (var fq = fgBats.length - 1; fq >= 0; fq--) {
+          var fb = fgBats[fq];
+          fb.x += fb.vx * dt;
+          fb.y += Math.sin(t * 3.4 + fb.ph) * 0.016 * dt * 8;
+          if (fb.x < -0.3 || fb.x > 1.3) { fgBats.splice(fq, 1); continue; }
+          drawBat(fctx, fb);
+        }
+        fgGhostTimer -= dt;
+        if (fgGhostTimer <= 0 && fgGhosts.length === 0) {
+          fgDir = -fgDir;
+          var gr = ((fgGhostSeen * 0.754877 + fgBatSeen * 0.318) % 1 + 1) % 1;
+          fgGhosts.push({ x: fgDir > 0 ? -0.14 : 1.14,
+                          y: 0.30 + gr * 0.28,
+                          vx: fgDir * (0.055 + gr * 0.025),
+                          s: 1.5 + gr * 0.6,
+                          ph: gr * 6.28 });
+          fgGhostSeen += 1;
+          fgGhostTimer = 11 + gr * 8;
+        }
+        for (var gq = fgGhosts.length - 1; gq >= 0; gq--) {
+          var fg2 = fgGhosts[gq];
+          fg2.x += fg2.vx * dt;
+          if (fg2.x < -0.32 || fg2.x > 1.32) { fgGhosts.splice(gq, 1); continue; }
+          // Fade in/out near the edges; peak alpha stays translucent.
+          var edge = Math.min(1, Math.min(fg2.x + 0.14, 1.14 - fg2.x) / 0.22);
+          var ga2 = 0.30 * Math.max(0, edge) * (0.8 + 0.2 * Math.sin(t * 0.9 + fg2.ph));
+          var gy2 = (fg2.y + Math.sin(t * 0.8 + fg2.ph) * 0.025) * H;
+          drawGhost(fctx, fg2.x * W, gy2, fg2.s, Math.max(0.02, ga2),
+                    Math.sin(t * 0.7 + fg2.ph) + (fg2.vx > 0 ? 0.5 : -0.5));
+        }
+      }
+    }
+    function ensure() {
+      if (bg) return true;
+      bg = document.getElementById('cruun-horror-bg');
+      fg = document.getElementById('cruun-horror-fg');
+      if (!bg || !fg || !bg.getContext) { bg = fg = null; return false; }
+      bctx = bg.getContext('2d'); fctx = fg.getContext('2d');
+      if (!puffCv) makePuff();
+      seedActors();
+      return true;
+    }
+    return {
+      start: function () {
+        if (!ensure()) return false;
+        resize(); running = true; draw(0);
+        return true;
+      },
+      stop: function () {
+        running = false; bats = []; fgBats = []; fgGhosts = [];
+        if (bctx) { bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.clearRect(0, 0, bg.width, bg.height); }
+        if (fctx) { fctx.setTransform(1, 0, 0, 1, 0, 0); fctx.clearRect(0, 0, fg.width, fg.height); }
+      },
+      update: function (dt) {
+        if (!running) return;
+        var ov = document.getElementById('cruun3d-overlay');
+        if (ov && ov.classList && !ov.classList.contains('open')) { this.stop(); return; }
+        t += Math.min(dt || 0, 0.05);
+        // Re-fit if the viewport changed mid-bonus (rotation etc.).
+        var r = ov && ov.getBoundingClientRect ? ov.getBoundingClientRect() : null;
+        if (r && (Math.abs(r.width - W) > 2 || Math.abs(r.height - H) > 2)) resize();
+        draw(Math.min(dt || 0, 0.05));
+      },
+      state: function () {
+        return { running: running, ghosts: ghosts.length, bats: bats.length,
+                 fgBats: fgBats.length, fgGhosts: fgGhosts.length,
+                 fgBatSeen: fgBatSeen, fgGhostSeen: fgGhostSeen,
+                 fogs: fogs.length, windows: windows.length, w: W, h: H };
+      }
+    };
+  })();
+  </script>
+  <script>
   (() => {
     "use strict";
 
@@ -3549,6 +3990,16 @@
         this._noise(0.10, 320, 0.10, 0, 0.8);
       }
 
+      // Clock-tower EXIT opening: deep boom + rising chime arpeggio.
+      exitOpen() {
+        this._thud(46, 0.55, 0.65);
+        this._noise(0.8, 180, 0.30, 0, 0.8);
+        [392.0, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          this._tone(f, f * 1.005, 0.9, "sine", 0.20, 0.08 + i * 0.09);
+          this._tone(f * 2, f * 2, 0.5, "triangle", 0.06, 0.08 + i * 0.09);
+        });
+      }
+
       templeCrumbleMultiball() {
         // Dramatic crumble quake + arcane fanfare
         this._noise(0.95, 190, 0.38, 0, 0.7);
@@ -3696,6 +4147,7 @@
         this.bannerTimer = 0;
         this.time = 0;
         this.clockTollAt = -10; // last bell-toll time (visual pulse)
+        this.exitOpenAt = -10; // when clock-tower EXIT opened (gate/beam anim)
 
         // Physics accumulator & debug telemetry
         this.accumulator = 0;
@@ -3827,6 +4279,7 @@
         this.lowerLit = false;
         this.upperQueued = false;
         this.upperExitOpen = false;
+        this.exitOpenAt = -10;
         for (const sn of this.lowerTable.sensors) if (sn.group === "archive") sn.lit = false;
         this._setStage("lower");
         ball.onRamp = false;
@@ -5306,7 +5759,10 @@
             ov.classList.add("open");
             const res = document.getElementById("cruun3d-result");
             if (res) res.style.display = "none";
-            if (window.Cruun3D.start(stock)) c.mode = "3d";
+            if (window.Cruun3D.start(stock)) {
+              c.mode = "3d";
+              try { if (window.CruunHorrorFX) window.CruunHorrorFX.start(); } catch (e) {}
+            }
             else {
               ov.classList.remove("open");
               c.diag = "3D起動失敗: " + (window.Cruun3D.lastError ? window.Cruun3D.lastError() : "不明");
@@ -5439,6 +5895,7 @@
       _updateCruun(dt) {
         const c = this.cruun;
         if (!c) return;
+        if (c.mode === "3d") { try { if (window.CruunHorrorFX) window.CruunHorrorFX.update(dt); } catch (e) {} }
         c.phaseT += dt;
         if (c.fx && c.fx.length) {
           for (let i = c.fx.length - 1; i >= 0; i--) {
@@ -5682,6 +6139,7 @@
         const c = this.cruun;
         if (!c) return;
         if (c.mode === "3d") {
+          try { if (window.CruunHorrorFX) window.CruunHorrorFX.stop(); } catch (e) {}
           try { window.Cruun3D.stop(); } catch (e) {}
           const ov = document.getElementById("cruun3d-overlay");
           if (ov) ov.classList.remove("open");
@@ -6072,10 +6530,17 @@
           const marks = this.table.sensors.filter(u => u.group === "archive");
           if (marks.every(u => u.lit) && !this.upperExitOpen) {
             this.upperExitOpen = true;
+            this.exitOpenAt = this.time;
             this.sound.bellToll(true);
             this.clockTollAt = this.time;
             this.sound.gateOpen();
-            this.showBanner("EXIT OPEN!", "塔と鐘が点灯！上中央のEXIT穴に入れろ！", 2.6);
+            this.sound.exitOpen();
+            this.shakeIntensity = Math.max(this.shakeIntensity, 5);
+            this.spawnParticles(335, 205, 80, "#ffe066", 110, 430, 4.2, 1.0);
+            this.spawnParticles(335, 205, 44, "#8ff7ff", 80, 320, 3.4, 0.85);
+            this.spawnParticles(172, 368, 26, "#ffe066", 70, 260, 3.4, 0.7);
+            this.spawnParticles(498, 368, 26, "#ffe066", 70, 260, 3.4, 0.7);
+            this.showBanner("EXIT OPEN!!", "時計塔の出口が開いた！上中央の光の穴に入れろ！", 3.2);
           } else if (!wasLit && !this.upperExitOpen) {
             const rest = marks.find(u => !u.lit);
             this.showBanner(`「${s.label}」点灯！`, rest ? `あとは「${rest.label}」パッドに当てろ` : "", 1.8);
@@ -7243,29 +7708,103 @@
 
       _renderLowerExit(ctx) {
         const pulse = 0.5 + 0.5 * Math.sin(this.time * 9);
+        const open = !!this.upperExitOpen;
+        const openAge = open ? Math.max(0, this.time - (this.exitOpenAt ?? -10)) : 0;
+        // Gate doors swing open over ~0.9s with ease-out; closed = 0.
+        const gateT = open ? Math.min(1, openAge / 0.9) : 0;
+        const gateEase = 1 - Math.pow(1 - gateT, 3);
         ctx.save();
         ctx.translate(335, 205);
-        const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 78);
-        glow.addColorStop(0, `rgba(255, 224, 130, ${0.55 + 0.35 * pulse})`);
-        glow.addColorStop(0.45, "rgba(180, 130, 255, 0.35)");
+        if (open) {
+          // Light spill pooling on the playfield below the hole.
+          const spill = ctx.createRadialGradient(0, 26, 4, 0, 26, 150);
+          spill.addColorStop(0, `rgba(255,226,140,${0.34 + 0.14 * pulse})`);
+          spill.addColorStop(0.55, "rgba(255,190,90,0.14)");
+          spill.addColorStop(1, "rgba(255,190,90,0)");
+          ctx.fillStyle = spill;
+          ctx.beginPath(); ctx.ellipse(0, 30, 150, 74, 0, 0, Math.PI * 2); ctx.fill();
+          // Vertical light beam rising from the opened hole.
+          const beamW = 26 + 8 * pulse;
+          const beam = ctx.createLinearGradient(0, 6, 0, -190);
+          beam.addColorStop(0, `rgba(255,240,190,${0.55 + 0.25 * pulse})`);
+          beam.addColorStop(0.6, "rgba(255,214,120,0.20)");
+          beam.addColorStop(1, "rgba(255,214,120,0)");
+          ctx.fillStyle = beam;
+          ctx.beginPath();
+          ctx.moveTo(-beamW * 0.55, 4); ctx.lineTo(-beamW, -190);
+          ctx.lineTo(beamW, -190); ctx.lineTo(beamW * 0.55, 4);
+          ctx.closePath(); ctx.fill();
+          // Rotating burst rays.
+          ctx.save();
+          ctx.rotate(this.time * 0.55);
+          for (let i = 0; i < 12; i++) {
+            const a = i * Math.PI / 6;
+            const len = (i % 2 ? 66 : 96) * (0.85 + 0.3 * pulse);
+            const rg = ctx.createLinearGradient(0, 0, Math.cos(a) * len, Math.sin(a) * len);
+            rg.addColorStop(0, "rgba(255,232,160,0.55)");
+            rg.addColorStop(1, "rgba(255,232,160,0)");
+            ctx.strokeStyle = rg; ctx.lineWidth = i % 2 ? 3 : 5; ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a) * 30, Math.sin(a) * 30);
+            ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+            ctx.stroke();
+          }
+          ctx.restore();
+          // Expanding shockwave rings right after opening.
+          if (openAge < 1.4) {
+            for (let i = 0; i < 3; i++) {
+              const rt = (openAge - i * 0.22) / 1.1;
+              if (rt <= 0 || rt >= 1) continue;
+              ctx.strokeStyle = `rgba(255,230,150,${(1 - rt) * 0.8})`;
+              ctx.lineWidth = 5 * (1 - rt) + 1;
+              ctx.beginPath(); ctx.arc(0, 0, 34 + rt * 150, 0, Math.PI * 2); ctx.stroke();
+            }
+          }
+          // Rising sparkles inside the beam (deterministic).
+          ctx.fillStyle = "rgba(255,244,200,0.9)";
+          for (let i = 0; i < 16; i++) {
+            const ph = (this.time * (0.35 + (i % 5) * 0.09) + i * 0.618) % 1;
+            const sx = Math.sin(i * 12.9898) * 24 * (1 - ph * 0.4);
+            const sy = 2 - ph * 165;
+            ctx.globalAlpha = (1 - ph) * 0.85;
+            ctx.beginPath(); ctx.arc(sx, sy, 1.6 + (i % 3), 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+        const glowR = open ? 118 : 62;
+        const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, glowR);
+        if (open) {
+          glow.addColorStop(0, `rgba(255, 240, 190, ${0.80 + 0.20 * pulse})`);
+          glow.addColorStop(0.4, "rgba(255, 200, 100, 0.42)");
+        } else {
+          glow.addColorStop(0, `rgba(150, 120, 220, ${0.20 + 0.10 * pulse})`);
+          glow.addColorStop(0.45, "rgba(110, 80, 190, 0.16)");
+        }
         glow.addColorStop(1, "rgba(30, 16, 70, 0)");
         ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(0, 0, 78, 0, Math.PI * 2);
+        ctx.arc(0, 0, glowR, 0, Math.PI * 2);
         ctx.fill();
-        // Recessed hole with brass rim
+        // Recessed hole: dark sealed pit when closed, blazing core when open.
         const hole = ctx.createRadialGradient(-5, -6, 3, 0, 0, 30);
-        hole.addColorStop(0, "#241640");
-        hole.addColorStop(0.7, "#0d0820");
-        hole.addColorStop(1, "#04020c");
+        if (open) {
+          hole.addColorStop(0, "#fffbe8");
+          hole.addColorStop(0.45, "#ffe9a0");
+          hole.addColorStop(0.8, "#c98a2e");
+          hole.addColorStop(1, "#5e3c10");
+        } else {
+          hole.addColorStop(0, "#241640");
+          hole.addColorStop(0.7, "#0d0820");
+          hole.addColorStop(1, "#04020c");
+        }
         ctx.fillStyle = hole;
         ctx.beginPath();
         ctx.arc(0, 0, 30, 0, Math.PI * 2);
         ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = "#e8c96a";
-        ctx.shadowColor = "#ffe066";
-        ctx.shadowBlur = 12 + 10 * pulse;
+        ctx.lineWidth = open ? 5 : 3.5;
+        ctx.strokeStyle = open ? "#ffe98a" : "#7a6a9c";
+        ctx.shadowColor = open ? "#ffe066" : "rgba(140,110,220,0.6)";
+        ctx.shadowBlur = open ? 26 + 20 * pulse : 6;
         ctx.stroke();
         ctx.shadowBlur = 0;
         // Glass rim light arcs + specular streak
@@ -7286,10 +7825,64 @@
         ctx.ellipse(-11, -17, 10, 3.2, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-        ctx.fillStyle = "#ffe9a8";
+        // Iron gate: bars cover the hole while sealed; on opening the two
+        // halves swing outward (foreshortened) and fade as light pours out.
+        if (gateEase < 1) {
+          const swing = gateEase; // 0 sealed -> 1 fully open
+          ctx.save();
+          ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.clip();
+          for (const side of [-1, 1]) {
+            ctx.save();
+            ctx.translate(side * 29, 0);
+            ctx.scale(Math.max(0.06, 1 - swing * 0.94), 1);
+            ctx.translate(-side * 29, 0);
+            ctx.globalAlpha = 1 - swing * 0.55;
+            // Door plate
+            const plate = ctx.createLinearGradient(side * 29, 0, 0, 0);
+            plate.addColorStop(0, "#2c2444"); plate.addColorStop(1, "#171126");
+            ctx.fillStyle = plate;
+            ctx.fillRect(side > 0 ? 0 : -29, -29, 29, 58);
+            // Vertical bars
+            ctx.fillStyle = "#0b0818";
+            for (let i = 0; i < 3; i++) {
+              const bx = side * (6 + i * 9);
+              ctx.fillRect(bx - 2.2, -29, 4.4, 58);
+            }
+            ctx.fillStyle = "rgba(200,180,255,0.28)";
+            for (let i = 0; i < 3; i++) {
+              const bx = side * (6 + i * 9);
+              ctx.fillRect(bx - 2.2, -29, 1.3, 58);
+            }
+            // Horizontal crossbar + rivets
+            ctx.fillStyle = "#241b3a";
+            ctx.fillRect(side > 0 ? 0 : -29, -4, 29, 8);
+            ctx.fillStyle = "#c8b478";
+            for (let i = 0; i < 3; i++) {
+              ctx.beginPath(); ctx.arc(side * (6 + i * 9), 0, 2.0, 0, Math.PI * 2); ctx.fill();
+            }
+            ctx.restore();
+          }
+          ctx.restore();
+          if (!open) {
+            // Padlock on the sealed gate.
+            ctx.save();
+            ctx.strokeStyle = "#c8b478"; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(0, -4, 6.5, Math.PI, 0); ctx.stroke();
+            ctx.fillStyle = "#8a7440";
+            if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(-8, -4, 16, 14, 3); ctx.fill(); }
+            else ctx.fillRect(-8, -4, 16, 14);
+            ctx.fillStyle = "#171126";
+            ctx.beginPath(); ctx.arc(0, 2, 2.6, 0, Math.PI * 2); ctx.fill();
+            ctx.fillRect(-1.3, 2, 2.6, 5);
+            ctx.restore();
+          }
+        }
+        ctx.fillStyle = open ? "#fff3c4" : "#b9a8e0";
         ctx.font = "800 13px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("EXIT 出口", 0, 52);
+        if (open) { ctx.shadowColor = "#ffe066"; ctx.shadowBlur = 12; }
+        ctx.fillText(open ? "EXIT 出口 OPEN!" : "EXIT 出口", 0, 52);
+        ctx.shadowBlur = 0;
         // Locked/open status + what remains, right under the hole.
         const marks = (this.lowerTable ? this.lowerTable.sensors : [])
           .filter(u => u.group === "archive");
@@ -8711,7 +9304,10 @@
           ctx.shadowBlur = 0;
           ctx.fillStyle = "#ffffff";
           ctx.font = "800 21px sans-serif";
-          ctx.fillText("PRESS SPACE / TAP TO START", LOGICAL_W / 2, py + 481);
+          const startLabel = window.PinballDora && window.PinballDora.startLabel
+            ? window.PinballDora.startLabel() : "PRESS SPACE / TAP TO START";
+          ctx.font = `800 ${startLabel.length > 26 ? 18 : 21}px sans-serif`;
+          ctx.fillText(startLabel, LOGICAL_W / 2, py + 481);
           ctx.globalAlpha = 1;
           ctx.fillStyle = "rgba(154,167,199,0.82)";
           ctx.font = "600 14px sans-serif";
@@ -9148,6 +9744,17 @@
     const releasePointer = (e) => {
       if (activePointers.delete(e.pointerId)) refreshTouchFlippers();
     };
+    // Title/game-over: a tap ANYWHERE on the stage (not only the canvas)
+    // starts, so no overlay can make the start button look dead.
+    // Real buttons/links keep their own actions.
+    stageWrap.addEventListener("pointerdown", (e) => {
+      if (e.target === canvas) return; // canvas handler above owns it
+      if (game.state !== GAME_STATE.TITLE && game.state !== GAME_STATE.GAME_OVER) return;
+      if (e.target.closest && e.target.closest("button, a, #top-controls, #touch-bar, #cruun-handle-wrap, #guide-overlay")) return;
+      game.sound.unlock();
+      if (window.PinballDora && !window.PinballDora.consumePlay()) return;
+      game.startNewGame();
+    });
     canvas.addEventListener("pointerup", releasePointer);
     canvas.addEventListener("pointercancel", releasePointer);
     canvas.addEventListener("pointerleave", releasePointer);
@@ -9274,6 +9881,7 @@
     function doraSavePlays(p) { try { localStorage.setItem(DORA_PLAYS_KEY, JSON.stringify(p)); } catch (e) {} }
     function doraFreeLeft() { return Math.max(0, DORA_FREE_PLAYS - doraLoadPlays().used); }
     function doraLoggedIn() { return !!(doraBridge && doraBridge.state.user && doraBridge.state.synced); }
+    function doraUserPresent() { return !!(doraBridge && doraBridge.state.user); }
     function doraRewardForScore(score) {
       if (score >= 1000000) return 100;
       if (score >= 600000) return 50;
@@ -9332,6 +9940,10 @@
           if (doraLoggedIn() && doraBridge.saveArchive) doraBridge.saveArchive(doraArchivePayload());
           return true;
         }
+        if (doraUserPresent() && !doraLoggedIn()) {
+          doraMsg = "アカウント同期中…少し待ってね"; renderDoraBar();
+          return false;
+        }
         if (doraLoggedIn()) {
           if (doraBridge.state.coins >= DORA_PLAY_COST_G) {
             doraBridge.addCoins(-DORA_PLAY_COST_G);
@@ -9343,6 +9955,8 @@
           return false;
         }
         doraMsg = "無料分終了・ログインで続きが遊べます"; renderDoraBar();
+        // Start tap must DO something visible: open the login flow.
+        if (doraBridge && doraBridge.login) { try { doraBridge.login(); } catch (e) {} }
         return false;
       },
       onJackpot(kind) {
@@ -9372,6 +9986,13 @@
         if (left > 0) return `本日の無料プレイ あと${left}回（以後${DORA_PLAY_COST_G}G）`;
         if (doraLoggedIn()) return `このゲームは ${DORA_PLAY_COST_G}G 消費（残高 ${doraBridge.state.coins.toLocaleString()}G）`;
         return "本日の無料プレイは終了 ― ログインするとコインでプレイできます";
+      },
+      startLabel() {
+        if (doraFreeLeft() > 0) return "PRESS SPACE / TAP TO START";
+        if (doraUserPresent() && !doraLoggedIn()) return "アカウント同期中…";
+        if (doraLoggedIn()) return doraBridge.state.coins >= DORA_PLAY_COST_G
+          ? `TAP TO START（${DORA_PLAY_COST_G}G）` : `コイン不足（${DORA_PLAY_COST_G}G必要）`;
+        return "無料分終了 — タップでログイン";
       },
       freePlaysLeft: doraFreeLeft,
       rewardForScore: doraRewardForScore,

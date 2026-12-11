@@ -3822,11 +3822,14 @@
             if (!AudioCtx) return;
             this.ctx = new AudioCtx();
             this.masterGain = this.ctx.createGain();
-            this.masterGain.gain.value = this.muted ? 0 : 0.85;
+            // SFX must sit clearly in front of the BGM (user: 効果音が小さい).
+            this.masterGain.gain.value = this.muted ? 0 : 1.5;
             const comp = this.ctx.createDynamicsCompressor();
-            comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 6;
-            comp.attack.value = 0.003; comp.release.value = 0.18;
-            this.masterGain.connect(comp); comp.connect(this.ctx.destination);
+            comp.threshold.value = -18; comp.knee.value = 10; comp.ratio.value = 12;
+            comp.attack.value = 0.002; comp.release.value = 0.16;
+            const makeup = this.ctx.createGain();
+            makeup.gain.value = 1.1;
+            this.masterGain.connect(comp); comp.connect(makeup); makeup.connect(this.ctx.destination);
             this._createNoiseBuffer();
           }
           if (this.ctx.state === "suspended") {
@@ -3840,7 +3843,7 @@
       setMuted(m) {
         this.muted = m;
         if (this.masterGain && this.ctx) {
-          this.masterGain.gain.setTargetAtTime(m ? 0 : 0.85, this.ctx.currentTime, 0.02);
+          this.masterGain.gain.setTargetAtTime(m ? 0 : 1.5, this.ctx.currentTime, 0.02);
         }
       }
 
@@ -3894,7 +3897,7 @@
 
       // Deep heavy-ball thud: pitch-dropping sine through a lowpass + low
       // noise body. Used for flipper/bumper/wall/ball impacts.
-      _thud(freq, duration, vol) {
+      _thud(freq, duration, vol, body = 1) {
         if (!this.ctx || this.muted || this.ctx.state !== "running") return;
         const t = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
@@ -3911,17 +3914,23 @@
         gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
         osc.connect(lp); lp.connect(gain); gain.connect(this.masterGain);
         osc.start(t); osc.stop(t + duration + 0.02);
-        this._noise(duration * 0.6, 180, vol * 0.5, 0, 0.7);
+        this._noise(duration * 0.6, 260, vol * 0.55, 0, 0.7);
+        // Mid-frequency body + click: the deep fundamental alone is nearly
+        // inaudible on a phone speaker and gets buried under the BGM.
+        if (body > 0) {
+          this._tone(freq * 4, freq * 2.2, Math.min(0.10, duration), "triangle", vol * 0.50 * body);
+          this._noise(0.035, 1150, vol * 0.55 * body, 0, 0.8);
+        }
       }
 
       wallThud(intensity) {
-        const vol = clamp(intensity * 0.30, 0.05, 0.30);
+        const vol = clamp(intensity * 0.42, 0.07, 0.42);
         this._thud(74, 0.19, vol);
       }
 
       flipperUp() {
         this._thud(82, 0.15, 0.44);
-        this._noise(0.05, 460, 0.14, 0, 0.9);
+        this._noise(0.05, 900, 0.22, 0, 0.9);
       }
 
       flipperDown() {
@@ -3937,22 +3946,22 @@
       bumper(idx) {
         const base = [185, 220, 262][idx % 3];
         this._thud(84, 0.23, 0.54);
-        this._tone(base, base * 1.35, 0.16, "triangle", 0.22);
-        this._noise(0.06, 520, 0.13);
+        this._tone(base, base * 1.35, 0.16, "triangle", 0.30);
+        this._noise(0.06, 1100, 0.22);
       }
 
       slingshot() {
         // Firm rubber band: short low thud + a small pitch-up twang.
         this._thud(72, 0.14, 0.34);
-        this._tone(120, 190, 0.10, "sine", 0.09);
-        this._noise(0.05, 320, 0.08, 0, 0.8);
+        this._tone(120, 190, 0.10, "sine", 0.16);
+        this._noise(0.05, 700, 0.16, 0, 0.8);
       }
 
       rollingRumble(intensity) {
         // Subtle ゴロゴロ while the heavy ball rolls fast along a wall/guide.
         const vol = clamp(intensity * 0.10, 0.015, 0.09);
         this._noise(0.11, 135, vol, 0, 0.7);
-        this._thud(50, 0.10, vol * 0.8);
+        this._thud(50, 0.10, vol * 0.8, 0.25);
       }
 
       dropTarget(droppedCount) {
@@ -4040,7 +4049,7 @@
       }
 
       ballClink(intensity) {
-        const vol = clamp(intensity * 0.24, 0.04, 0.26);
+        const vol = clamp(intensity * 0.34, 0.06, 0.36);
         this._tone(880 + Math.random() * 220, 560, 0.07, "sine", vol * 0.7);
         this._thud(100, 0.14, vol);
       }
@@ -9542,7 +9551,7 @@
       let audio = null, ducked = false, started = false, fadeTimer = null;
       let enabled = true;
       try { enabled = localStorage.getItem("misty_bgm_enabled") !== "0"; } catch (e) {}
-      const target = () => enabled ? (ducked ? 0.08 : 0.20) : 0;
+      const target = () => enabled ? (ducked ? 0.05 : 0.12) : 0;
       function applyVolume() {
         if (!audio) return;
         const goal = target();

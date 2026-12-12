@@ -1482,7 +1482,6 @@ window.importStoryPack = async function() {
     const file = fileInput && fileInput.files ? fileInput.files[0] : null;
     if (!file) return alert('インポートJSONファイルを選択してください');
     if (!isCloudMode || !currentUserAccount) return alert('Googleログインした状態で実行してください');
-    if (!confirm('カードとキャンペーンを一括登録します。既存のストーリーは消えません。よろしいですか？')) return;
     btn.disabled = true;
     try {
         const pack = JSON.parse(await file.text());

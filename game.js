@@ -55,7 +55,16 @@ function playBattleBgm() {
     try { if (Howler.ctx && Howler.ctx.state === 'suspended') Howler.ctx.resume(); } catch(e) {}
     if (isBgmMuted) return;
     battleBgm.volume(BGM_VOLUME);
+    try { battleBgm.seek(0); } catch(e) {}
     if (!battleBgm.playing()) battleBgm.play();
+}
+// ストーリー読み上げ中はBGMを小さくする（止めない）
+function duckBgmForStory() {
+    if (isBgmMuted) return;
+    clearBgmTimers();
+    try { if (Howler.ctx && Howler.ctx.state === 'suspended') Howler.ctx.resume(); } catch(e) {}
+    if (!battleBgm.playing()) { battleBgm.volume(0.15); battleBgm.play(); }
+    else battleBgm.fade(battleBgm.volume(), 0.15, 600);
 }
 
 function fadeOutBattleBgm() {
@@ -3662,6 +3671,7 @@ window.startStoryStage = async function() {
     }
 
     const stage = currentCampaign.stages[currentStoryStage];
+    duckBgmForStory();
     try { localStorage.setItem('ec_story_progress', JSON.stringify({ campId: currentCampaign.id, stage: currentStoryStage })); } catch(e) {}
     const overlay = document.getElementById('story-overlay');
     if (!overlay) return;

@@ -50,23 +50,12 @@ if (window.__ecTitleTapped) startTitleBgm();
 // Game start: fade the title/lobby BGM out once, then restart the
 // same track from the top at the in-game volume/mute setting.
 function playBattleBgm() {
-    if (bgmRestartTimer) return; // transition already in flight
     bgmContext = 'battle';
-    if (bgmFadeOutTimer) { clearTimeout(bgmFadeOutTimer); bgmFadeOutTimer = null; }
-    if (battleBgm.playing()) {
-        const fromVol = battleBgm.volume();
-        battleBgm.fade(fromVol, 0, 900);
-        bgmRestartTimer = setTimeout(() => {
-            bgmRestartTimer = null;
-            battleBgm.stop();
-            battleBgm.volume(BGM_VOLUME);
-            if (!isBgmMuted && bgmContext === 'battle') battleBgm.play();
-        }, 920);
-    } else {
-        battleBgm.stop();
-        battleBgm.volume(BGM_VOLUME);
-        if (!isBgmMuted) battleBgm.play();
-    }
+    clearBgmTimers();
+    try { if (Howler.ctx && Howler.ctx.state === 'suspended') Howler.ctx.resume(); } catch(e) {}
+    if (isBgmMuted) return;
+    battleBgm.volume(BGM_VOLUME);
+    if (!battleBgm.playing()) battleBgm.play();
 }
 
 function fadeOutBattleBgm() {

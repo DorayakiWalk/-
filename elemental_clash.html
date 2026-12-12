@@ -697,7 +697,7 @@
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <!-- ストーリーモード -->
-                            <button onclick="window.openStorySelectModal()" class="relative overflow-hidden group bg-gradient-to-r from-purple-900 via-indigo-800 to-purple-900 hover:from-purple-700 hover:to-indigo-600 text-white p-3.5 rounded-xl shadow-[0_0_20px_rgba(124,58,237,0.4)] transition transform hover:-translate-y-0.5 border-2 border-purple-400/80 flex items-center justify-between">
+                            <button onclick="window.openStorySelectModal(true)" class="relative overflow-hidden group bg-gradient-to-r from-purple-900 via-indigo-800 to-purple-900 hover:from-purple-700 hover:to-indigo-600 text-white p-3.5 rounded-xl shadow-[0_0_20px_rgba(124,58,237,0.4)] transition transform hover:-translate-y-0.5 border-2 border-purple-400/80 flex items-center justify-between">
                                 <div class="flex flex-col items-start z-10">
                                     <span class="text-[9px] bg-purple-950 text-purple-300 px-2 py-0.5 rounded font-black tracking-widest border border-purple-500/50 mb-1">SOLO PLAY</span>
                                     <span class="text-xl font-black italic tracking-wider drop-shadow-md">STORY MODE</span>
@@ -707,7 +707,7 @@
                             </button>
 
                             <!-- オンライン対戦 -->
-                            <button onclick="const se = new Audio('https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'); se.volume=0.5; se.play().catch(()=>{}); document.getElementById('modal-online-lobby').classList.remove('hidden')" class="relative overflow-hidden group bg-gradient-to-r from-red-900 via-rose-800 to-orange-900 hover:from-red-700 hover:to-orange-600 text-white p-3.5 rounded-xl shadow-[0_0_20px_rgba(225,29,72,0.4)] transition transform hover:-translate-y-0.5 border-2 border-red-400/80 flex items-center justify-between">
+                            <button onclick="document.getElementById('modal-online-lobby').classList.remove('hidden')" class="relative overflow-hidden group bg-gradient-to-r from-red-900 via-rose-800 to-orange-900 hover:from-red-700 hover:to-orange-600 text-white p-3.5 rounded-xl shadow-[0_0_20px_rgba(225,29,72,0.4)] transition transform hover:-translate-y-0.5 border-2 border-red-400/80 flex items-center justify-between">
                                 <div class="flex flex-col items-start z-10">
                                     <span class="text-[9px] bg-red-950 text-red-300 px-2 py-0.5 rounded font-black tracking-widest border border-red-500/50 mb-1">MULTI PLAY</span>
                                     <span class="text-xl font-black italic tracking-wider drop-shadow-md">ONLINE VS</span>
@@ -1265,7 +1265,7 @@
     </div>
 
     <!-- Logic (既存の外部JSをそのまま読み込みます) -->
-    <script type="module" src="./game.js?v=009"></script>
+    <script type="module" src="./game.js?v=010"></script>
 
     <!-- ★ 追加: HTML側で処理するON AIR監視やバグ修正のスクリプト -->
     <script type="module">
@@ -1385,7 +1385,13 @@ body.ec-entered #lobby-ui .arcade-credit{animation:ecLobbyIn .65s .36s cubic-bez
 }
 #btn-open-collection-sub::before{content:'▶';color:#fde047;text-shadow:0 0 8px rgba(253,224,71,1);margin-right:.35rem}
 #btn-open-collection-sub:active{filter:brightness(1.5)}
-@media (prefers-reduced-motion:reduce){body.ec-entered #lobby-ui > div > div,body.ec-entered #lobby-ui .arcade-credit{animation:none}}
+/* pressed lighting: same confirm flash as title tap */
+#lobby-ui button.ec-btn-lit,#lobby-card-preview.ec-btn-lit{animation:ecBtnLit .3s ease-out!important;border-color:#fff!important;z-index:71}
+#lobby-ui button.ec-btn-lit::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(105deg,transparent 15%,rgba(255,255,255,.75) 50%,transparent 85%);opacity:0;animation:ecBtnSheen .3s ease-out}
+#lobby-ui button.ec-btn-lit::before{opacity:1!important;animation:arcadeCursor .12s steps(1) infinite}
+@keyframes ecBtnLit{0%{filter:brightness(2.1);transform:scale(.975);box-shadow:0 0 34px rgba(255,255,255,.95),0 0 64px rgba(79,244,255,.85),inset 0 0 34px rgba(255,255,255,.65)}55%{filter:brightness(1.55);box-shadow:0 0 24px rgba(253,224,71,.9),0 0 48px rgba(79,244,255,.6),inset 0 0 24px rgba(255,255,255,.4)}100%{filter:brightness(1);transform:scale(1)}}
+@keyframes ecBtnSheen{0%{opacity:0;transform:translateX(-55%)}35%{opacity:1}100%{opacity:0;transform:translateX(55%)}}
+@media (prefers-reduced-motion:reduce){body.ec-entered #lobby-ui > div > div,body.ec-entered #lobby-ui .arcade-credit{animation:none}#lobby-ui button.ec-btn-lit,#lobby-card-preview.ec-btn-lit{animation:none;filter:brightness(1.6)}#lobby-ui button.ec-btn-lit::after{animation:none}}
 </style>
 <script id="ec-title2-sfx">
 (function(){
@@ -1437,16 +1443,37 @@ function bind(){
   }else{
     document.body.classList.add('ec-entered');
   }
-  document.querySelectorAll('#lobby-ui > div > div:nth-child(3) button').forEach(function(btn,i){
-    btn.addEventListener('click',function(){select(i===0);});
-  });
+  // Lobby buttons: exact same sound as the title tap (coin + start jingle)
+  // plus a confirm lighting flash; original action fires after 240ms.
+  var litUntil=0;
+  var lobby=document.getElementById('lobby-ui');
   var ch=document.getElementById('btn-open-collection-sub');
-  if(ch) ch.addEventListener('click',change);
   var preview=document.getElementById('lobby-card-preview');
-  if(preview) preview.addEventListener('click',change);
+  var modeBtns=Array.prototype.slice.call(document.querySelectorAll('#lobby-ui > div > div:nth-child(3) button'));
+  // Capture on the lobby ancestor so we run before inline onclick handlers.
+  if(lobby) lobby.addEventListener('click',function(ev){
+    var btn=ev.target.closest?ev.target.closest('button'):null;
+    if(!btn||(btn!==ch&&modeBtns.indexOf(btn)<0)) return;
+    if(btn.__ecBypass){btn.__ecBypass=false;return;} // let original action run
+    if(btn.disabled) return;
+    ev.preventDefault();ev.stopPropagation();
+    var now=Date.now();
+    if(now<litUntil) return; // ignore double-taps while flashing
+    litUntil=now+280;
+    coin();startJingle();
+    var alsoLit=(btn===ch)?preview:null;
+    [btn,alsoLit].forEach(function(el){
+      if(!el) return;
+      el.classList.remove('ec-btn-lit');void el.offsetWidth;el.classList.add('ec-btn-lit');
+    });
+    setTimeout(function(){
+      [btn,alsoLit].forEach(function(el){if(el) el.classList.remove('ec-btn-lit');});
+      btn.__ecBypass=true;btn.click();
+    },240);
+  },true);
 }
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',bind); else bind();
-window.__ecArcadeSfx={coin:coin,start:startJingle,select:select,change:change};
+window.__ecArcadeSfx={coin:coin,start:startJingle,select:select,change:change,confirm:function(){coin();startJingle();}};
 })();
 </script>
 <!-- EC-LOBBY-CRT: same CRT monitor effect as title, lobby only -->

@@ -543,7 +543,7 @@ if (btnGotoVault) btnGotoVault.onclick = () => {
 
 const btnOpenCollectionSub = document.getElementById('btn-open-collection-sub');
 if (btnOpenCollectionSub) btnOpenCollectionSub.onclick = () => {
-    playSE('btn'); renderCollection(); 
+    renderCollection(); 
     const modalCol = document.getElementById('modal-collection');
     if (modalCol) modalCol.classList.remove('hidden');
 };
@@ -1120,8 +1120,8 @@ async function saveToCollection(newCardData) {
 // ==========================================
 
 // --- Player Story Select Logic ---
-window.openStorySelectModal = function() {
-    playSE('btn');
+window.openStorySelectModal = function(silent) {
+    if (!silent) playSE('btn');
     const modal = document.getElementById('modal-story-select');
     const list = document.getElementById('story-select-list');
     if (!modal || !list) return;

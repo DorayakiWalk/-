@@ -1563,7 +1563,27 @@ window.importStoryPack = async function() {
             }
             await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
         }
-        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件`;
+        let renamed = 0;
+        if (pack.renames) {
+            const applyRename = (txt) => { let t = txt; for (const [a, b] of Object.entries(pack.renames)) t = t.split(a).join(b); return t; };
+            for (const camp of (globalSettings.campaigns || [])) {
+                if (pack.renameCampaignTitles && !pack.renameCampaignTitles.includes(camp.title)) continue;
+                const before = JSON.stringify(camp.stages || []);
+                const after = applyRename(before);
+                if (after !== before) {
+                    await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages: JSON.parse(after) });
+                    renamed++;
+                }
+            }
+            for (const card of myCollection) {
+                if (card.stats && pack.renames[card.stats.name.replace('聖闘士・', '')]) {
+                    card.stats.name = applyRename(card.stats.name);
+                    await setDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', currentUserAccount.id, 'cards', String(card.id)), JSON.parse(JSON.stringify(card)));
+                    renamed++;
+                }
+            }
+        }
+        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件 / 改名${renamed}件`;
         alert(`一括登録が完了しました（カード${addedCards}枚 / キャンペーン${campIds.length}本）`);
         window.renderStoryAdminUI();
     } catch (e) {

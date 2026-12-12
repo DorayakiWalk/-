@@ -3458,7 +3458,7 @@ async function processGameData(d) {
         battleResolved = false; 
         
         if (currentPhase !== 'waiting') {
-            if (currentPhase === 'result'&& !isStoryTransition) playBattleBgm(); 
+            if (currentPhase === 'result' && !isStoryTransition && !isStoryBattle) playBattleBgm(); 
             
             currentPhase = 'waiting';
             const resMsg = document.getElementById('result-message');

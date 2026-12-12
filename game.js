@@ -1699,7 +1699,7 @@ window.importStoryPack = async function() {
                 if (changed) await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
             }
         }
-        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件 / 改名${renamed}件 / 画像差替${imgReplaced}件 / 属性設定${elemSet}件`;
+        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件 / 改名${renamed}件 / 画像差替${imgReplaced}件 / 属性設定${elemSet}件 / ステージ置換${replacedCamps}件`;
         alert(`一括登録が完了しました（カード${addedCards}枚 / キャンペーン${campIds.length}本）`);
         window.renderStoryAdminUI();
     } catch (e) {
@@ -3364,6 +3364,7 @@ function startListener(id) {
         if (isHost && (isPlayingVsCpu || isStoryBattle) && d.guestId && d.guestId !== 'CPU_BOT') {
             isPlayingVsCpu = false;
             isStoryBattle = false;
+            document.documentElement.style.removeProperty('--battle-bg-image');
             
             cancelStoryType = true;
             const overlay = document.getElementById('story-overlay');
@@ -3739,6 +3740,7 @@ window.startStoryStage = async function() {
     }
     
     if (currentStoryStage >= currentCampaign.stages.length) {
+        if (!currentCampaign.nextCampId) { try { localStorage.removeItem('ec_story_progress'); } catch(e) {} }
         currentStoryStage = 0;
     }
 

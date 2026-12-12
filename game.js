@@ -476,6 +476,21 @@ if(savedApiKey && apiKeyInput) {
 }
 
 let csSelected = null;
+let csMode = 'deck';
+let csEdit = false;
+function csDeckIds() {
+    if (isCloudMode && currentUserAccount && Array.isArray(currentUserAccount.deckIds)) return currentUserAccount.deckIds.map(String);
+    try { return JSON.parse(localStorage.getItem('elem_clash_guest_deck') || '[]').map(String); } catch(e) { return []; }
+}
+async function csSaveDeckIds(ids) {
+    if (isCloudMode && currentUser) {
+        currentUserAccount.deckIds = ids;
+        try { await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', currentUser.uid), { deckIds: ids }); }
+        catch(e) { console.warn('deck save error', e); }
+    } else {
+        localStorage.setItem('elem_clash_guest_deck', JSON.stringify(ids));
+    }
+}
 function csStatBar(label, value, max, color) {
     const pct = Math.max(2, Math.min(100, Math.round((Number(value)||0) / max * 100)));
     return `<div class="flex items-center gap-2"><span class="text-[9px] font-black text-slate-300 w-8">${label}</span><div class="flex-1 h-2 rounded bg-slate-800 overflow-hidden"><div class="h-full rounded" style="width:${pct}%;background:${color}"></div></div><span class="text-[10px] font-black text-white w-12 text-right">${value ?? '-'}</span></div>`;
@@ -511,13 +526,26 @@ function renderCollection() {
                 warn.classList.remove('hidden');
             } else warn.classList.add('hidden');
         }
+        const deckIds = csDeckIds();
+        const deckSet = new Set(deckIds);
+        const tabDeck = document.getElementById('cs-tab-deck');
+        const tabAll = document.getElementById('cs-tab-all');
+        const editBtn = document.getElementById('cs-edit-toggle');
+        const note = document.getElementById('cs-deck-note');
+        const tabStyle = (el, active) => { if (!el) return; el.style.background = active ? 'linear-gradient(90deg,#0891b2,#22d3ee)' : '#1e293b'; el.style.color = active ? '#000' : '#cbd5e1'; el.style.borderColor = active ? '#22d3ee' : '#475569'; };
+        tabStyle(tabDeck, csMode === 'deck'); tabStyle(tabAll, csMode === 'all');
+        if (tabDeck) { tabDeck.textContent = `⭐ デッキ ${deckIds.length}枚`; tabDeck.onclick = () => { csMode = 'deck'; renderCollection(); }; }
+        if (tabAll) { tabAll.textContent = `全部 ${count}枚`; tabAll.onclick = () => { csMode = 'all'; renderCollection(); }; }
+        if (editBtn) { editBtn.textContent = csEdit ? '編成おわり' : '編成'; editBtn.style.background = csEdit ? '#f59e0b' : '#1e293b'; editBtn.style.color = csEdit ? '#000' : '#e2e8f0'; editBtn.onclick = () => { csEdit = !csEdit; if (csEdit) csMode = 'all'; renderCollection(); }; }
+        if (note) note.textContent = csEdit ? 'タップでデッキに入れる／外す（最大20枚）' : (csMode === 'deck' && deckIds.length === 0 ? 'デッキが空です。「編成」からカードを選んでね' : '');
+        const list = (myCollection || []).filter(c => c && c.stats && (csMode === 'all' || deckSet.has(String(c.id))));
         grid.innerHTML = '';
-        if (!myCollection || count === 0) {
+        if (list.length === 0) {
             grid.classList.add('hidden'); empty.classList.remove('hidden'); return;
         }
         grid.classList.remove('hidden'); empty.classList.add('hidden');
         let firstEl = null, firstItem = null, currentEl = null, currentItem = null;
-        myCollection.forEach(item => {
+        list.forEach(item => {
             if (!item || !item.stats) return;
             const rar = item.stats.rarity || 'N';
             const card = document.createElement('div');
@@ -528,8 +556,23 @@ function renderCollection() {
                 <img src="${item.iconImage || item.origImage}" class="w-full h-full object-cover" onerror="this.style.display='none'">
                 <div class="absolute bottom-0 left-0 right-0 text-[8px] font-black text-white text-center truncate px-0.5 py-0.5" style="background:linear-gradient(transparent,rgba(0,0,0,.85))">${item.stats.name || '?'}</div>
                 <div class="absolute top-0.5 left-0.5 text-[8px] font-black px-1 rounded bg-black/70 text-amber-300 border border-amber-500/60">${rar}</div>
+                ${deckSet.has(String(item.id)) ? '<div class="absolute bottom-4 right-0.5 text-[10px]">⭐</div>' : ''}
                 ${isCurrent ? '<div class="absolute top-0.5 right-0.5 text-[8px] font-black px-1 rounded bg-cyan-500 text-black">使用中</div>' : ''}`;
-            card.onclick = () => { playSE('btn'); csSelect(item, card); };
+            card.onclick = async () => {
+                playSE('btn');
+                if (csEdit) {
+                    let ids = csDeckIds();
+                    if (ids.includes(String(item.id))) ids = ids.filter(id => id !== String(item.id));
+                    else {
+                        if (ids.length >= 20) { alert('デッキは20枚までです。先に1枚外してね。'); return; }
+                        ids = [String(item.id), ...ids];
+                    }
+                    await csSaveDeckIds(ids);
+                    renderCollection();
+                    return;
+                }
+                csSelect(item, card);
+            };
             grid.appendChild(card);
             if (!firstEl) { firstEl = card; firstItem = item; }
             if (isCurrent && !currentEl) { currentEl = card; currentItem = item; }

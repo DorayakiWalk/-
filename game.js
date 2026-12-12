@@ -23,21 +23,57 @@ const battleBgm = new Howl({
 });
 let isBgmMuted = false;
 let bgmFadeOutTimer = null;
+let bgmRestartTimer = null;
+// 'idle' (title not tapped yet) -> 'lobby' (title/lobby/mode select) -> 'battle' -> 'result'
+let bgmContext = 'idle';
 
-function playBattleBgm() {
-    if (bgmFadeOutTimer) {
-        clearTimeout(bgmFadeOutTimer);
-        bgmFadeOutTimer = null;
-    }
-    battleBgm.stop();
-    battleBgm.fade(BGM_VOLUME, BGM_VOLUME, 0);
+function clearBgmTimers() {
+    if (bgmFadeOutTimer) { clearTimeout(bgmFadeOutTimer); bgmFadeOutTimer = null; }
+    if (bgmRestartTimer) { clearTimeout(bgmRestartTimer); bgmRestartTimer = null; }
+}
+
+// Title tap (first user gesture): start the same BGM and keep it
+// playing through the lobby / mode select. Single Howl instance,
+// so this can never double up with the in-game BGM.
+function startTitleBgm() {
+    if (bgmContext === 'battle' || bgmRestartTimer) return;
+    bgmContext = 'lobby';
+    if (isBgmMuted || battleBgm.playing()) return;
+    clearBgmTimers();
     battleBgm.volume(BGM_VOLUME);
-    if(!isBgmMuted) battleBgm.play();
+    battleBgm.play();
+}
+window.ecStartTitleBgm = startTitleBgm;
+// Title was tapped before this module finished loading.
+if (window.__ecTitleTapped) startTitleBgm();
+
+// Game start: fade the title/lobby BGM out once, then restart the
+// same track from the top at the in-game volume/mute setting.
+function playBattleBgm() {
+    if (bgmRestartTimer) return; // transition already in flight
+    bgmContext = 'battle';
+    if (bgmFadeOutTimer) { clearTimeout(bgmFadeOutTimer); bgmFadeOutTimer = null; }
+    if (battleBgm.playing()) {
+        const fromVol = battleBgm.volume();
+        battleBgm.fade(fromVol, 0, 900);
+        bgmRestartTimer = setTimeout(() => {
+            bgmRestartTimer = null;
+            battleBgm.stop();
+            battleBgm.volume(BGM_VOLUME);
+            if (!isBgmMuted && bgmContext === 'battle') battleBgm.play();
+        }, 920);
+    } else {
+        battleBgm.stop();
+        battleBgm.volume(BGM_VOLUME);
+        if (!isBgmMuted) battleBgm.play();
+    }
 }
 
 function fadeOutBattleBgm() {
+    bgmContext = 'result';
+    if (bgmRestartTimer) { clearTimeout(bgmRestartTimer); bgmRestartTimer = null; }
     if(battleBgm.playing()) {
-        battleBgm.fade(BGM_VOLUME, 0, 2000);
+        battleBgm.fade(battleBgm.volume(), 0, 2000);
         if (bgmFadeOutTimer) clearTimeout(bgmFadeOutTimer);
         bgmFadeOutTimer = setTimeout(() => {
             battleBgm.stop();
@@ -2200,7 +2236,7 @@ if (toggleBgmBtn) toggleBgmBtn.onclick = () => {
     isBgmMuted = !isBgmMuted;
     toggleBgmBtn.textContent = isBgmMuted ? "🔇" : "🔊";
     if(isBgmMuted) battleBgm.pause();
-    else if(currentPhase !== 'lobby' && currentPhase !== 'result') battleBgm.play();
+    else if(!bgmRestartTimer && (bgmContext === 'lobby' || bgmContext === 'battle')) { battleBgm.volume(BGM_VOLUME); if(!battleBgm.playing()) battleBgm.play(); }
 };
 
 const showQrBtn = document.getElementById('btn-show-qr');

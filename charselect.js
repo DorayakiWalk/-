@@ -276,7 +276,9 @@
         el.previewRarity.className = `ec-rarity-badge ec-rarity-${rarity}`;
 
         // 属性バッジ表示
-        el.previewElement.textContent = `${elem.icon} ${elem.label}`;
+        el.previewElement.textContent = (card.elements && card.elements.length>1)
+          ? card.elements.map(e2=>ELEMENT_META[e2]?ELEMENT_META[e2].icon+' '+ELEMENT_META[e2].label:e2).join(' / ')
+          : `${elem.icon} ${elem.label}`;
         el.previewElement.className = `ec-elem-pill ec-elem-${elem.key}`;
 
         // ID & 使用中タグ

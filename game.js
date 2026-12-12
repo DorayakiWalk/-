@@ -542,7 +542,7 @@ function renderCollection() {
             jobClass: c.stats.jobClass || '',
             rarity: c.stats.rarity || 'N',
             hp: c.stats.hp || 0, atk: c.stats.atk || 0, def: c.stats.def || 0, spd: c.stats.spd || 0,
-            element: ((c.element || c.stats.element) || '').toLowerCase() || undefined,
+            element: ((c.element || c.stats.element) || '').toLowerCase() || undefined, elements: c.elements || c.stats.elements || null,
             iconImage: c.iconImage, origImage: c.origImage,
             _src: c
         }));
@@ -4335,13 +4335,13 @@ function summonPick(rng,arr){return arr[Math.floor(rng()*arr.length)];}
 function summonRoll(kind,seed){
  const rng=summonRng(seed),roll=rng();
  const rarity=kind==='code'?(roll<.70?'R':roll<.95?'SR':'SSR'):(roll<.75?'R':'SR');
- const element=summonPick(rng,['fire','water','thunder']);
- const group=SUMMON_THEMES.filter(t=>SUMMON_ELEM[t]===element);
- const parts={bg:summonPick(rng,SUMMON_THEMES),char:summonPick(rng,group),back:summonPick(rng,SUMMON_THEMES),magic:summonPick(rng,group)};
+ const parts={bg:summonPick(rng,SUMMON_THEMES),char:summonPick(rng,SUMMON_THEMES),back:summonPick(rng,SUMMON_THEMES),magic:summonPick(rng,SUMMON_THEMES)};
+ const element=SUMMON_ELEM[parts.char];
+ const elements=[SUMMON_ELEM[parts.char],SUMMON_ELEM[parts.magic],SUMMON_ELEM[parts.back]];
  const base=summonPick(rng,SUMMON_NAMES[parts.char]),suffix=summonPick(rng,['・ノア','・ルナ','・セラ','・リオ','・ミラ','・カイ','・ユナ','・レン']);
  const band={R:[1500,1800,240,300,190,250,180,250],SR:[1750,2100,290,360,240,310,230,320],SSR:[2050,2450,350,430,300,380,290,390]}[rarity];
  const ri=(a,b)=>Math.round(a+rng()*(b-a));
- return {seed,rarity,parts,element,magicMode:rng()<.5?'feet':'behind',stats:{name:base+suffix,jobClass:summonPick(rng,SUMMON_JOBS),rarity,element,hp:ri(band[0],band[1]),atk:ri(band[2],band[3]),def:ri(band[4],band[5]),spd:ri(band[6],band[7])}};
+ return {seed,rarity,parts,element,elements,magicMode:rng()<.5?'feet':'behind',stats:{name:base+suffix,jobClass:summonPick(rng,SUMMON_JOBS),rarity,element,elements,hp:ri(band[0],band[1]),atk:ri(band[2],band[3]),def:ri(band[4],band[5]),spd:ri(band[6],band[7])}};
 }
 function loadSummonBanner(){const apply=()=>{if(!window.EC_SUMMON_BANNER)return;document.querySelectorAll('img[data-summon-banner]').forEach(im=>{im.onload=()=>im.classList.remove('opacity-0');im.src=window.EC_SUMMON_BANNER;});};if(window.EC_SUMMON_BANNER){apply();return Promise.resolve();}if(!summonBannerPromise)summonBannerPromise=new Promise(res=>{const sc=document.createElement('script');sc.src='./summon-banner.js?v=001';sc.onload=()=>{apply();res();};sc.onerror=()=>res();document.head.appendChild(sc);});return summonBannerPromise;}
 function loadModeBanners(){const apply=()=>{if(!window.EC_MODE_BANNERS)return;document.querySelectorAll('img[data-mode-banner]').forEach(im=>{const src=window.EC_MODE_BANNERS[im.dataset.modeBanner];if(!src)return;im.onload=()=>im.classList.remove('opacity-0');im.src=src;});};if(window.EC_MODE_BANNERS){apply();return Promise.resolve();}if(!modeBannerPromise)modeBannerPromise=new Promise(res=>{const sc=document.createElement('script');sc.src='./mode-banners.js?v=001';sc.onload=()=>{apply();res();};sc.onerror=()=>res();document.head.appendChild(sc);});return modeBannerPromise;}

@@ -1559,7 +1559,7 @@ window.importStoryPack = async function() {
             if (!camp) continue;
             const stages = JSON.parse(JSON.stringify(camp.stages || []));
             for (const idx of (up.stageIndexes || [])) {
-                if (stages[idx]) { stages[idx].bgImage = up.bgImage; updatedStages++; }
+                if (stages[idx]) { stages[idx].bgImage = up.bgImage; stages[idx].bgUrl = up.bgImage; updatedStages++; }
             }
             await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
         }

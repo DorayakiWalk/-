@@ -1790,8 +1790,27 @@ class HoneycombShield {
         this.fadePhase = 'in'; 
     }
     kill() {
+        if (this.fadePhase === 'shatter') return;
         this.fadePhase = 'out';
         this.fadeOutStart = performance.now();
+    }
+    shatter() {
+        // フィールドそのものがガラスのように割れて砕け落ちる
+        this.fadePhase = 'shatter';
+        this.shatterStart = performance.now();
+        this.cells = [];
+        const r = 18, dx = r * 1.5, dy = r * Math.sqrt(3);
+        for (let row = -4; row <= 4; row++) for (let col = -4; col <= 4; col++) {
+            const hx = col * dx, hy = row * dy + (col % 2 !== 0 ? dy / 2 : 0);
+            if (Math.hypot(hx, hy) < 100) this.cells.push({
+                x: hx, y: hy, r: r * 0.85,
+                vx: hx * 0.03 + (Math.random() - 0.5) * 2,
+                vy: -1 - Math.random() * 2,
+                rot: 0, vr: (Math.random() - 0.5) * 0.25,
+                delay: Math.hypot(hx, hy) * 1.6
+            });
+        }
+        playSE('glassBreak');
     }
     update(t) {
         let elapsed = t - this.st;
@@ -1810,6 +1829,13 @@ class HoneycombShield {
             }
         } else if (this.fadePhase === 'active') {
             this.alphaBase = 0.2;
+        } else if (this.fadePhase === 'shatter') {
+            const se = t - this.shatterStart;
+            this.alphaBase = 0.85;
+            for (const c of this.cells) {
+                if (se > 180 + c.delay) { c.x += c.vx; c.vy += 0.45; c.y += c.vy; c.rot += c.vr; }
+            }
+            if (se > 1300) this.isDead = true;
         } else if (this.fadePhase === 'out') {
             let outElapsed = t - (this.fadeOutStart || t);
             this.alphaBase = Math.max(0, 0.2 - (outElapsed / 500) * 0.2);
@@ -1839,15 +1865,52 @@ class HoneycombShield {
             ctx.stroke();
         };
 
-        const r = 18; 
+        if (this.fadePhase === 'shatter') {
+            const se = performance.now() - this.shatterStart;
+            // まずヒビが走る
+            if (se < 260) {
+                ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.shadowColor = '#fff'; ctx.shadowBlur = 12;
+                ctx.globalAlpha = Math.min(1, se / 120);
+                for (let i = 0; i < 9; i++) {
+                    const a = (Math.PI * 2 / 9) * i + 0.3;
+                    ctx.beginPath(); ctx.moveTo(0, 0);
+                    let px = 0, py = 0;
+                    for (let k = 1; k <= 4; k++) {
+                        px += Math.cos(a + (k % 2 ? 0.25 : -0.25)) * 26;
+                        py += Math.sin(a + (k % 2 ? 0.25 : -0.25)) * 26;
+                        ctx.lineTo(px, py);
+                    }
+                    ctx.stroke();
+                }
+            }
+            ctx.strokeStyle = this.color; ctx.fillStyle = this.color;
+            for (const c of this.cells) {
+                const started = se > 180 + c.delay;
+                ctx.save();
+                ctx.translate(c.x, c.y); ctx.rotate(c.rot);
+                ctx.globalAlpha = started ? Math.max(0, 0.85 - (se - 180 - c.delay) / 900) : 0.85;
+                ctx.beginPath();
+                for (let i = 0; i < 6; i++) {
+                    const a = Math.PI / 3 * i;
+                    const px = c.r * Math.cos(a), py = c.r * Math.sin(a);
+                    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.globalAlpha *= 0.35; ctx.fill();
+                ctx.globalAlpha = Math.min(1, ctx.globalAlpha * 2.4); ctx.stroke();
+                ctx.restore();
+            }
+            ctx.restore();
+            return;
+        }
+        const r = 18;
         const dx = r * 1.5;
         const dy = r * Math.sqrt(3);
-        
         for (let row = -4; row <= 4; row++) {
             for (let col = -4; col <= 4; col++) {
                 let hx = col * dx;
                 let hy = row * dy + (col % 2 !== 0 ? dy / 2 : 0);
-                if (Math.hypot(hx, hy) < 100) { 
+                if (Math.hypot(hx, hy) < 100) {
                     drawHex(hx, hy, r * 0.85);
                 }
             }
@@ -2121,8 +2184,8 @@ async function runBattle(c1A, c2A, hp1, hp2, st1, st2) {
             }
 
             if (gAdv === -1) {
-                if(p1Win && p2ShieldFx) p2ShieldFx.kill();
-                if(!p1Win && p1ShieldFx) p1ShieldFx.kill();
+                if(p1Win && p2ShieldFx) p2ShieldFx.shatter();
+                if(!p1Win && p1ShieldFx) p1ShieldFx.shatter();
 
                 playSE('glass'); 
                 activeEffects.push(new ShieldBreakEffect(cx, cy, guardEl.color));

@@ -1620,7 +1620,8 @@ window.importStoryPack = async function() {
             if (!camp) continue;
             const stages = JSON.parse(JSON.stringify(camp.stages || []));
             for (const idx of (up.stageIndexes || [])) {
-                if (stages[idx]) { stages[idx].bgImage = up.bgImage; stages[idx].bgUrl = up.bgImage; updatedStages++; }
+                const img = (up.bgImages && up.bgImages[idx]) || up.bgImage;
+                if (stages[idx] && img) { stages[idx].bgImage = img; stages[idx].bgUrl = img; updatedStages++; }
             }
             await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
         }

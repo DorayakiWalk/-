@@ -4277,7 +4277,7 @@ async function adminListSummonCodes(){
    div.append(copy,tog);box.appendChild(div);});
  }catch(e){box.textContent='一覧取得失敗: '+e.message+'（Firestoreルール更新が必要な場合があります）';}
 }
-document.getElementById('btn-open-summon')?.addEventListener('click',()=>{try{playSE('btn');}catch(e){}openSummon();});
+document.getElementById('btn-open-summon')?.addEventListener('click',()=>{openSummon();}); // arcade coin+jingle handled by lobby lighting script
 document.getElementById('btn-summon-close')?.addEventListener('click',()=>{const m=document.getElementById('modal-summon');m.classList.add('hidden');m.classList.remove('flex');});
 document.getElementById('btn-summon-again')?.addEventListener('click',()=>document.getElementById('btn-summon-close').click());
 document.getElementById('btn-code-summon')?.addEventListener('click',()=>doSummon('code'));

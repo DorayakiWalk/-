@@ -170,6 +170,35 @@ const SE = {
     glass: new Audio('https://assets.mixkit.co/active_storage/sfx/2686/2686-preview.mp3')
 };
 const playSE = (name) => {
+    if (name === 'thunder') {
+        // 雷は合成（mixkitの2156が403で鳴らないため）
+        try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            window.__ecSeCtx = window.__ecSeCtx || new AC();
+            const ac = window.__ecSeCtx; if (ac.state === 'suspended') ac.resume();
+            const t0 = ac.currentTime;
+            // バリッという放電
+            const len1 = Math.floor(ac.sampleRate * 0.18);
+            const buf1 = ac.createBuffer(1, len1, ac.sampleRate);
+            const d1 = buf1.getChannelData(0);
+            for (let j = 0; j < len1; j++) d1[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / len1, 1.5);
+            const src1 = ac.createBufferSource(); src1.buffer = buf1;
+            const f1 = ac.createBiquadFilter(); f1.type = 'highpass'; f1.frequency.value = 1200;
+            const g1 = ac.createGain(); g1.gain.setValueAtTime(0.6, t0); g1.gain.exponentialRampToValueAtTime(0.01, t0 + 0.18);
+            src1.connect(f1); f1.connect(g1); g1.connect(ac.destination); src1.start(t0);
+            // ゴロゴロという雷鳴
+            const len2 = Math.floor(ac.sampleRate * 0.9);
+            const buf2 = ac.createBuffer(1, len2, ac.sampleRate);
+            const d2 = buf2.getChannelData(0);
+            let last = 0;
+            for (let j = 0; j < len2; j++) { const w = Math.random() * 2 - 1; last = (last + 0.04 * w) / 1.04; d2[j] = last * 3.2 * Math.pow(1 - j / len2, 1.2); }
+            const src2 = ac.createBufferSource(); src2.buffer = buf2;
+            const f2 = ac.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.value = 320;
+            const g2 = ac.createGain(); g2.gain.setValueAtTime(0.9, t0 + 0.05); g2.gain.exponentialRampToValueAtTime(0.01, t0 + 0.95);
+            src2.connect(f2); f2.connect(g2); g2.connect(ac.destination); src2.start(t0 + 0.05);
+        } catch(e) {}
+        return;
+    }
     if (name === 'run' || name === 'walk') {
         // 足音は合成（mixkitのrunはボールのバウンド音だったため）
         try {

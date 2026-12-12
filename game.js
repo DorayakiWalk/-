@@ -4137,7 +4137,7 @@ async function initAuth() {
 }
 
 // ===== 召喚 (code / coin / balls) =====
-const SUMMON_COIN_COST=50, SUMMON_BALL_COST=1000;
+const SUMMON_COIN_COST=50;
 const SUMMON_THEMES=['fire','water','thunder','sakura','cosmic','cosmic2','pink-twintail','male-fire','male-dark','male-holy'];
 const SUMMON_ELEM={fire:'fire',water:'water',thunder:'thunder',sakura:'fire',cosmic:'water',cosmic2:'water','pink-twintail':'fire','male-fire':'fire','male-dark':'thunder','male-holy':'thunder'};
 const SUMMON_NAMES={fire:['炎華','焔姫','紅蓮'],water:['蒼流','水鏡','深海'],thunder:['雷閃','紫電','轟雷'],sakura:['桜霞','花守','緋桜'],cosmic:['星詠','銀河','天聖'],cosmic2:['星詠','銀河','天聖'],'pink-twintail':['桃恋','夢見','苺姫'],'male-fire':['焔牙','紅騎士','炎将'],'male-dark':['闇月','影葬','冥府'],'male-holy':['聖槍','白銀','天騎士']};
@@ -4186,7 +4186,7 @@ async function composeSummonCard(roll){
 }
 function summonAccount(){return (currentUser&&!currentUser.isAnonymous&&currentUserAccount&&currentUserAccount.id===currentUser.uid)?currentUserAccount:null;}
 function summonStatus(t){const e=document.getElementById('summon-status');if(e)e.textContent=t||'';}
-function refreshSummonBalances(){const e=document.getElementById('summon-balances');if(!e)return;const a=summonAccount();e.textContent=a?`🪙 ${Number(a.coins||0).toLocaleString()}G　🔮 ${Number(a.pachinkoBalls||0).toLocaleString()}玉`:'Googleログインが必要です（ゲストでは召喚できません）';}
+function refreshSummonBalances(){const e=document.getElementById('summon-balances');if(!e)return;const a=summonAccount();e.textContent=a?`🪙 ${Number(a.coins||0).toLocaleString()}G`:'Googleログインが必要です（ゲストでは召喚できません）';}
 async function openSummon(code){const m=document.getElementById('modal-summon');if(m){m.classList.remove('hidden');m.classList.add('flex');const sp=document.getElementById('summon-panel');if(sp)sp.scrollTop=0;}if(code)document.getElementById('summon-code').value=code;refreshSummonBalances();loadSummonAssets().catch(e=>summonStatus(e.message));}
 async function doSummon(kind){
  if(summonBusy)return;const acct=summonAccount();
@@ -4204,7 +4204,6 @@ async function doSummon(kind){
    const aSnap=await tx.get(acctRef);if(!aSnap.exists())throw new Error('アカウントが見つかりません');
    const a=aSnap.data();let patch={deckIds:[cardId,...(a.deckIds||[]).filter(id=>String(id)!==cardId)],cardCount:Number(a.cardCount||0)+1};
    if(kind==='coin'){if(Number(a.coins||0)<SUMMON_COIN_COST)throw new Error('コインが足りません（50G必要）');patch.coins=Number(a.coins)-SUMMON_COIN_COST;}
-   if(kind==='balls'){if(Number(a.pachinkoBalls||0)<SUMMON_BALL_COST)throw new Error('出玉が足りません（1000玉必要）');patch.pachinkoBalls=Number(a.pachinkoBalls)-SUMMON_BALL_COST;}
    if(kind==='code'){
     const codeRef=doc(db,'artifacts',appIdStr,'public','data','gacha_codes',code);
     const redeemRef=doc(db,'artifacts',appIdStr,'public','data','accounts',uid,'gacha_redeems',code);
@@ -4259,7 +4258,6 @@ document.getElementById('btn-summon-close')?.addEventListener('click',()=>{const
 document.getElementById('btn-summon-again')?.addEventListener('click',()=>document.getElementById('btn-summon-close').click());
 document.getElementById('btn-code-summon')?.addEventListener('click',()=>doSummon('code'));
 document.getElementById('btn-coin-summon')?.addEventListener('click',()=>doSummon('coin'));
-document.getElementById('btn-ball-summon')?.addEventListener('click',()=>doSummon('balls'));
 document.getElementById('btn-summon-equip')?.addEventListener('click',()=>{if(!lastSummonCard)return;myPlayerInfo.cardData=lastSummonCard.origImage;myPlayerInfo.iconData=lastSummonCard.iconImage;myPlayerInfo.stats=lastSummonCard.stats;saveProfile();summonStatus('ファイターに設定しました');});
 document.getElementById('btn-admin-summon-create')?.addEventListener('click',adminCreateSummonCode);
 document.getElementById('btn-admin-summon-list')?.addEventListener('click',adminListSummonCodes);

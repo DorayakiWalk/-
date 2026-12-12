@@ -60,6 +60,7 @@ function playBattleBgm() {
 }
 // ストーリー読み上げ中はBGMを小さくする（止めない）
 function duckBgmForStory() {
+    bgmContext = 'story';
     if (isBgmMuted) return;
     clearBgmTimers();
     try { if (Howler.ctx && Howler.ctx.state === 'suspended') Howler.ctx.resume(); } catch(e) {}
@@ -2524,7 +2525,7 @@ if (toggleBgmBtn) toggleBgmBtn.onclick = () => {
     isBgmMuted = !isBgmMuted;
     toggleBgmBtn.textContent = isBgmMuted ? "🔇" : "🔊";
     if(isBgmMuted) battleBgm.pause();
-    else if(!bgmRestartTimer && (bgmContext === 'lobby' || bgmContext === 'battle')) { battleBgm.volume(BGM_VOLUME); if(!battleBgm.playing()) battleBgm.play(); }
+    else if(!bgmRestartTimer && (bgmContext === 'lobby' || bgmContext === 'battle' || bgmContext === 'story')) { battleBgm.volume(bgmContext === 'story' ? 0.15 : BGM_VOLUME); if(!battleBgm.playing()) battleBgm.play(); }
 };
 
 const showQrBtn = document.getElementById('btn-show-qr');

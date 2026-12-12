@@ -1583,7 +1583,30 @@ window.importStoryPack = async function() {
                 }
             }
         }
-        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件 / 改名${renamed}件`;
+        let imgReplaced = 0;
+        if (pack.cardImages) {
+            for (const card of myCollection) {
+                const img = card.stats && pack.cardImages[card.stats.name];
+                if (img) {
+                    card.origImage = img.origImage; card.iconImage = img.iconImage;
+                    await setDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', currentUserAccount.id, 'cards', String(card.id)), JSON.parse(JSON.stringify(card)));
+                    imgReplaced++;
+                }
+            }
+            for (const camp of (globalSettings.campaigns || [])) {
+                let changed = false;
+                const stages = JSON.parse(JSON.stringify(camp.stages || []));
+                for (const st of stages) {
+                    if (st.enemy && st.enemy.stats && pack.cardImages[st.enemy.stats.name]) {
+                        st.enemy.origImage = pack.cardImages[st.enemy.stats.name].origImage;
+                        st.enemy.iconImage = pack.cardImages[st.enemy.stats.name].iconImage;
+                        changed = true; imgReplaced++;
+                    }
+                }
+                if (changed) await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
+            }
+        }
+        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件 / 改名${renamed}件 / 画像差替${imgReplaced}件`;
         alert(`一括登録が完了しました（カード${addedCards}枚 / キャンペーン${campIds.length}本）`);
         window.renderStoryAdminUI();
     } catch (e) {

@@ -1236,28 +1236,51 @@ window.startCampaign = async function(campId) {
     if(!camp || !camp.stages || camp.stages.length === 0) return alert("このストーリーにはまだステージがありません。");
     
     const curCoins = myPlayerInfo.coins !== undefined ? myPlayerInfo.coins : (myPlayerInfo.bp || 0);
-    if (camp.fee > 0) {
-        if (curCoins < camp.fee) {
-            return alert(`COINが足りません！\n(必要: ${camp.fee} COIN / 現在: ${curCoins} COIN)`);
+    // 途中セーブがあれば続きから（無料）/ REPLAY（再課金）を選べる
+    let resumeCamp = null, resumeStage = 0;
+    try {
+        const saved = JSON.parse(localStorage.getItem('ec_story_progress') || 'null');
+        if (saved && saved.campId) {
+            // このキャンペーンのチェーン内か確認
+            let cur = camp, inChain = false;
+            for (let k = 0; k < 10 && cur; k++) { if (cur.id === saved.campId) { inChain = true; break; } cur = globalSettings.campaigns.find(c => c.id === cur.nextCampId); }
+            if (inChain && (saved.campId !== camp.id || saved.stage > 0)) {
+                resumeCamp = globalSettings.campaigns.find(c => c.id === saved.campId);
+                resumeStage = Math.min(saved.stage || 0, (resumeCamp.stages.length - 1));
+            }
         }
-        if(!confirm(`「${camp.title}」をプレイします。\n${camp.fee} COINを消費しますがよろしいですか？`)) return;
+    } catch(e) {}
+    let feeToPay = camp.fee || 0;
+    if (resumeCamp) {
+        if (confirm(`途中まで進んでいます（${resumeCamp.title} / ステージ${resumeStage + 1}）。\n続きから再開しますか？（無料）\n\nキャンセルすると最初からREPLAY（${feeToPay} COIN）を選べます。`)) {
+            feeToPay = 0;
+        } else {
+            if (!confirm(`最初からREPLAYしますか？\n${feeToPay} COINを消費します。`)) return;
+            resumeCamp = null;
+        }
+    } else if (feeToPay > 0) {
+        if (curCoins < feeToPay) {
+            return alert(`COINが足りません！\n(必要: ${feeToPay} COIN / 現在: ${curCoins} COIN)`);
+        }
+        if(!confirm(`「${camp.title}」をプレイします。\n${feeToPay} COINを消費しますがよろしいですか？`)) return;
     } else {
         if(!confirm(`「${camp.title}」をプレイしますか？`)) return;
     }
-    
+    if (feeToPay > 0 && curCoins < feeToPay) return alert(`COINが足りません！\n(必要: ${feeToPay} COIN / 現在: ${curCoins} COIN)`);
+
     const sm = document.getElementById('modal-story-select');
     if (sm) sm.classList.add('hidden');
-    
-    currentCampaign = camp;
-    currentStoryStage = 0; 
+
+    currentCampaign = resumeCamp || camp;
+    currentStoryStage = resumeCamp ? resumeStage : 0;
     
     isStoryBattle = true;
     isStoryTransition = true; 
     
     // ★ 部屋作成が成功した時のみCOINを消費する（エラー時は減らない安全設計）
-    const success = await doCreateRoom(true); 
-    if (success && camp.fee > 0) {
-        myPlayerInfo.bp = curCoins - camp.fee;
+    const success = await doCreateRoom(true);
+    if (success && feeToPay > 0) {
+        myPlayerInfo.bp = curCoins - feeToPay;
         myPlayerInfo.coins = myPlayerInfo.bp;
         saveProfile();
     }
@@ -3610,6 +3633,7 @@ window.startStoryStage = async function() {
     }
 
     const stage = currentCampaign.stages[currentStoryStage];
+    try { localStorage.setItem('ec_story_progress', JSON.stringify({ campId: currentCampaign.id, stage: currentStoryStage })); } catch(e) {}
     const overlay = document.getElementById('story-overlay');
     if (!overlay) return;
     overlay.classList.remove('hidden');

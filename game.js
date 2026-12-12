@@ -1480,8 +1480,9 @@ window.importStoryPack = async function() {
     const status = document.getElementById('admin-story-import-status');
     const btn = document.getElementById('btn-story-import');
     const file = fileInput && fileInput.files ? fileInput.files[0] : null;
-    if (!file) return alert('インポートJSONファイルを選択してください');
-    if (!isCloudMode || !currentUserAccount) return alert('Googleログインした状態で実行してください');
+    if (status) status.textContent = '開始: file=' + (file ? file.name + ' ' + file.size : 'なし') + ' cloud=' + isCloudMode + ' account=' + (currentUserAccount ? currentUserAccount.id : 'なし');
+    if (!file) return;
+    if (!isCloudMode || !currentUserAccount) return;
     btn.disabled = true;
     try {
         const pack = JSON.parse(await file.text());

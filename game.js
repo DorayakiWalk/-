@@ -3941,9 +3941,10 @@ window.startStoryBattle = async function() {
     
     isPlayingVsCpu = true;
     isStoryBattle = true;
-    isStoryTransition = false; 
+    isStoryTransition = false;
     currentPhase = 'waiting';
-    playBattleBgm(); 
+    if (stage.bgUrl) document.documentElement.style.setProperty('--battle-bg-image', `url("${stage.bgUrl}")`);
+    playBattleBgm();
     
     const enemyStats = (stage.enemy && stage.enemy.stats) ? stage.enemy.stats : defaultStats;
     const cpuInfo = JSON.parse(JSON.stringify({
@@ -4110,6 +4111,7 @@ window.goNextCampaign = async function() {
 };
 
 window.exitStoryMode = async function() {
+    document.documentElement.style.removeProperty('--battle-bg-image');
     playSE('btn');
     const ref = doc(db, 'artifacts', appIdStr, 'public', 'data', ROOM_COL, currentRoomId);
     await updateDoc(ref, { phase: 'closed', updatedAt: new Date() });

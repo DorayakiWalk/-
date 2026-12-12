@@ -528,7 +528,7 @@ function renderCollection() {
             jobClass: c.stats.jobClass || '',
             rarity: c.stats.rarity || 'N',
             hp: c.stats.hp || 0, atk: c.stats.atk || 0, def: c.stats.def || 0, spd: c.stats.spd || 0,
-            element: (c.stats.element || '').toLowerCase() || undefined,
+            element: ((c.element || c.stats.element) || '').toLowerCase() || undefined,
             iconImage: c.iconImage, origImage: c.origImage,
             _src: c
         }));

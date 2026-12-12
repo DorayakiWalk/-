@@ -475,63 +475,81 @@ if(savedApiKey && apiKeyInput) {
     setApiUIState(true);
 }
 
+let csSelected = null;
+function csStatBar(label, value, max, color) {
+    const pct = Math.max(2, Math.min(100, Math.round((Number(value)||0) / max * 100)));
+    return `<div class="flex items-center gap-2"><span class="text-[9px] font-black text-slate-300 w-8">${label}</span><div class="flex-1 h-2 rounded bg-slate-800 overflow-hidden"><div class="h-full rounded" style="width:${pct}%;background:${color}"></div></div><span class="text-[10px] font-black text-white w-12 text-right">${value ?? '-'}</span></div>`;
+}
+function csSelect(item, el) {
+    csSelected = item;
+    document.querySelectorAll('#collection-grid > div').forEach(d => { d.style.outline = ''; d.style.transform = ''; });
+    if (el) { el.style.outline = '3px solid #22d3ee'; el.style.transform = 'scale(1.06)'; }
+    const img = document.getElementById('cs-preview-img');
+    if (img) img.src = item.origImage || item.iconImage || '';
+    const nm = document.getElementById('cs-preview-name'); if (nm) nm.textContent = item.stats.name || '?';
+    const jb = document.getElementById('cs-preview-job'); if (jb) jb.textContent = item.stats.jobClass || '';
+    const rr = document.getElementById('cs-preview-rarity'); if (rr) rr.textContent = item.stats.rarity || 'N';
+    const st = document.getElementById('cs-preview-stats');
+    if (st) st.innerHTML =
+        csStatBar('HP', item.stats.hp, 9000, '#22c55e') +
+        csStatBar('ATK', item.stats.atk, 1100, '#ef4444') +
+        csStatBar('DEF', item.stats.def, 900, '#3b82f6') +
+        csStatBar('SPD', item.stats.spd, 1000, '#eab308');
+}
 function renderCollection() {
     try {
         const grid = document.getElementById('collection-grid');
         const empty = document.getElementById('collection-empty');
         const title = document.getElementById('collection-title');
-        
         if (!grid || !empty || !title) return;
-
-        if (isCloudMode) title.textContent = "MY DECK (クラウド同期中)";
-        else title.textContent = "MY COLLECTION (ゲスト)";
-
-        grid.innerHTML = '';
-        
-        if (!myCollection || myCollection.length === 0) {
-            grid.classList.add('hidden');
-            empty.classList.remove('hidden');
-            return;
+        const count = (myCollection || []).filter(c => c && c.stats).length;
+        title.textContent = isCloudMode ? `MY DECK ${count}枚（クラウド同期中）` : `MY COLLECTION ${count}枚（ゲスト）`;
+        const warn = document.getElementById('guest-cap-warning');
+        if (warn) {
+            if (!isCloudMode && count >= 80) {
+                warn.textContent = `⚠ ゲスト保存は100枚までです（現在${count}枚）。超えると古いカードから消えます。Googleログインすると上限なしで引き継げます。`;
+                warn.classList.remove('hidden');
+            } else warn.classList.add('hidden');
         }
-        grid.classList.remove('hidden');
-        empty.classList.add('hidden');
-        
+        grid.innerHTML = '';
+        if (!myCollection || count === 0) {
+            grid.classList.add('hidden'); empty.classList.remove('hidden'); return;
+        }
+        grid.classList.remove('hidden'); empty.classList.add('hidden');
+        let firstEl = null, firstItem = null, currentEl = null, currentItem = null;
         myCollection.forEach(item => {
             if (!item || !item.stats) return;
             const rar = item.stats.rarity || 'N';
-            let colColors = 'border-slate-500 text-slate-300';
-            
-            if (rar === 'UR++') colColors = 'border-red-500 text-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]';
-            else if (rar === 'UR+') colColors = 'border-orange-500 text-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.8)]';
-            else if (typeof rar === 'string' && (rar.includes('UR') || rar.includes('SSR'))) colColors = 'border-brand-rare text-brand-rare shadow-[0_0_8px_rgba(234,179,8,0.6)]';
-            else if (typeof rar === 'string' && rar.includes('SR')) colColors = 'border-brand-epic text-brand-epic shadow-[0_0_8px_rgba(168,85,247,0.6)]';
-            
             const card = document.createElement('div');
-            card.className = "bg-slate-800 border border-slate-600 rounded-lg p-2 flex flex-col items-center shadow-lg relative cursor-pointer hover:border-brand-accent transition";
+            card.className = "relative rounded-lg overflow-hidden cursor-pointer bg-slate-900 border border-slate-600 transition";
+            card.style.aspectRatio = '1/1';
+            const isCurrent = myPlayerInfo && myPlayerInfo.stats && myPlayerInfo.stats.name === item.stats.name;
             card.innerHTML = `
-                <img src="${item.origImage}" class="w-full h-32 object-cover rounded mb-1 border border-slate-700" onerror="this.style.display='none'">
-                <div class="text-[10px] font-black text-white truncate w-full text-center mt-1">${item.stats.name || '?'}</div>
-                <div class="text-[9px] font-black ${colColors.split(' ')[0]} ${colColors.split(' ')[1]} border px-1 rounded mt-0.5">${rar}</div>
-            `;
-            
-            card.onclick = async () => {
-                playSE('btn');
-                if(confirm(`「${item.stats.name || 'このカード'}」をプロフィールに設定しますか？`)) {
-                    myPlayerInfo.cardData = item.origImage;
-                    myPlayerInfo.iconData = item.iconImage;
-                    myPlayerInfo.stats = item.stats;
-                    saveProfile();
-                    
-                    aiTempData = { stats: item.stats, origImage: item.origImage, iconImage: item.iconImage };
-                    updateAiCardUI(item.stats, item.origImage, item.iconImage);
-
-                    const modalCol = document.getElementById('modal-collection');
-                    if (modalCol) modalCol.classList.add('hidden');
-                    alert("プロフィールを変更しました！");
-                }
-            };
+                <img src="${item.iconImage || item.origImage}" class="w-full h-full object-cover" onerror="this.style.display='none'">
+                <div class="absolute bottom-0 left-0 right-0 text-[8px] font-black text-white text-center truncate px-0.5 py-0.5" style="background:linear-gradient(transparent,rgba(0,0,0,.85))">${item.stats.name || '?'}</div>
+                <div class="absolute top-0.5 left-0.5 text-[8px] font-black px-1 rounded bg-black/70 text-amber-300 border border-amber-500/60">${rar}</div>
+                ${isCurrent ? '<div class="absolute top-0.5 right-0.5 text-[8px] font-black px-1 rounded bg-cyan-500 text-black">使用中</div>' : ''}`;
+            card.onclick = () => { playSE('btn'); csSelect(item, card); };
             grid.appendChild(card);
+            if (!firstEl) { firstEl = card; firstItem = item; }
+            if (isCurrent && !currentEl) { currentEl = card; currentItem = item; }
         });
+        const decide = document.getElementById('cs-decide');
+        if (decide) decide.onclick = () => {
+            if (!csSelected) return;
+            playSE('btn');
+            myPlayerInfo.cardData = csSelected.origImage;
+            myPlayerInfo.iconData = csSelected.iconImage;
+            myPlayerInfo.stats = csSelected.stats;
+            saveProfile();
+            aiTempData = { stats: csSelected.stats, origImage: csSelected.origImage, iconImage: csSelected.iconImage };
+            updateAiCardUI(csSelected.stats, csSelected.origImage, csSelected.iconImage);
+            const modalCol = document.getElementById('modal-collection');
+            if (modalCol) modalCol.classList.add('hidden');
+            if (typeof updateLobbyPreview === 'function') updateLobbyPreview();
+        };
+        if (currentItem) csSelect(currentItem, currentEl);
+        else if (firstItem) csSelect(firstItem, firstEl);
     } catch(e) { console.warn("コレクション描画エラーを回避", e); }
 }
 
@@ -1100,7 +1118,12 @@ async function saveToCollection(newCardData) {
                 myCollection.unshift(newCardData);
             } catch(e) { console.error(e); }
         } else {
-            myCollection.unshift(newCardData); if(myCollection.length>100) myCollection=myCollection.slice(0,100); 
+            myCollection.unshift(newCardData);
+            if (myCollection.length >= 80 && !localStorage.getItem('elem_clash_guest_cap_warned')) {
+                localStorage.setItem('elem_clash_guest_cap_warned', '1');
+                setTimeout(() => alert('ゲスト保存は100枚までです。超えると古いカードから消えます。Googleログインすると上限なしで引き継げます。'), 300);
+            }
+            if(myCollection.length>100) myCollection=myCollection.slice(0,100); 
             localStorage.setItem('elem_clash_ai_col_v1', JSON.stringify(myCollection));
             
             let vault = JSON.parse(localStorage.getItem('elem_clash_vault_v1') || '[]');
@@ -4005,10 +4028,31 @@ function bindCloudAccount(accountId) {
             
             if (isInitialLoad) { window.hideLoading(); isInitialLoad = false; }
 
-            getDocs(collection(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', accountId, 'cards')).then(snap => {
+            getDocs(collection(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', accountId, 'cards')).then(async snap => {
                 const order = new Map((currentUserAccount.deckIds||[]).map((id,i)=>[String(id),i]));
                 myCollection = snap.docs.map(d=>d.data()).sort((a,b)=>(order.get(String(a.id))??9999)-(order.get(String(b.id))??9999));
                 window.renderStoryAdminUI();
+                // ゲスト時代のカードをクラウドへ引き継ぐ（1回だけ確認）
+                if (!window.__guestMigrated) {
+                    window.__guestMigrated = true;
+                    try {
+                        const guest = JSON.parse(localStorage.getItem('elem_clash_ai_col_v1') || '[]');
+                        const missing = guest.filter(g => g && g.stats && !myCollection.some(c => c.stats && c.stats.name === g.stats.name && c.stats.hp === g.stats.hp));
+                        if (missing.length > 0 && confirm(`ゲスト時代のカードが${missing.length}枚あります。クラウドに引き継ぎますか？`)) {
+                            for (const card of missing) {
+                                const cid = String(card.id || Date.now());
+                                await setDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', accountId, 'cards', cid), JSON.parse(JSON.stringify({ ...card, id: card.id || Number(cid) })));
+                                myCollection.unshift(card);
+                            }
+                            await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', accountId), {
+                                deckIds: [...missing.map(c => c.id), ...(currentUserAccount.deckIds || [])],
+                                cardCount: increment(missing.length)
+                            });
+                            localStorage.removeItem('elem_clash_ai_col_v1');
+                            alert(`ゲストカード${missing.length}枚を引き継ぎました！`);
+                        }
+                    } catch(e) { console.warn("Guest migration error:", e); }
+                }
             }).catch(e => console.warn("Deck load error:", e));
         } else {
             if (!(docSnap.metadata && docSnap.metadata.fromCache)) {

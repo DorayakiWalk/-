@@ -1626,6 +1626,13 @@ window.importStoryPack = async function() {
             }
             await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
         }
+        let replacedCamps = 0;
+        for (const rc of (pack.replaceStages || [])) {
+            const camp = (globalSettings.campaigns || []).find(c => c.title === rc.title && (!rc.stagesLength || (c.stages || []).length === rc.stagesLength));
+            if (!camp) continue;
+            await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages: rc.stages });
+            replacedCamps++;
+        }
         let renamed = 0;
         if (pack.renames) {
             const applyRename = (txt) => { let t = txt; for (const [a, b] of Object.entries(pack.renames)) t = t.split(a).join(b); return t; };

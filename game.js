@@ -3664,7 +3664,7 @@ window.startStoryStage = async function() {
             if (endIndex !== -1) {
                 let tag = text.substring(i + 1, endIndex);
                 i = endIndex + 1;
-                await processActionTag(tag, imgEl, msgBox, currentHTML, !!stage.enemy);
+                const _r = await processActionTag(tag, imgEl, msgBox, currentHTML, !!stage.enemy); if (_r !== undefined) currentHTML = _r;
                 continue;
             }
         }
@@ -3747,6 +3747,9 @@ async function processActionTag(tag, imgEl, msgBox, currentHTML, hasEnemy) {
         }
         const marker = document.getElementById('next-marker');
         if(marker) marker.remove();
+        msgBox.innerHTML = '';
+        msgBox.scrollTop = 0;
+        return '';
     } else if (t.startsWith('wait')) {
         let ms = 1000;
         let parts = t.split(':');

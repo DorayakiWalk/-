@@ -1834,7 +1834,7 @@ class HoneycombShield {
             const se = t - this.shatterStart;
             this.alphaBase = 0.85;
             for (const c of this.cells) {
-                if (se > 180 + c.delay) { c.x += c.vx; c.vy += 0.45; c.y += c.vy; c.rot += c.vr; }
+                if (se > 300 + c.delay) { c.x += c.vx; c.vy += 0.45; c.y += c.vy; c.rot += c.vr; }
             }
             if (se > 1300) this.isDead = true;
         } else if (this.fadePhase === 'out') {
@@ -1869,8 +1869,8 @@ class HoneycombShield {
         if (this.fadePhase === 'shatter') {
             const se = performance.now() - this.shatterStart;
             // まずヒビが走る
-            if (se < 260) {
-                ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.shadowColor = '#fff'; ctx.shadowBlur = 12;
+            if (se < 420) {
+                ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.5; ctx.shadowColor = '#fff'; ctx.shadowBlur = 12;
                 ctx.globalAlpha = Math.min(1, se / 120);
                 for (let i = 0; i < 9; i++) {
                     const a = (Math.PI * 2 / 9) * i + 0.3;
@@ -1886,10 +1886,10 @@ class HoneycombShield {
             }
             ctx.strokeStyle = this.color; ctx.fillStyle = this.color;
             for (const c of this.cells) {
-                const started = se > 180 + c.delay;
+                const started = se > 300 + c.delay;
                 ctx.save();
                 ctx.translate(c.x, c.y); ctx.rotate(c.rot);
-                ctx.globalAlpha = started ? Math.max(0, 0.85 - (se - 180 - c.delay) / 900) : 0.85;
+                ctx.globalAlpha = started ? Math.max(0, 0.85 - (se - 300 - c.delay) / 900) : 0.85;
                 ctx.beginPath();
                 for (let i = 0; i < 6; i++) {
                     const a = Math.PI / 3 * i;

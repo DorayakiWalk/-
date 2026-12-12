@@ -513,86 +513,49 @@ function csSelect(item, el) {
 }
 function renderCollection() {
     try {
-        const grid = document.getElementById('collection-grid');
-        const empty = document.getElementById('collection-empty');
-        const title = document.getElementById('collection-title');
-        if (!grid || !empty || !title) return;
-        const count = (myCollection || []).filter(c => c && c.stats).length;
-        title.textContent = isCloudMode ? `MY DECK ${count}枚（クラウド同期中）` : `MY COLLECTION ${count}枚（ゲスト）`;
+        const cards = (myCollection || []).filter(c => c && c.stats);
         const warn = document.getElementById('guest-cap-warning');
         if (warn) {
-            if (!isCloudMode && count >= 80) {
-                warn.textContent = `⚠ ゲスト保存は100枚までです（現在${count}枚）。超えると古いカードから消えます。Googleログインすると上限なしで引き継げます。`;
+            if (!isCloudMode && cards.length >= 80) {
+                warn.textContent = `⚠ ゲスト保存は100枚までです（現在${cards.length}枚）。超えると古いカードから消えます。Googleログインすると上限なしで引き継げます。`;
                 warn.classList.remove('hidden');
             } else warn.classList.add('hidden');
         }
-        const deckIds = csDeckIds();
-        const deckSet = new Set(deckIds);
-        const tabDeck = document.getElementById('cs-tab-deck');
-        const tabAll = document.getElementById('cs-tab-all');
-        const editBtn = document.getElementById('cs-edit-toggle');
-        const note = document.getElementById('cs-deck-note');
-        const tabStyle = (el, active) => { if (!el) return; el.style.background = active ? 'linear-gradient(90deg,#0891b2,#22d3ee)' : '#1e293b'; el.style.color = active ? '#000' : '#cbd5e1'; el.style.borderColor = active ? '#22d3ee' : '#475569'; };
-        tabStyle(tabDeck, csMode === 'deck'); tabStyle(tabAll, csMode === 'all');
-        if (tabDeck) { tabDeck.textContent = `⭐ デッキ ${deckIds.length}枚`; tabDeck.onclick = () => { csMode = 'deck'; renderCollection(); }; }
-        if (tabAll) { tabAll.textContent = `全部 ${count}枚`; tabAll.onclick = () => { csMode = 'all'; renderCollection(); }; }
-        if (editBtn) { editBtn.textContent = csEdit ? '編成おわり' : '編成'; editBtn.style.background = csEdit ? '#f59e0b' : '#1e293b'; editBtn.style.color = csEdit ? '#000' : '#e2e8f0'; editBtn.onclick = () => { csEdit = !csEdit; if (csEdit) csMode = 'all'; renderCollection(); }; }
-        if (note) note.textContent = csEdit ? 'タップでデッキに入れる／外す（最大20枚）' : (csMode === 'deck' && deckIds.length === 0 ? 'デッキが空です。「編成」からカードを選んでね' : '');
-        const list = (myCollection || []).filter(c => c && c.stats && (csMode === 'all' || deckSet.has(String(c.id))));
-        grid.innerHTML = '';
-        if (list.length === 0) {
-            grid.classList.add('hidden'); empty.classList.remove('hidden'); return;
-        }
-        grid.classList.remove('hidden'); empty.classList.add('hidden');
-        let firstEl = null, firstItem = null, currentEl = null, currentItem = null;
-        list.forEach(item => {
-            if (!item || !item.stats) return;
-            const rar = item.stats.rarity || 'N';
-            const card = document.createElement('div');
-            card.className = "relative rounded-lg overflow-hidden cursor-pointer bg-slate-900 border border-slate-600 transition";
-            card.style.aspectRatio = '1/1';
-            const isCurrent = myPlayerInfo && myPlayerInfo.stats && myPlayerInfo.stats.name === item.stats.name;
-            card.innerHTML = `
-                <img src="${item.iconImage || item.origImage}" class="w-full h-full object-cover" onerror="this.style.display='none'">
-                <div class="absolute bottom-0 left-0 right-0 text-[8px] font-black text-white text-center truncate px-0.5 py-0.5" style="background:linear-gradient(transparent,rgba(0,0,0,.85))">${item.stats.name || '?'}</div>
-                <div class="absolute top-0.5 left-0.5 text-[8px] font-black px-1 rounded bg-black/70 text-amber-300 border border-amber-500/60">${rar}</div>
-                ${deckSet.has(String(item.id)) ? '<div class="absolute bottom-4 right-0.5 text-[10px]">⭐</div>' : ''}
-                ${isCurrent ? '<div class="absolute top-0.5 right-0.5 text-[8px] font-black px-1 rounded bg-cyan-500 text-black">使用中</div>' : ''}`;
-            card.onclick = async () => {
-                playSE('btn');
-                if (csEdit) {
-                    let ids = csDeckIds();
-                    if (ids.includes(String(item.id))) ids = ids.filter(id => id !== String(item.id));
-                    else {
-                        if (ids.length >= 20) { alert('デッキは20枚までです。先に1枚外してね。'); return; }
-                        ids = [String(item.id), ...ids];
-                    }
-                    await csSaveDeckIds(ids);
-                    renderCollection();
-                    return;
-                }
-                csSelect(item, card);
-            };
-            grid.appendChild(card);
-            if (!firstEl) { firstEl = card; firstItem = item; }
-            if (isCurrent && !currentEl) { currentEl = card; currentItem = item; }
+        if (!window.ElementalClashSelect || cards.length === 0) return;
+        const flat = cards.map(c => ({
+            id: String(c.id),
+            name: c.stats.name || '?',
+            jobClass: c.stats.jobClass || '',
+            rarity: c.stats.rarity || 'N',
+            hp: c.stats.hp || 0, atk: c.stats.atk || 0, def: c.stats.def || 0, spd: c.stats.spd || 0,
+            element: (c.stats.element || '').toLowerCase() || undefined,
+            iconImage: c.iconImage, origImage: c.origImage,
+            _src: c
+        }));
+        const deckIds = csDeckIds().filter(id => flat.some(c => c.id === id)).slice(0, 20);
+        const current = flat.find(c => myPlayerInfo && myPlayerInfo.stats && myPlayerInfo.stats.name === c.name);
+        window.ElementalClashSelect.init({
+            cards: flat,
+            initialDeckIds: deckIds,
+            initialTab: deckIds.length > 0 ? 'deck' : 'all',
+            initialSelectedId: current ? current.id : flat[0].id,
+            initialInUseId: current ? current.id : null,
+            onDeckChange: (ids) => { csSaveDeckIds(ids.map(String)); },
+            onConfirm: (card) => {
+                const src = card._src;
+                myPlayerInfo.cardData = src.origImage;
+                myPlayerInfo.iconData = src.iconImage;
+                myPlayerInfo.stats = src.stats;
+                saveProfile();
+                aiTempData = { stats: src.stats, origImage: src.origImage, iconImage: src.iconImage };
+                updateAiCardUI(src.stats, src.origImage, src.iconImage);
+                if (typeof updateLobbyPreview === 'function') updateLobbyPreview();
+            },
+            onStart: () => {
+                const modalCol = document.getElementById('modal-collection');
+                if (modalCol) modalCol.classList.add('hidden');
+            }
         });
-        const decide = document.getElementById('cs-decide');
-        if (decide) decide.onclick = () => {
-            if (!csSelected) return;
-            playSE('btn');
-            myPlayerInfo.cardData = csSelected.origImage;
-            myPlayerInfo.iconData = csSelected.iconImage;
-            myPlayerInfo.stats = csSelected.stats;
-            saveProfile();
-            aiTempData = { stats: csSelected.stats, origImage: csSelected.origImage, iconImage: csSelected.iconImage };
-            updateAiCardUI(csSelected.stats, csSelected.origImage, csSelected.iconImage);
-            const modalCol = document.getElementById('modal-collection');
-            if (modalCol) modalCol.classList.add('hidden');
-            if (typeof updateLobbyPreview === 'function') updateLobbyPreview();
-        };
-        if (currentItem) csSelect(currentItem, currentEl);
-        else if (firstItem) csSelect(firstItem, firstEl);
     } catch(e) { console.warn("コレクション描画エラーを回避", e); }
 }
 

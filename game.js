@@ -4335,8 +4335,9 @@ function summonPick(rng,arr){return arr[Math.floor(rng()*arr.length)];}
 function summonRoll(kind,seed){
  const rng=summonRng(seed),roll=rng();
  const rarity=kind==='code'?(roll<.70?'R':roll<.95?'SR':'SSR'):(roll<.75?'R':'SR');
- const parts={bg:summonPick(rng,SUMMON_THEMES),char:summonPick(rng,SUMMON_THEMES),back:summonPick(rng,SUMMON_THEMES),magic:summonPick(rng,SUMMON_THEMES)};
- const element=SUMMON_ELEM[parts.char];
+ const element=summonPick(rng,['fire','water','thunder']);
+ const group=SUMMON_THEMES.filter(t=>SUMMON_ELEM[t]===element);
+ const parts={bg:summonPick(rng,group),char:summonPick(rng,group),back:summonPick(rng,group),magic:summonPick(rng,group)};
  const base=summonPick(rng,SUMMON_NAMES[parts.char]),suffix=summonPick(rng,['・ノア','・ルナ','・セラ','・リオ','・ミラ','・カイ','・ユナ','・レン']);
  const band={R:[1500,1800,240,300,190,250,180,250],SR:[1750,2100,290,360,240,310,230,320],SSR:[2050,2450,350,430,300,380,290,390]}[rarity];
  const ri=(a,b)=>Math.round(a+rng()*(b-a));

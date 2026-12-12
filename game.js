@@ -4142,7 +4142,7 @@ const SUMMON_THEMES=['fire','water','thunder','sakura','cosmic','cosmic2','pink-
 const SUMMON_ELEM={fire:'fire',water:'water',thunder:'thunder',sakura:'fire',cosmic:'water',cosmic2:'water','pink-twintail':'fire','male-fire':'fire','male-dark':'thunder','male-holy':'thunder'};
 const SUMMON_NAMES={fire:['炎華','焔姫','紅蓮'],water:['蒼流','水鏡','深海'],thunder:['雷閃','紫電','轟雷'],sakura:['桜霞','花守','緋桜'],cosmic:['星詠','銀河','天聖'],cosmic2:['星詠','銀河','天聖'],'pink-twintail':['桃恋','夢見','苺姫'],'male-fire':['焔牙','紅騎士','炎将'],'male-dark':['闇月','影葬','冥府'],'male-holy':['聖槍','白銀','天騎士']};
 const SUMMON_JOBS=['VALKYRIE','MAGE','KNIGHT','PALADIN','SORCERER','GUARDIAN'];
-let summonBusy=false,lastSummonCard=null,summonAssetsPromise=null;
+let summonBusy=false,lastSummonCard=null,summonAssetsPromise=null,summonBannerPromise=null;
 function summonSeed(){const a=new Uint32Array(2);crypto.getRandomValues(a);return a[0].toString(36)+a[1].toString(36);}
 function summonRng(seed){let h=2166136261;for(const c of seed){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return()=>{h+=0x6D2B79F5;let t=h;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296;};}
 function summonPick(rng,arr){return arr[Math.floor(rng()*arr.length)];}
@@ -4156,6 +4156,7 @@ function summonRoll(kind,seed){
  const ri=(a,b)=>Math.round(a+rng()*(b-a));
  return {seed,rarity,parts,element,magicMode:rng()<.5?'feet':'behind',stats:{name:base+suffix,jobClass:summonPick(rng,SUMMON_JOBS),rarity,element,hp:ri(band[0],band[1]),atk:ri(band[2],band[3]),def:ri(band[4],band[5]),spd:ri(band[6],band[7])}};
 }
+function loadSummonBanner(){const apply=()=>{if(!window.EC_SUMMON_BANNER)return;document.querySelectorAll('img[data-summon-banner]').forEach(im=>{im.onload=()=>im.classList.remove('opacity-0');im.src=window.EC_SUMMON_BANNER;});};if(window.EC_SUMMON_BANNER){apply();return Promise.resolve();}if(!summonBannerPromise)summonBannerPromise=new Promise(res=>{const sc=document.createElement('script');sc.src='./summon-banner.js?v=001';sc.onload=()=>{apply();res();};sc.onerror=()=>res();document.head.appendChild(sc);});return summonBannerPromise;}
 function loadSummonAssets(){if(window.EC_SUMMON_ASSETS)return Promise.resolve(window.EC_SUMMON_ASSETS);if(!summonAssetsPromise)summonAssetsPromise=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='./summon-assets.js?v=001';sc.onload=()=>res(window.EC_SUMMON_ASSETS);sc.onerror=()=>rej(new Error('召喚素材の読込に失敗しました'));document.head.appendChild(sc);});return summonAssetsPromise;}
 function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src;});}
 async function composeSummonCard(roll){
@@ -4187,7 +4188,7 @@ async function composeSummonCard(roll){
 function summonAccount(){return (currentUser&&!currentUser.isAnonymous&&currentUserAccount&&currentUserAccount.id===currentUser.uid)?currentUserAccount:null;}
 function summonStatus(t){const e=document.getElementById('summon-status');if(e)e.textContent=t||'';}
 function refreshSummonBalances(){const e=document.getElementById('summon-balances');if(!e)return;const a=summonAccount();e.textContent=a?`🪙 ${Number(a.coins||0).toLocaleString()}G`:'Googleログインが必要です（ゲストでは召喚できません）';}
-async function openSummon(code){const m=document.getElementById('modal-summon');if(m){m.classList.remove('hidden');m.classList.add('flex');const sp=document.getElementById('summon-panel');if(sp)sp.scrollTop=0;}if(code)document.getElementById('summon-code').value=code;refreshSummonBalances();loadSummonAssets().catch(e=>summonStatus(e.message));}
+async function openSummon(code){const m=document.getElementById('modal-summon');if(m){m.classList.remove('hidden');m.classList.add('flex');const sp=document.getElementById('summon-panel');if(sp)sp.scrollTop=0;}if(code)document.getElementById('summon-code').value=code;refreshSummonBalances();loadSummonBanner();loadSummonAssets().catch(e=>summonStatus(e.message));}
 async function doSummon(kind){
  if(summonBusy)return;const acct=summonAccount();
  if(!acct){summonStatus('Googleログインが必要です');window.openLoginModal();return;}
@@ -4289,6 +4290,7 @@ async function repairSummonCards(){
 }
 document.getElementById('btn-summon-repair')?.addEventListener('click',repairSummonCards);
 window.openSummon=openSummon;
+if('requestIdleCallback' in window)requestIdleCallback(()=>loadSummonBanner(),{timeout:2500});else setTimeout(loadSummonBanner,1500);
 const __summonCodeParam=new URLSearchParams(location.search).get('GACHA');
 if(__summonCodeParam)setTimeout(()=>openSummon(__summonCodeParam.toUpperCase()),900);
 

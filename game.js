@@ -4183,7 +4183,7 @@ async function composeSummonCard(roll){
 function summonAccount(){return (currentUser&&!currentUser.isAnonymous&&currentUserAccount&&currentUserAccount.id===currentUser.uid)?currentUserAccount:null;}
 function summonStatus(t){const e=document.getElementById('summon-status');if(e)e.textContent=t||'';}
 function refreshSummonBalances(){const e=document.getElementById('summon-balances');if(!e)return;const a=summonAccount();e.textContent=a?`🪙 ${Number(a.coins||0).toLocaleString()}G　🔮 ${Number(a.pachinkoBalls||0).toLocaleString()}玉`:'Googleログインが必要です（ゲストでは召喚できません）';}
-async function openSummon(code){const m=document.getElementById('modal-summon');if(m){m.classList.remove('hidden');m.classList.add('flex');}if(code)document.getElementById('summon-code').value=code;refreshSummonBalances();loadSummonAssets().catch(e=>summonStatus(e.message));}
+async function openSummon(code){const m=document.getElementById('modal-summon');if(m){m.classList.remove('hidden');m.classList.add('flex');const sp=document.getElementById('summon-panel');if(sp)sp.scrollTop=0;}if(code)document.getElementById('summon-code').value=code;refreshSummonBalances();loadSummonAssets().catch(e=>summonStatus(e.message));}
 async function doSummon(kind){
  if(summonBusy)return;const acct=summonAccount();
  if(!acct){summonStatus('Googleログインが必要です');window.openLoginModal();return;}
@@ -4221,7 +4221,7 @@ async function doSummon(kind){
   if(kind==='coin'){myPlayerInfo.coins=myPlayerInfo.bp=Math.max(0,Number(myPlayerInfo.coins||0)-SUMMON_COIN_COST);updateLobbyPreview();}
   const img=document.getElementById('summon-result-img');img.src=card.origImage;
   document.getElementById('summon-result-name').textContent=`${roll.rarity} ${roll.stats.name}（${roll.element.toUpperCase()}）`;
-  const r=document.getElementById('summon-result');r.classList.remove('hidden');r.firstElementChild.classList.remove('summon-flash');void r.offsetWidth;r.firstElementChild.classList.add('summon-flash');
+  const r=document.getElementById('summon-result');r.classList.remove('hidden');r.firstElementChild.classList.remove('summon-flash');void r.offsetWidth;r.firstElementChild.classList.add('summon-flash');setTimeout(()=>r.scrollIntoView({behavior:'smooth',block:'nearest'}),60);
   summonStatus('召喚成功！図鑑に追加しました');try{playSE('open');}catch(e){}
  }catch(e){console.error(e);summonStatus(e.message||'召喚に失敗しました（消費されていません）');}
  finally{summonBusy=false;refreshSummonBalances();}

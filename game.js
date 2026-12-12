@@ -169,7 +169,32 @@ const SE = {
     glassBreak: new Audio('https://assets.mixkit.co/active_storage/sfx/2686/2686-preview.mp3'),
     glass: new Audio('https://assets.mixkit.co/active_storage/sfx/2686/2686-preview.mp3')
 };
-const playSE = (name) => { try { SE[name].volume = 0.5; SE[name].currentTime = 0; SE[name].play().catch(()=>{}); } catch(e){} };
+const playSE = (name) => {
+    if (name === 'run' || name === 'walk') {
+        // 足音は合成（mixkitのrunはボールのバウンド音だったため）
+        try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            window.__ecSeCtx = window.__ecSeCtx || new AC();
+            const ac = window.__ecSeCtx; if (ac.state === 'suspended') ac.resume();
+            const steps = name === 'run' ? 6 : 4;
+            const interval = name === 'run' ? 0.16 : 0.32;
+            for (let i = 0; i < steps; i++) {
+                const t = ac.currentTime + i * interval;
+                const len = Math.floor(ac.sampleRate * 0.07);
+                const buf = ac.createBuffer(1, len, ac.sampleRate);
+                const d = buf.getChannelData(0);
+                for (let j = 0; j < len; j++) d[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / len, 2);
+                const src = ac.createBufferSource(); src.buffer = buf;
+                const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700;
+                const g = ac.createGain(); g.gain.value = 0.35;
+                src.connect(f); f.connect(g); g.connect(ac.destination);
+                src.start(t);
+            }
+        } catch(e) {}
+        return;
+    }
+    try { SE[name].volume = 0.5; SE[name].currentTime = 0; SE[name].play().catch(()=>{}); } catch(e){}
+};
 
 const ELEMENTS = [
     { id: 'FIRE', icon: '🔥', color: '#ef4444', shadow: '#f97316' },

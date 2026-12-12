@@ -3,7 +3,7 @@
 // ==========================================
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-import { getFirestore, doc, setDoc, onSnapshot, getDoc, getDocFromServer, updateDoc, increment, collection, query, orderBy, limit, getDocs, deleteDoc, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { getFirestore, doc, setDoc, onSnapshot, getDoc, getDocFromServer, updateDoc, increment, collection, query, orderBy, limit, getDocs, deleteDoc, where, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 const firebaseConfig = { apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac", authDomain: "voice-chat-streamer.firebaseapp.com", projectId: "voice-chat-streamer", storageBucket: "voice-chat-streamer.firebasestorage.app", messagingSenderId: "403894004803", appId: "1:403894004803:web:c75b2d63b57f5f4ab978f6" };
 const app = initializeApp(firebaseConfig);
@@ -1090,7 +1090,7 @@ async function saveToCollection(newCardData) {
                 await setDoc(cardRef, JSON.parse(JSON.stringify(newCardData)));
                 
                 let newDeckIds = [newCardData.id, ...(currentUserAccount.deckIds || [])];
-                if(newDeckIds.length > 20) newDeckIds = newDeckIds.slice(0, 20); 
+                /* deckIds上限なし: 古いカードを隠さない */ 
                 
                 await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', currentUserAccount.id), {
                     deckIds: newDeckIds,
@@ -1098,11 +1098,9 @@ async function saveToCollection(newCardData) {
                 });
                 
                 myCollection.unshift(newCardData);
-                if(myCollection.length > 20) myCollection.pop();
             } catch(e) { console.error(e); }
         } else {
-            myCollection.unshift(newCardData);
-            if(myCollection.length > 20) myCollection.pop(); 
+            myCollection.unshift(newCardData); if(myCollection.length>100) myCollection=myCollection.slice(0,100); 
             localStorage.setItem('elem_clash_ai_col_v1', JSON.stringify(myCollection));
             
             let vault = JSON.parse(localStorage.getItem('elem_clash_vault_v1') || '[]');
@@ -3961,17 +3959,11 @@ function bindCloudAccount(accountId) {
             
             if (isInitialLoad) { window.hideLoading(); isInitialLoad = false; }
 
-            const deckIds = currentUserAccount.deckIds || [];
-            if (deckIds.length > 0) {
-                Promise.all(
-                    deckIds.map(cid => getDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', accountId, 'cards', String(cid))))
-                ).then(snaps => {
-                    myCollection = snaps.filter(s => s.exists()).map(s => s.data());
-                    window.renderStoryAdminUI();
-                }).catch(e => console.warn("Deck load error:", e));
-            } else {
-                myCollection = [];
-            }
+            getDocs(collection(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', accountId, 'cards')).then(snap => {
+                const order = new Map((currentUserAccount.deckIds||[]).map((id,i)=>[String(id),i]));
+                myCollection = snap.docs.map(d=>d.data()).sort((a,b)=>(order.get(String(a.id))??9999)-(order.get(String(b.id))??9999));
+                window.renderStoryAdminUI();
+            }).catch(e => console.warn("Deck load error:", e));
         } else {
             if (!(docSnap.metadata && docSnap.metadata.fromCache)) {
                 // ★ 残高リセット事故防止（2026-11-24）: サーバーで実データを確認し、本当に口座がない時だけ初期化する
@@ -4143,6 +4135,133 @@ async function initAuth() {
         if (isInitialLoad) { window.hideLoading(); isInitialLoad = false; }
     } 
 }
+
+// ===== 召喚 (code / coin / balls) =====
+const SUMMON_COIN_COST=50, SUMMON_BALL_COST=1000;
+const SUMMON_THEMES=['fire','water','thunder','sakura','cosmic','cosmic2','pink-twintail','male-fire','male-dark','male-holy'];
+const SUMMON_ELEM={fire:'fire',water:'water',thunder:'thunder',sakura:'fire',cosmic:'water',cosmic2:'water','pink-twintail':'fire','male-fire':'fire','male-dark':'thunder','male-holy':'thunder'};
+const SUMMON_NAMES={fire:['炎華','焔姫','紅蓮'],water:['蒼流','水鏡','深海'],thunder:['雷閃','紫電','轟雷'],sakura:['桜霞','花守','緋桜'],cosmic:['星詠','銀河','天聖'],cosmic2:['星詠','銀河','天聖'],'pink-twintail':['桃恋','夢見','苺姫'],'male-fire':['焔牙','紅騎士','炎将'],'male-dark':['闇月','影葬','冥府'],'male-holy':['聖槍','白銀','天騎士']};
+const SUMMON_JOBS=['VALKYRIE','MAGE','KNIGHT','PALADIN','SORCERER','GUARDIAN'];
+let summonBusy=false,lastSummonCard=null,summonAssetsPromise=null;
+function summonSeed(){const a=new Uint32Array(2);crypto.getRandomValues(a);return a[0].toString(36)+a[1].toString(36);}
+function summonRng(seed){let h=2166136261;for(const c of seed){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return()=>{h+=0x6D2B79F5;let t=h;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296;};}
+function summonPick(rng,arr){return arr[Math.floor(rng()*arr.length)];}
+function summonRoll(kind,seed){
+ const rng=summonRng(seed),roll=rng();
+ const rarity=kind==='code'?(roll<.70?'R':roll<.95?'SR':'SSR'):(roll<.75?'R':'SR');
+ const parts={bg:summonPick(rng,SUMMON_THEMES),char:summonPick(rng,SUMMON_THEMES),back:summonPick(rng,SUMMON_THEMES),magic:summonPick(rng,SUMMON_THEMES)};
+ const element=SUMMON_ELEM[parts.char];
+ const base=summonPick(rng,SUMMON_NAMES[parts.char]),suffix=summonPick(rng,['・ノア','・ルナ','・セラ','・リオ','・ミラ','・カイ','・ユナ','・レン']);
+ const band={R:[1500,1800,240,300,190,250,180,250],SR:[1750,2100,290,360,240,310,230,320],SSR:[2050,2450,350,430,300,380,290,390]}[rarity];
+ const ri=(a,b)=>Math.round(a+rng()*(b-a));
+ return {seed,rarity,parts,element,magicMode:rng()<.5?'feet':'behind',stats:{name:base+suffix,jobClass:summonPick(rng,SUMMON_JOBS),rarity,element,hp:ri(band[0],band[1]),atk:ri(band[2],band[3]),def:ri(band[4],band[5]),spd:ri(band[6],band[7])}};
+}
+function loadSummonAssets(){if(window.EC_SUMMON_ASSETS)return Promise.resolve(window.EC_SUMMON_ASSETS);if(!summonAssetsPromise)summonAssetsPromise=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='./summon-assets.js?v=001';sc.onload=()=>res(window.EC_SUMMON_ASSETS);sc.onerror=()=>rej(new Error('召喚素材の読込に失敗しました'));document.head.appendChild(sc);});return summonAssetsPromise;}
+function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src;});}
+async function composeSummonCard(roll){
+ const A=await loadSummonAssets();
+ const [bg,back,magic,char]=await Promise.all(['bg','back','magic','char'].map(k=>loadImg(A[k][roll.parts[k]])));
+ const cv=document.createElement('canvas');cv.width=400;cv.height=560;const x=cv.getContext('2d');
+ const cover=(im)=>{const sc=Math.max(400/im.width,560/im.height),w=im.width*sc,h=im.height*sc;x.drawImage(im,(400-w)/2,(560-h)/2,w,h);};
+ const contain=(im,w,cx,cy,alpha=1)=>{const h=w*im.height/im.width;x.save();x.globalAlpha=alpha;x.drawImage(im,cx-w/2,cy-h/2,w,h);x.restore();};
+ cover(bg);x.fillStyle='rgba(0,0,20,.18)';x.fillRect(0,0,400,560);
+ if(roll.magicMode==='behind')contain(magic,330,200,250,.55);
+ contain(back,390,200,245,.96);
+ if(roll.magicMode==='feet'){x.save();x.translate(200,482);x.scale(1,.42);x.globalAlpha=.9;x.drawImage(magic,-180,-180,360,360);x.restore();}
+ const ch=455,cw=ch*char.width/char.height;x.drawImage(char,(400-cw)/2,492-ch,cw,ch);
+ const col={R:'#38bdf8',SR:'#c084fc',SSR:'#fbbf24'}[roll.rarity];
+ const grad=x.createLinearGradient(0,0,400,560);grad.addColorStop(0,'rgba(255,255,255,.35)');grad.addColorStop(.5,'rgba(255,255,255,0)');grad.addColorStop(1,col+'55');x.fillStyle=grad;x.fillRect(0,0,400,560);
+ x.strokeStyle=col;x.lineWidth=10;x.strokeRect(5,5,390,550);x.strokeStyle='rgba(255,255,255,.75)';x.lineWidth=2;x.strokeRect(14,14,372,532);
+ x.fillStyle='rgba(0,0,0,.72)';x.fillRect(14,468,372,78);
+ x.fillStyle=col;x.font='900 24px sans-serif';x.textAlign='left';x.fillText(roll.rarity,24,498);
+ x.fillStyle='#fff';x.font='900 25px sans-serif';x.fillText(roll.stats.name,92,498);
+ x.font='700 15px sans-serif';x.fillStyle='#e2e8f0';x.fillText(`${{fire:'🔥FIRE',water:'💧WATER',thunder:'⚡THUNDER'}[roll.element]}  ${roll.stats.jobClass}`,24,524);
+ x.textAlign='right';x.fillText(`HP${roll.stats.hp} ATK${roll.stats.atk}`,376,524);
+ const icon=document.createElement('canvas');icon.width=icon.height=100;icon.getContext('2d').drawImage(cv,125,55,150,150,0,0,100,100);
+ return {origImage:cv.toDataURL('image/jpeg',.86),iconImage:icon.toDataURL('image/jpeg',.86)};
+}
+function summonAccount(){return (currentUser&&!currentUser.isAnonymous&&currentUserAccount&&currentUserAccount.id===currentUser.uid)?currentUserAccount:null;}
+function summonStatus(t){const e=document.getElementById('summon-status');if(e)e.textContent=t||'';}
+function refreshSummonBalances(){const e=document.getElementById('summon-balances');if(!e)return;const a=summonAccount();e.textContent=a?`🪙 ${Number(a.coins||0).toLocaleString()}G　🔮 ${Number(a.pachinkoBalls||0).toLocaleString()}玉`:'Googleログインが必要です（ゲストでは召喚できません）';}
+async function openSummon(code){const m=document.getElementById('modal-summon');if(m){m.classList.remove('hidden');m.classList.add('flex');}if(code)document.getElementById('summon-code').value=code;refreshSummonBalances();loadSummonAssets().catch(e=>summonStatus(e.message));}
+async function doSummon(kind){
+ if(summonBusy)return;const acct=summonAccount();
+ if(!acct){summonStatus('Googleログインが必要です');window.openLoginModal();return;}
+ const code=kind==='code'?document.getElementById('summon-code').value.trim().toUpperCase():'';
+ if(kind==='code'&&!/^[A-Z2-9]{6,16}$/.test(code)){summonStatus('コードを確認してください');return;}
+ summonBusy=true;summonStatus('召喚中…');
+ try{
+  const seed=summonSeed(),roll=summonRoll(kind,seed),imgs=await composeSummonCard(roll);
+  const cardId=kind==='code'?`summon_${code}`:`summon_${Date.now()}_${seed}`;
+  const card={id:cardId,stats:roll.stats,origImage:imgs.origImage,iconImage:imgs.iconImage,source:'summon',summonKind:kind,gachaCode:code||null,seed,poolVersion:1,parts:roll.parts,element:roll.element,createdAt:Date.now()};
+  const uid=acct.id,acctRef=doc(db,'artifacts',appIdStr,'public','data','accounts',uid);
+  const cardRef=doc(db,'artifacts',appIdStr,'public','data','accounts',uid,'cards',cardId);
+  await runTransaction(db,async tx=>{
+   const aSnap=await tx.get(acctRef);if(!aSnap.exists())throw new Error('アカウントが見つかりません');
+   const a=aSnap.data();let patch={deckIds:[cardId,...(a.deckIds||[]).filter(id=>String(id)!==cardId)],cardCount:Number(a.cardCount||0)+1};
+   if(kind==='coin'){if(Number(a.coins||0)<SUMMON_COIN_COST)throw new Error('コインが足りません（50G必要）');patch.coins=Number(a.coins)-SUMMON_COIN_COST;}
+   if(kind==='balls'){if(Number(a.pachinkoBalls||0)<SUMMON_BALL_COST)throw new Error('出玉が足りません（1000玉必要）');patch.pachinkoBalls=Number(a.pachinkoBalls)-SUMMON_BALL_COST;}
+   if(kind==='code'){
+    const codeRef=doc(db,'artifacts',appIdStr,'public','data','gacha_codes',code);
+    const redeemRef=doc(db,'artifacts',appIdStr,'public','data','accounts',uid,'gacha_redeems',code);
+    const [cSnap,rSnap]=await Promise.all([tx.get(codeRef),tx.get(redeemRef)]);
+    if(!cSnap.exists())throw new Error('コードが見つかりません');
+    const c=cSnap.data(),now=Date.now();
+    const ms=v=>v?(v.toMillis?v.toMillis():Number(v)):0;
+    if(c.enabled===false)throw new Error('このコードは無効です');
+    if(ms(c.startsAt)&&now<ms(c.startsAt))throw new Error('このコードはまだ開始前です');
+    if(ms(c.endsAt)&&now>ms(c.endsAt))throw new Error('このコードは期限切れです');
+    if(rSnap.exists())throw new Error('このコードは受け取り済みです');
+    tx.set(redeemRef,{code,cardId,seed,rarity:roll.rarity,claimedAt:serverTimestamp()});
+    tx.update(codeRef,{redeemCount:Number(c.redeemCount||0)+1});
+   }
+   tx.set(cardRef,card);tx.update(acctRef,patch);
+  });
+  lastSummonCard=card;myCollection=[card,...myCollection.filter(c=>String(c.id)!==cardId)];
+  if(kind==='coin'){myPlayerInfo.coins=myPlayerInfo.bp=Math.max(0,Number(myPlayerInfo.coins||0)-SUMMON_COIN_COST);updateLobbyPreview();}
+  const img=document.getElementById('summon-result-img');img.src=card.origImage;
+  document.getElementById('summon-result-name').textContent=`${roll.rarity} ${roll.stats.name}（${roll.element.toUpperCase()}）`;
+  const r=document.getElementById('summon-result');r.classList.remove('hidden');r.firstElementChild.classList.remove('summon-flash');void r.offsetWidth;r.firstElementChild.classList.add('summon-flash');
+  summonStatus('召喚成功！図鑑に追加しました');try{playSE('open');}catch(e){}
+ }catch(e){console.error(e);summonStatus(e.message||'召喚に失敗しました（消費されていません）');}
+ finally{summonBusy=false;refreshSummonBalances();}
+}
+function isSummonAdmin(){return currentUser&&!currentUser.isAnonymous&&globalSettings.adminUid&&currentUser.uid===globalSettings.adminUid;}
+async function adminCreateSummonCode(){
+ if(!isSummonAdmin())return alert('管理者Googleアカウント本人でログインしてください');
+ const label=document.getElementById('admin-summon-label').value.trim()||'召喚コード';
+ const days=Number(document.getElementById('admin-summon-days').value);
+ const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let code='';const a=new Uint32Array(8);crypto.getRandomValues(a);for(const n of a)code+=chars[n%chars.length];
+ try{await setDoc(doc(db,'artifacts',appIdStr,'public','data','gacha_codes',code),{label,enabled:true,startsAt:Date.now(),endsAt:days?Date.now()+days*86400000:0,poolVersion:1,redeemCount:0,createdAt:serverTimestamp(),createdBy:currentUser.uid});
+ await navigator.clipboard.writeText(`${location.origin}${location.pathname}?GACHA=${code}`).catch(()=>{});
+ alert(`コード ${code} を発行し、リンクをコピーしました`);adminListSummonCodes();
+ }catch(e){alert('発行失敗: '+e.message+'\nFirestoreルール更新が必要な場合があります');}
+}
+async function adminListSummonCodes(){
+ const box=document.getElementById('admin-summon-list');if(!box)return;
+ if(!isSummonAdmin()){box.textContent='管理者Googleアカウント本人でログインしてください';return;}
+ try{const snap=await getDocs(collection(db,'artifacts',appIdStr,'public','data','gacha_codes'));box.innerHTML='';
+  const rows=[];snap.forEach(d=>rows.push({code:d.id,...d.data()}));rows.sort((a,b)=>(b.startsAt||0)-(a.startsAt||0));
+  if(!rows.length)box.textContent='コードはまだありません';
+  rows.forEach(c=>{const div=document.createElement('div');div.className='bg-black/40 rounded p-2 flex flex-wrap gap-1 items-center';
+   div.innerHTML=`<b class="font-mono">${c.code}</b><span>${c.label||''}</span><span>${c.enabled===false?'無効':'有効'}</span><span>受取${c.redeemCount||0}</span><span>${c.endsAt?new Date(c.endsAt).toLocaleDateString()+'まで':'無期限'}</span>`;
+   const copy=document.createElement('button');copy.textContent='リンクコピー';copy.className='bg-cyan-800 px-2 py-1 rounded';copy.onclick=()=>navigator.clipboard.writeText(`${location.origin}${location.pathname}?GACHA=${c.code}`);
+   const tog=document.createElement('button');tog.textContent=c.enabled===false?'有効化':'無効化';tog.className='bg-slate-700 px-2 py-1 rounded';tog.onclick=async()=>{await updateDoc(doc(db,'artifacts',appIdStr,'public','data','gacha_codes',c.code),{enabled:c.enabled===false});adminListSummonCodes();};
+   div.append(copy,tog);box.appendChild(div);});
+ }catch(e){box.textContent='一覧取得失敗: '+e.message+'（Firestoreルール更新が必要な場合があります）';}
+}
+document.getElementById('btn-open-summon')?.addEventListener('click',()=>{try{playSE('btn');}catch(e){}openSummon();});
+document.getElementById('btn-summon-close')?.addEventListener('click',()=>{const m=document.getElementById('modal-summon');m.classList.add('hidden');m.classList.remove('flex');});
+document.getElementById('btn-summon-again')?.addEventListener('click',()=>document.getElementById('btn-summon-close').click());
+document.getElementById('btn-code-summon')?.addEventListener('click',()=>doSummon('code'));
+document.getElementById('btn-coin-summon')?.addEventListener('click',()=>doSummon('coin'));
+document.getElementById('btn-ball-summon')?.addEventListener('click',()=>doSummon('balls'));
+document.getElementById('btn-summon-equip')?.addEventListener('click',()=>{if(!lastSummonCard)return;myPlayerInfo.cardData=lastSummonCard.origImage;myPlayerInfo.iconData=lastSummonCard.iconImage;myPlayerInfo.stats=lastSummonCard.stats;saveProfile();summonStatus('ファイターに設定しました');});
+document.getElementById('btn-admin-summon-create')?.addEventListener('click',adminCreateSummonCode);
+document.getElementById('btn-admin-summon-list')?.addEventListener('click',adminListSummonCodes);
+window.openSummon=openSummon;
+const __summonCodeParam=new URLSearchParams(location.search).get('GACHA');
+if(__summonCodeParam)setTimeout(()=>openSummon(__summonCodeParam.toUpperCase()),900);
 
 initAuth();
 // ==========================================

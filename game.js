@@ -4165,10 +4165,14 @@ async function composeSummonCard(roll){
  const cover=(im)=>{const sc=Math.max(400/im.width,560/im.height),w=im.width*sc,h=im.height*sc;x.drawImage(im,(400-w)/2,(560-h)/2,w,h);};
  const contain=(im,w,cx,cy,alpha=1)=>{const h=w*im.height/im.width;x.save();x.globalAlpha=alpha;x.drawImage(im,cx-w/2,cy-h/2,w,h);x.restore();};
  cover(bg);x.fillStyle='rgba(0,0,20,.18)';x.fillRect(0,0,400,560);
- if(roll.magicMode==='behind')contain(magic,330,200,250,.55);
- contain(back,390,200,245,.96);
- if(roll.magicMode==='feet'){x.save();x.translate(200,482);x.scale(1,.42);x.globalAlpha=.9;x.drawImage(magic,-180,-180,360,360);x.restore();}
- const ch=455,cw=ch*char.width/char.height;x.drawImage(char,(400-cw)/2,492-ch,cw,ch);
+ if(roll.magicMode==='behind')contain(magic,320,200,238,.55);
+ contain(back,376,200,232,.96);
+ if(roll.magicMode==='feet'){x.save();x.translate(200,450);x.scale(1,.38);x.globalAlpha=.9;x.drawImage(magic,-170,-170,340,340);x.restore();}
+ // Fit the WHOLE character (incl. weapons) inside the art area above the name band (band starts y=468).
+ const art={x:12,y:14,w:376,h:446}; // bottom = 460, 8px clear of band
+ const csc=Math.min(art.w/char.width,art.h/char.height),cw=char.width*csc,ch=char.height*csc;
+ const cx=200-cw/2,cy=art.y+art.h-ch; // feet anchored just above band
+ x.drawImage(char,cx,cy,cw,ch);
  const col={R:'#38bdf8',SR:'#c084fc',SSR:'#fbbf24'}[roll.rarity];
  const grad=x.createLinearGradient(0,0,400,560);grad.addColorStop(0,'rgba(255,255,255,.35)');grad.addColorStop(.5,'rgba(255,255,255,0)');grad.addColorStop(1,col+'55');x.fillStyle=grad;x.fillRect(0,0,400,560);
  x.strokeStyle=col;x.lineWidth=10;x.strokeRect(5,5,390,550);x.strokeStyle='rgba(255,255,255,.75)';x.lineWidth=2;x.strokeRect(14,14,372,532);
@@ -4177,7 +4181,7 @@ async function composeSummonCard(roll){
  x.fillStyle='#fff';x.font='900 25px sans-serif';x.fillText(roll.stats.name,92,498);
  x.font='700 15px sans-serif';x.fillStyle='#e2e8f0';x.fillText(`${{fire:'🔥FIRE',water:'💧WATER',thunder:'⚡THUNDER'}[roll.element]}  ${roll.stats.jobClass}`,24,524);
  x.textAlign='right';x.fillText(`HP${roll.stats.hp} ATK${roll.stats.atk}`,376,524);
- const icon=document.createElement('canvas');icon.width=icon.height=100;icon.getContext('2d').drawImage(cv,125,55,150,150,0,0,100,100);
+ const icon=document.createElement('canvas');icon.width=icon.height=100;const isz=Math.min(170,cw),isx=Math.max(0,Math.min(400-isz,200-isz/2)),isy=Math.max(0,Math.min(560-isz,cy+ch*.04));icon.getContext('2d').drawImage(cv,isx,isy,isz,isz,0,0,100,100);
  return {origImage:cv.toDataURL('image/jpeg',.86),iconImage:icon.toDataURL('image/jpeg',.86)};
 }
 function summonAccount(){return (currentUser&&!currentUser.isAnonymous&&currentUserAccount&&currentUserAccount.id===currentUser.uid)?currentUserAccount:null;}
@@ -4193,7 +4197,7 @@ async function doSummon(kind){
  try{
   const seed=summonSeed(),roll=summonRoll(kind,seed),imgs=await composeSummonCard(roll);
   const cardId=kind==='code'?`summon_${code}`:`summon_${Date.now()}_${seed}`;
-  const card={id:cardId,stats:roll.stats,origImage:imgs.origImage,iconImage:imgs.iconImage,source:'summon',summonKind:kind,gachaCode:code||null,seed,poolVersion:1,parts:roll.parts,element:roll.element,createdAt:Date.now()};
+  const card={id:cardId,stats:roll.stats,origImage:imgs.origImage,iconImage:imgs.iconImage,source:'summon',summonKind:kind,gachaCode:code||null,seed,poolVersion:2,parts:roll.parts,element:roll.element,createdAt:Date.now()};
   const uid=acct.id,acctRef=doc(db,'artifacts',appIdStr,'public','data','accounts',uid);
   const cardRef=doc(db,'artifacts',appIdStr,'public','data','accounts',uid,'cards',cardId);
   await runTransaction(db,async tx=>{
@@ -4259,6 +4263,33 @@ document.getElementById('btn-ball-summon')?.addEventListener('click',()=>doSummo
 document.getElementById('btn-summon-equip')?.addEventListener('click',()=>{if(!lastSummonCard)return;myPlayerInfo.cardData=lastSummonCard.origImage;myPlayerInfo.iconData=lastSummonCard.iconImage;myPlayerInfo.stats=lastSummonCard.stats;saveProfile();summonStatus('ファイターに設定しました');});
 document.getElementById('btn-admin-summon-create')?.addEventListener('click',adminCreateSummonCode);
 document.getElementById('btn-admin-summon-list')?.addEventListener('click',adminListSummonCodes);
+
+async function repairSummonCards(){
+ if(summonBusy)return;const acct=summonAccount();
+ if(!acct){summonStatus('Googleログインが必要です');window.openLoginModal();return;}
+ const targets=(myCollection||[]).filter(c=>c&&c.source==='summon'&&c.seed&&c.parts&&c.stats);
+ if(!targets.length){summonStatus('修復できる召喚カードがありません');return;}
+ summonBusy=true;let done=0,failed=0;
+ try{
+  for(const c of targets){
+   try{
+    summonStatus(`カード画像を修復中… ${done+failed+1}/${targets.length}`);
+    // seed+kind deterministically reproduces parts/stats/magicMode; fall back to stored metadata
+    let roll=summonRoll(c.summonKind||'coin',c.seed);
+    if(JSON.stringify(roll.parts)!==JSON.stringify(c.parts))roll={seed:c.seed,rarity:c.stats.rarity,parts:c.parts,element:c.element||c.stats.element,magicMode:'feet',stats:c.stats};
+    else roll.stats=c.stats; // never change owned stats/name
+    const imgs=await composeSummonCard(roll);
+    await updateDoc(doc(db,'artifacts',appIdStr,'public','data','accounts',acct.id,'cards',String(c.id)),{origImage:imgs.origImage,iconImage:imgs.iconImage,poolVersion:2,repairedAt:Date.now()});
+    if(myPlayerInfo.cardData===c.origImage){myPlayerInfo.cardData=imgs.origImage;myPlayerInfo.iconData=imgs.iconImage;saveProfile();}
+    c.origImage=imgs.origImage;c.iconImage=imgs.iconImage;c.poolVersion=2;done++;
+   }catch(e){console.error(e);failed++;}
+  }
+  try{renderCollection();}catch(e){}
+  try{updateLobbyPreview();}catch(e){}
+  summonStatus(failed?`修復完了 ${done}枚（失敗${failed}枚）`:`✨ 召喚カード${done}枚の画像を修復しました`);
+ }finally{summonBusy=false;}
+}
+document.getElementById('btn-summon-repair')?.addEventListener('click',repairSummonCards);
 window.openSummon=openSummon;
 const __summonCodeParam=new URLSearchParams(location.search).get('GACHA');
 if(__summonCodeParam)setTimeout(()=>openSummon(__summonCodeParam.toUpperCase()),900);

@@ -4016,10 +4016,15 @@ window.buyBossCard = async function() {
     alert("ボスのカードを図鑑に追加しました！");
 };
 
+function coverWithStoryOverlay() {
+    const ov = document.getElementById('story-overlay');
+    if (ov) { ov.classList.remove('hidden'); ov.classList.add('flex'); }
+    duckBgmForStory();
+}
 window.goNextStage = async function() {
     playSE('btn');
-    
-    isStoryTransition = true; 
+    coverWithStoryOverlay();
+    isStoryTransition = true;
     
     const resMsg = document.getElementById('result-message');
     if (resMsg) resMsg.classList.add('hidden', 'opacity-0');
@@ -4049,7 +4054,7 @@ window.goNextStage = async function() {
 
 window.goNextCampaign = async function() {
     playSE('btn');
-    
+    coverWithStoryOverlay();
     isStoryTransition = true;
     
     const nextId = currentCampaign.nextCampId;

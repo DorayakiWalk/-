@@ -1475,6 +1475,52 @@ window.deleteStoryStage = async function(idx) {
     }
 };
 
+window.importStoryPack = async function() {
+    const fileInput = document.getElementById('admin-story-import-file');
+    const status = document.getElementById('admin-story-import-status');
+    const btn = document.getElementById('btn-story-import');
+    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+    if (!file) return alert('インポートJSONファイルを選択してください');
+    if (!isCloudMode || !currentUserAccount) return alert('Googleログインした状態で実行してください');
+    if (!confirm('カードとキャンペーンを一括登録します。既存のストーリーは消えません。よろしいですか？')) return;
+    btn.disabled = true;
+    try {
+        const pack = JSON.parse(await file.text());
+        let addedCards = 0;
+        for (const card of (pack.cards || [])) {
+            if (myCollection.some(c => c.stats && c.stats.name === card.stats.name)) continue;
+            await setDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', currentUserAccount.id, 'cards', String(card.id)), JSON.parse(JSON.stringify(card)));
+            myCollection.unshift(card); addedCards++;
+            if (status) status.textContent = `カード登録中… ${addedCards}`;
+        }
+        if (addedCards > 0) {
+            const ids = (pack.cards || []).map(c => c.id);
+            await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', currentUserAccount.id), {
+                deckIds: [...ids, ...(currentUserAccount.deckIds || [])],
+                cardCount: increment(addedCards)
+            });
+        }
+        const campIds = [];
+        for (const camp of (pack.campaigns || [])) {
+            const ref = doc(collection(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns'));
+            await setDoc(ref, { id: ref.id, title: camp.title, fee: camp.fee || 0, stages: camp.stages || [], nextCampId: '' });
+            campIds.push(ref.id);
+            if (status) status.textContent = `キャンペーン登録中… ${campIds.length}/${(pack.campaigns || []).length}`;
+        }
+        for (let i = 0; i + 1 < campIds.length; i++) {
+            await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', campIds[i]), { nextCampId: campIds[i + 1] });
+        }
+        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本`;
+        alert(`一括登録が完了しました（カード${addedCards}枚 / キャンペーン${campIds.length}本）`);
+        window.renderStoryAdminUI();
+    } catch (e) {
+        if (status) status.textContent = 'エラー: ' + e.message;
+        alert('インポートエラー: ' + e.message);
+    } finally {
+        btn.disabled = false;
+    }
+};
+
 // Canvas Effects & Classes
 class PopUpText {
     constructor(x, y, text, color, scale = 1) { this.x=x; this.y=y; this.text=text; this.color=color; this.scaleBase=scale; this.st=performance.now(); this.isDead=false; }

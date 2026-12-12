@@ -3671,7 +3671,6 @@ window.startStoryStage = async function() {
 
         currentHTML += text.charAt(i) === '\n' ? '<br>' : text.charAt(i);
         msgBox.innerHTML = currentHTML;
-        msgBox.scrollTop = msgBox.scrollHeight;
         i++;
         await sleep(60); 
     }
@@ -3747,9 +3746,11 @@ async function processActionTag(tag, imgEl, msgBox, currentHTML, hasEnemy) {
         }
         const marker = document.getElementById('next-marker');
         if(marker) marker.remove();
-        msgBox.innerHTML = '';
-        msgBox.scrollTop = 0;
-        return '';
+        const anchor = document.createElement('span');
+        anchor.id = 'story-anchor';
+        msgBox.innerHTML = currentHTML + anchor.outerHTML;
+        const a = document.getElementById('story-anchor');
+        if (a) msgBox.scrollTop = a.offsetTop - 8;
     } else if (t.startsWith('wait')) {
         let ms = 1000;
         let parts = t.split(':');

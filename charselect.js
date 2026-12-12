@@ -276,7 +276,7 @@
         el.previewRarity.className = `ec-rarity-badge ec-rarity-${rarity}`;
 
         // 属性バッジ表示
-        const FUSION={'fire+water':'♨ 蒸気','thunder+water':'🌀 嵐','fire+thunder':'⚛ プラズマ','fire+thunder+water':'🌈 混沌'};
+        const FUSION={'fire+water':'💨 蒸気','thunder+water':'🌀 嵐','fire+thunder':'⚛ プラズマ','fire+thunder+water':'🌈 混沌'};
         const uniq=card.elements?[...new Set(card.elements)].sort():[];
         el.previewElement.textContent = uniq.length>1
           ? (FUSION[uniq.join('+')]||uniq.join('/'))+'（'+card.elements.map(e2=>ELEMENT_META[e2]?ELEMENT_META[e2].icon:e2).join('')+'）'

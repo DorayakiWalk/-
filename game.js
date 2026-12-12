@@ -1553,7 +1553,17 @@ window.importStoryPack = async function() {
         for (let i = 0; i + 1 < campIds.length; i++) {
             await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', campIds[i]), { nextCampId: campIds[i + 1] });
         }
-        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本`;
+        let updatedStages = 0;
+        for (const up of (pack.updates || [])) {
+            const camp = (globalSettings.campaigns || []).find(c => c.title === up.title && (!up.stagesLength || (c.stages || []).length === up.stagesLength));
+            if (!camp) continue;
+            const stages = JSON.parse(JSON.stringify(camp.stages || []));
+            for (const idx of (up.stageIndexes || [])) {
+                if (stages[idx]) { stages[idx].bgImage = up.bgImage; updatedStages++; }
+            }
+            await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
+        }
+        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件`;
         alert(`一括登録が完了しました（カード${addedCards}枚 / キャンペーン${campIds.length}本）`);
         window.renderStoryAdminUI();
     } catch (e) {

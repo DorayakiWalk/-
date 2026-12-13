@@ -1790,6 +1790,23 @@ class CriticalFlash {
     }
 }
 
+class ImpactGlow {
+    constructor(x, y, color) { this.x=x; this.y=y; this.color=color; this.st=performance.now(); this.isDead=false; }
+    update(t) { this.p=(t-this.st)/700; if(this.p>=1) this.isDead=true; }
+    draw(ctx) {
+        const p=this.p||0;
+        const r=20+p*90;
+        const a=p<0.25? p/0.25 : 1-(p-0.25)/0.75;
+        ctx.save();
+        const g=ctx.createRadialGradient(this.x,this.y,0,this.x,this.y,r);
+        g.addColorStop(0,'rgba(255,255,255,'+(0.95*a)+')');
+        g.addColorStop(0.35,this.color);
+        g.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.globalAlpha=a; ctx.fillStyle=g;
+        ctx.beginPath(); ctx.arc(this.x,this.y,r,0,Math.PI*2); ctx.fill();
+        ctx.restore();
+    }
+}
 class HoneycombShield {
     constructor(x, y, color) {
         this.x = x; this.y = y; 
@@ -2148,6 +2165,11 @@ async function runBattle(c1A, c2A, hp1, hp2, st1, st2) {
         
         const targetCard = document.getElementById(p1Win?'p2-player-card':'p1-player-card');
         // 貯め（ヒットストップ）：当たった瞬間に一拍耐えてからダメージ
+        if (targetCard && canvas) {
+            const rr=targetCard.getBoundingClientRect(), cc=canvas.getBoundingClientRect();
+            const ed2=ELEMENTS.find(x=>x.id===(p1Win?m1.element:m2.element));
+            activeEffects.push(new ImpactGlow(rr.left-cc.left+rr.width/2, rr.top-cc.top+rr.height/2, ed2?ed2.color:'#ffffff'));
+        }
         if (targetCard) {
             targetCard.style.transition = 'transform 0.35s ease, filter 0.35s ease';
             targetCard.style.transform = 'scale(0.96)';

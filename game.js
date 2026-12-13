@@ -4582,7 +4582,7 @@ function playSummonReveal(card,roll){
  return new Promise(resolve=>{
   const root=document.getElementById('ec-summon-fx');
   const reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if(!root||reduced){if(!isBgmMuted)try{playSE('open');}catch(e){}resolve();return;}
+  if(!root){if(!isBgmMuted)try{playSE('open');}catch(e){}resolve();return;}
   const rig=document.getElementById('ec-sfx-rig'),stage=document.getElementById('ec-sfx-stage'),float=document.getElementById('ec-sfx-float'),cardEl=document.getElementById('ec-sfx-card'),img=document.getElementById('ec-sfx-img'),burst=document.getElementById('ec-sfx-burst'),rarityEl=document.getElementById('ec-sfx-rarity'),subEl=document.getElementById('ec-sfx-sub'),flash=document.getElementById('ec-sfx-flash');
   const cb=document.getElementById('ec-sfx-back'),cf=document.getElementById('ec-sfx-front'),xb=cb.getContext('2d'),xf=cf.getContext('2d');
   const rarity=roll.rarity,element=roll.element==='thunder'?'lightning':roll.element;

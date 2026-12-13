@@ -3034,7 +3034,7 @@
     <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import { getAuth, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-import { getFirestore, doc, collection, getDocs, addDoc, deleteDoc, setDoc, updateDoc, onSnapshot, increment, query, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { getFirestore, doc, getDoc, collection, getDocs, addDoc, deleteDoc, setDoc, updateDoc, onSnapshot, increment, query, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 const firebaseConfig = {
             apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac",
@@ -3065,11 +3065,22 @@ function renderBar(){
   const ap=$('admin-panel'); if(ap) ap.classList.toggle('hidden', !st.isAdmin);
 }
 
+const DEFAULT_SONGS=[
+ {id:'default1',title:'黄金翼のオデッセイ -Sky Ocean Odyssey-',url:'audio/SORA.mp3'},
+ {id:'default2',title:'聖夜の大空海',url:'audio/SEIYA.mp3'},
+ {id:'default3',title:'蜂蜜色のおもちゃ箱',url:'audio/hachimitsu_omochabako.mp3'},
+ {id:'default4',title:'営業終了、また来てね',url:'audio/hachimitsu_amaete.mp3'},
+ {id:'default5',title:'夜空のチェイス',url:'audio/yozora_chase.mp3'},
+ {id:'default6',title:'キラキラ☆スマイルパレード！～魔法の弾幕～',url:'audio/kirakira_smile_parade.mp3'}
+];
 async function loadSongs(){
-  const list=$('song-list'); if(!list||!db) return;
+  const list=$('song-list'); if(!list) return;
   try{
-    const snap = await getDocs(query(collection(db,'artifacts',DORA_APP_ID,'public','data','rhythm_songs'), orderBy('createdAt','asc')));
-    const songs=[]; snap.forEach(d=>songs.push({id:d.id,...d.data()}));
+    let songs=[...DEFAULT_SONGS];
+    if(db){ try{
+      const snap = await getDocs(query(collection(db,'artifacts',DORA_APP_ID,'public','data','rhythm_songs'), orderBy('createdAt','asc')));
+      snap.forEach(d=>{ const v={id:d.id,...d.data()}; if(!songs.some(x=>x.url===v.url)) songs.push(v); });
+    }catch(e){ console.warn('rhythm_songs read failed, using defaults',e); } }
     $('song-list-count').textContent = songs.length+'曲';
     if(!songs.length){ list.innerHTML='<p class="text-xs text-sky-200/70 text-center py-3">まだ曲が登録されていません</p>'; return; }
     list.innerHTML='';
@@ -3081,7 +3092,7 @@ async function loadSongs(){
       b.textContent='🎵 '+song.title;
       b.onclick=()=>{ if(window.loadRhythmTrack) window.loadRhythmTrack(song.url, song.title); };
       row.appendChild(b);
-      if(st.isAdmin){
+      if(st.isAdmin && !String(song.id).startsWith('default')){
         const del=document.createElement('button');
         del.className='text-xs text-red-300 px-2 py-1 rounded bg-white/5 border border-red-300/40 shrink-0';
         del.textContent='削除';
@@ -3090,7 +3101,7 @@ async function loadSongs(){
       }
       list.appendChild(row);
     });
-  }catch(e){ console.warn(e); list.innerHTML='<p class="text-xs text-red-300 text-center py-3">曲リストの読み込みに失敗しました</p>'; }
+  }catch(e){ console.warn(e); }
 }
 
 window.doraRhythm = {
@@ -3141,8 +3152,8 @@ if(auth){
       if(accUnsub) accUnsub();
       accUnsub=onSnapshot(accRef,snap=>{ if(snap.exists()){ const d=snap.data(); if(typeof d.coins==='number')st.coins=d.coins; if(d.name)st.name=d.name; renderBar(); } },()=>{});
       try{
-        const setSnap=await getDocs(collection(db,'artifacts',DORA_APP_ID,'public','data','global'));
-        setSnap.forEach(d=>{ if(d.id==='settings' && d.data().adminUid===user.uid) st.isAdmin=true; });
+        const setSnap=await getDoc(doc(db,'artifacts',DORA_APP_ID,'public','data','global','settings'));
+        if(setSnap.exists() && setSnap.data().adminUid===user.uid) st.isAdmin=true;
       }catch(e){}
     } else { st.coins=0; st.name=''; st.isAdmin=false; accRef=null; if(accUnsub){accUnsub();accUnsub=null;} }
     renderBar(); loadSongs();

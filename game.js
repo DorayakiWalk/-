@@ -54,9 +54,9 @@ function playBattleBgm() {
     clearBgmTimers();
     try { if (Howler.ctx && Howler.ctx.state === 'suspended') Howler.ctx.resume(); } catch(e) {}
     if (isBgmMuted) return;
+    try { battleBgm.stop(); } catch(e) {}
     battleBgm.volume(BGM_VOLUME);
-    try { battleBgm.seek(0); } catch(e) {}
-    if (!battleBgm.playing()) battleBgm.play();
+    battleBgm.play();
 }
 // ストーリー読み上げ中はBGMを小さくする（止めない）
 function duckBgmForStory() {
@@ -69,6 +69,7 @@ function duckBgmForStory() {
 }
 
 function fadeOutBattleBgm() {
+    if (bgmContext === 'result') return;
     bgmContext = 'result';
     if (bgmRestartTimer) { clearTimeout(bgmRestartTimer); bgmRestartTimer = null; }
     if(battleBgm.playing()) {
@@ -1639,7 +1640,7 @@ window.importStoryPack = async function() {
         }
         let deletedCamps = 0;
         for (const dc of (pack.deleteCampaigns || [])) {
-            const norm = t => (t||'').replace(/[~〜]/g,'~').replace(/\s+/g,' '); const camp = (globalSettings.campaigns || []).find(c => norm(c.title) === norm(dc.title) && (!dc.stagesLength || (c.stages || []).length === dc.stagesLength) && (!dc.noNext || !c.nextCampId));
+            const norm = t => (t||'').replace(/[~〜]/g,'~').replace(/[\s　]+/g,''); const camp = (globalSettings.campaigns || []).find(c => norm(c.title) === norm(dc.title) && (!dc.stagesLength || (c.stages || []).length === dc.stagesLength) && (!dc.noNext || !c.nextCampId));
             if (!camp) continue;
             await deleteDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id));
             deletedCamps++;

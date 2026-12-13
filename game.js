@@ -4121,6 +4121,7 @@ window.goNextCampaign = async function() {
 };
 
 window.exitStoryMode = async function() {
+    coverWithStoryOverlay();
     document.documentElement.style.removeProperty('--battle-bg-image');
     playSE('btn');
     const ref = doc(db, 'artifacts', appIdStr, 'public', 'data', ROOM_COL, currentRoomId);

@@ -2147,8 +2147,17 @@ async function runBattle(c1A, c2A, hp1, hp2, st1, st2) {
         await atk(p1Win?'p1-player-card':'p2-player-card', p1Win?'p2-player-card':'p1-player-card', p1Win?m1.element:m2.element);
         
         const targetCard = document.getElementById(p1Win?'p2-player-card':'p1-player-card');
+        // 貯め（ヒットストップ）：当たった瞬間に一拍耐えてからダメージ
         if (targetCard) {
-            targetCard.classList.add('shake'); 
+            targetCard.style.transition = 'transform 0.35s ease, filter 0.35s ease';
+            targetCard.style.transform = 'scale(0.96)';
+            targetCard.style.filter = 'brightness(1.8)';
+        }
+        await sleep(380);
+        if (targetCard) {
+            targetCard.style.transform = '';
+            targetCard.style.filter = '';
+            targetCard.classList.add('shake');
             setTimeout(()=>targetCard.classList.remove('shake'), 400);
         }
         
@@ -2193,6 +2202,8 @@ async function runBattle(c1A, c2A, hp1, hp2, st1, st2) {
             }
 
             if (gAdv === -1) {
+                // バリアが一瞬耐えてから砕ける
+                await sleep(520);
                 if(p1Win && p2ShieldFx) p2ShieldFx.shatter();
                 if(!p1Win && p1ShieldFx) p1ShieldFx.shatter();
 

@@ -3970,7 +3970,7 @@ window.startStoryBattle = async function() {
             if (currentCampaign.nextCampId) {
                 window.goNextCampaign(); 
             } else {
-                const fin = document.getElementById('story-fin');
+                const fin = document.getElementById('story-fin'); if (fin && fin.parentElement !== document.body) document.body.appendChild(fin);
                 const ov2 = document.getElementById('story-overlay');
                 if (ov2) { ov2.classList.remove('hidden'); ov2.classList.add('flex'); }
                 if (fin) { fin.classList.remove('hidden'); fin.classList.add('flex'); requestAnimationFrame(() => { fin.style.background = 'rgba(0,0,0,0.92)'; const t = fin.querySelector('div'); if (t) t.style.opacity = '1'; }); fin.onclick = () => { try { localStorage.removeItem('ec_story_progress'); } catch(e) {} window.exitStoryMode(); }; }

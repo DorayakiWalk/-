@@ -1591,6 +1591,10 @@ window.importStoryPack = async function() {
     btn.disabled = true;
     try {
         const pack = JSON.parse(await file.text());
+        if (!globalSettings.campaigns || globalSettings.campaigns.length === 0) {
+            const csnap = await getDocs(collection(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns'));
+            globalSettings.campaigns = csnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        }
         let addedCards = 0;
         for (const card of (pack.cards || [])) {
             if (myCollection.some(c => c.stats && c.stats.name === card.stats.name)) continue;

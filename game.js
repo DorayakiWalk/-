@@ -3937,7 +3937,8 @@ window.startStoryBattle = async function() {
             if (currentCampaign.nextCampId) {
                 window.goNextCampaign(); 
             } else {
-                window.exitStoryMode();  
+                try { localStorage.removeItem('ec_story_progress'); } catch(e) {}
+                window.exitStoryMode();
             }
         }
         return;

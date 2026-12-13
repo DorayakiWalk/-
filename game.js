@@ -1633,6 +1633,13 @@ window.importStoryPack = async function() {
             await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages: rc.stages });
             replacedCamps++;
         }
+        let deletedCamps = 0;
+        for (const dc of (pack.deleteCampaigns || [])) {
+            const camp = (globalSettings.campaigns || []).find(c => c.title === dc.title && (!dc.stagesLength || (c.stages || []).length === dc.stagesLength));
+            if (!camp) continue;
+            await deleteDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id));
+            deletedCamps++;
+        }
         let renamed = 0;
         if (pack.renames) {
             const applyRename = (txt) => { let t = txt; for (const [a, b] of Object.entries(pack.renames)) t = t.split(a).join(b); return t; };
@@ -1699,7 +1706,7 @@ window.importStoryPack = async function() {
                 if (changed) await updateDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id), { stages });
             }
         }
-        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件 / 改名${renamed}件 / 画像差替${imgReplaced}件 / 属性設定${elemSet}件 / ステージ置換${replacedCamps}件`;
+        if (status) status.textContent = `完了: カード${addedCards}枚 / キャンペーン${campIds.length}本 / 背景更新${updatedStages}件 / 改名${renamed}件 / 画像差替${imgReplaced}件 / 属性設定${elemSet}件 / ステージ置換${replacedCamps}件 / 削除${deletedCamps}件`;
         alert(`一括登録が完了しました（カード${addedCards}枚 / キャンペーン${campIds.length}本）`);
         window.renderStoryAdminUI();
     } catch (e) {

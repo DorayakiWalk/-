@@ -1,0 +1,3154 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>大空海 - SkyOcean | 3Dリズム航海ゲーム</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts: Cinzel, Orbitron & Noto Sans JP -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Noto+Sans+JP:wght@400;500;700;900&family=Orbitron:wght@600;700;900&display=swap" rel="stylesheet">
+
+    <style>
+        /* 基本リセットとスマホ向けタッチ制御 */
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #09172a;
+            color: #eef7ff;
+            font-family: 'Noto Sans JP', sans-serif;
+            touch-action: none;
+        }
+
+        .font-display {
+            font-family: 'Cinzel', 'Noto Sans JP', serif;
+        }
+
+        .font-gauge {
+            font-family: 'Orbitron', 'Noto Sans JP', sans-serif;
+        }
+
+        /* 3Dキャンバス背景固定 */
+        #game-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 1;
+        }
+
+        /* 発光テキスト（空海・羅針盤ゴールド・シアン） */
+        .glow-sky {
+            text-shadow: 0 0 12px rgba(96, 212, 255, 0.8), 0 0 26px rgba(34, 150, 243, 0.45);
+        }
+        .glow-gold {
+            text-shadow: 0 0 12px rgba(255, 222, 128, 0.9), 0 0 28px rgba(245, 179, 54, 0.55);
+        }
+        .glow-emerald {
+            text-shadow: 0 0 10px rgba(82, 242, 186, 0.8), 0 0 24px rgba(16, 185, 129, 0.45);
+        }
+
+        /* 大空海 航海計器パネル（ダークネイビー＋繊細なゴールド縁取り） */
+        .nav-panel {
+            background: linear-gradient(160deg, rgba(11, 24, 44, 0.84), rgba(7, 15, 29, 0.90));
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(232, 193, 108, 0.38);
+            box-shadow: 0 12px 36px rgba(2, 8, 20, 0.65), inset 0 0 20px rgba(102, 204, 255, 0.06);
+        }
+
+        .nav-pill {
+            background: rgba(9, 20, 38, 0.78);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(232, 193, 108, 0.34);
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+        }
+
+        /* ドラッグオーバー時のドロップゾーン演出 */
+        .drop-zone {
+            transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+            border: 1.5px dashed rgba(125, 211, 252, 0.48);
+            background: rgba(56, 189, 248, 0.06);
+        }
+        .drop-zone:hover, .drop-zone.drag-over {
+            border-color: #f6d379;
+            background: rgba(246, 211, 121, 0.12);
+            box-shadow: 0 0 26px rgba(125, 211, 252, 0.25);
+            transform: scale(1.01);
+        }
+
+        /* 航海ボタン */
+        .btn-sky {
+            position: relative;
+            overflow: hidden;
+            transition: transform 0.14s ease, box-shadow 0.2s ease, filter 0.2s ease;
+        }
+        .btn-sky:active {
+            transform: scale(0.96);
+        }
+        .btn-sky:hover {
+            filter: brightness(1.09);
+        }
+
+        /* 判定テキストアニメーション */
+        @keyframes judgePop {
+            0% { transform: translate(-50%, -50%) scale(0.55); opacity: 0; }
+            25% { transform: translate(-50%, -50%) scale(1.18); opacity: 1; }
+            55% { transform: translate(-50%, -50%) scale(1.0); opacity: 1; }
+            100% { transform: translate(-50%, -70%) scale(0.94); opacity: 0; }
+        }
+        .judge-animate {
+            animation: judgePop 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        @keyframes comboBounce {
+            0% { transform: scale(1.32); }
+            100% { transform: scale(1); }
+        }
+        .combo-pop {
+            animation: comboBounce 0.16s ease-out;
+        }
+
+        /* タッチレーン領域（空の風気流パッド） */
+        .touch-pad {
+            transition: background-color 0.08s ease, box-shadow 0.08s ease, border-color 0.08s ease;
+            border-top: 2px solid rgba(232, 193, 108, 0.28);
+            background: linear-gradient(to top, rgba(8, 20, 38, 0.52), rgba(8, 20, 38, 0.04));
+        }
+        .touch-pad.active-0 {
+            background: linear-gradient(to top, rgba(56, 189, 248, 0.45), rgba(56, 189, 248, 0.04));
+            border-top-color: #7dd3fc;
+            box-shadow: inset 0 8px 26px rgba(56, 189, 248, 0.38);
+        }
+        .touch-pad.active-1 {
+            background: linear-gradient(to top, rgba(251, 211, 109, 0.46), rgba(251, 211, 109, 0.04));
+            border-top-color: #fde68a;
+            box-shadow: inset 0 8px 26px rgba(251, 211, 109, 0.38);
+        }
+        .touch-pad.active-2 {
+            background: linear-gradient(to top, rgba(52, 211, 153, 0.45), rgba(52, 211, 153, 0.04));
+            border-top-color: #6ee7b7;
+            box-shadow: inset 0 8px 26px rgba(52, 211, 153, 0.38);
+        }
+        .touch-pad.active-3 {
+            background: linear-gradient(to top, rgba(244, 158, 196, 0.46), rgba(244, 158, 196, 0.04));
+            border-top-color: #fbcfe8;
+            box-shadow: inset 0 8px 26px rgba(244, 158, 196, 0.38);
+        }
+
+        /* カスタムレンジスライダー（羅針盤ゴールド） */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(186, 230, 253, 0.18);
+            height: 6px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #fef08a, #d99b38);
+            border: 1.5px solid #0b182c;
+            box-shadow: 0 0 10px rgba(251, 211, 109, 0.8);
+            cursor: pointer;
+        }
+
+        /* スクロールバー非表示 */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body>
+    <!-- 3Dレンダリング用キャンバス -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- カスタム通知トースト（alertの代替） -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center gap-2 w-[92%] max-w-md"></div>
+
+    <!-- ==========================================
+         プレイ中 HUD（大空海 航海計器・速度計・コンボ）
+         ========================================== -->
+    <div id="hud-layer" class="fixed inset-0 z-20 pointer-events-none hidden flex-col justify-between">
+        <!-- 上部 航海ステータスバー -->
+        <div class="w-full px-2.5 sm:px-6 pt-2.5 sm:pt-4 flex flex-col gap-2">
+            <!-- 航路プログレスバー -->
+            <div class="w-full h-1.5 bg-slate-950/70 rounded-full overflow-hidden border border-amber-300/30 backdrop-blur-sm">
+                <div id="hud-progress-bar" class="h-full w-0 bg-gradient-to-r from-sky-400 via-amber-200 to-emerald-400 shadow-[0_0_12px_#7dd3fc] transition-all duration-100"></div>
+            </div>
+
+            <div class="flex items-start justify-between gap-2">
+                <!-- 左: 航海ログ & スコア -->
+                <div class="nav-pill rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 flex flex-col min-w-[152px]">
+                    <div class="flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+                        <span class="font-display text-[10px] tracking-[0.2em] text-amber-200 font-bold">大空海 VOYAGE</span>
+                        <span id="hud-sky-badge" class="ml-auto text-[9px] font-gauge px-1.5 py-0.5 rounded-full bg-sky-500/25 border border-sky-300/40 text-sky-200">DAY</span>
+                    </div>
+                    <div id="hud-song-title" class="text-[11px] sm:text-xs text-sky-100/90 truncate max-w-[165px] sm:max-w-[260px] font-medium mt-0.5">
+                        NO TRACK
+                    </div>
+                    <div id="hud-score" class="font-gauge text-lg sm:text-2xl font-black tracking-wider text-white glow-sky leading-tight mt-0.5">
+                        0000000
+                    </div>
+                    <div class="flex items-center gap-2 text-[10px] sm:text-xs text-sky-200/80 font-gauge">
+                        <span>ACC <span id="hud-accuracy" class="text-amber-200 font-bold">100.0%</span></span>
+                        <span class="opacity-40">|</span>
+                        <span id="hud-diff-badge" class="text-emerald-300 font-bold">NORMAL</span>
+                    </div>
+                </div>
+
+                <!-- 中央上: 船速メーター（成功で加速・ミスで減速） -->
+                <div class="nav-pill rounded-2xl px-3 py-1.5 sm:px-4 sm:py-2 hidden sm:flex flex-col items-center min-w-[150px]">
+                    <div class="flex items-center gap-1.5 text-[10px] font-gauge text-amber-200/90 tracking-widest">
+                        <span>AIRSPEED</span>
+                        <span id="hud-wind-state" class="text-emerald-300 font-bold">順風</span>
+                    </div>
+                    <div class="flex items-baseline gap-1">
+                        <span id="hud-speed-kt" class="font-gauge text-xl font-black text-sky-200 glow-sky">48</span>
+                        <span class="font-gauge text-[10px] text-sky-300/80">kt</span>
+                    </div>
+                    <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden border border-sky-300/20 mt-1">
+                        <div id="hud-speed-bar" class="h-full w-1/2 bg-gradient-to-r from-amber-400 via-emerald-400 to-sky-300 transition-all duration-150"></div>
+                    </div>
+                </div>
+
+                <!-- 右: ミュート・ポーズボタン -->
+                <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+                    <!-- スマホ用コンパクト速度バッジ -->
+                    <div class="nav-pill rounded-xl px-2.5 py-1.5 flex sm:hidden flex-col items-center leading-tight">
+                        <span class="text-[8px] font-gauge text-amber-200/80">SPEED</span>
+                        <span id="hud-speed-kt-mobile" class="font-gauge text-xs font-black text-sky-200">48kt</span>
+                    </div>
+                    <button id="btn-sfx-toggle" title="ヒット効果音 ON/OFF" class="nav-pill btn-sky rounded-xl p-2.5 sm:p-3 text-amber-200 hover:text-white flex items-center justify-center">
+                        <svg id="icon-sfx-on" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072M18.364 5.636a9 9 0 010 12.728M11 5L6 9H2v6h4l5 4V5z"/>
+                        </svg>
+                        <svg id="icon-sfx-off" class="w-5 h-5 hidden text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/>
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/>
+                        </svg>
+                    </button>
+                    <button id="btn-pause" title="一時停止 (Esc / Space)" class="nav-pill btn-sky rounded-xl p-2.5 sm:p-3 text-sky-100 hover:text-amber-200 flex items-center justify-center">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                            <rect x="6" y="4" width="4" height="16" rx="1"/>
+                            <rect x="14" y="4" width="4" height="16" rx="1"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 中央: コンボ & 判定ポップアップ -->
+        <div class="relative flex-1 w-full">
+            <!-- コンボ表示 -->
+            <div id="combo-wrapper" class="absolute top-[8%] left-1/2 -translate-x-1/2 text-center opacity-0 transition-opacity duration-150">
+                <div id="hud-combo-num" class="font-gauge text-5xl sm:text-7xl font-black text-amber-100 glow-gold leading-none">
+                    0
+                </div>
+                <div class="font-gauge text-[10px] sm:text-xs tracking-[0.34em] text-sky-200 font-bold mt-1">
+                    TAILWIND COMBO
+                </div>
+            </div>
+
+            <!-- 判定文字表示コンテナ -->
+            <div id="judge-container" class="absolute top-[46%] left-1/2 w-full h-16 pointer-events-none"></div>
+
+            <!-- 曲開始カウントダウン -->
+            <div id="countdown-overlay" class="absolute inset-0 flex items-center justify-center hidden">
+                <div id="countdown-text" class="font-gauge text-7xl sm:text-9xl font-black text-amber-200 glow-gold">
+                    3
+                </div>
+            </div>
+        </div>
+
+        <!-- 下部: スマホ＆マウス用 4レーンタッチパッド -->
+        <div id="touch-layer" class="w-full h-[27vh] sm:h-[21vh] max-h-[220px] min-h-[112px] grid grid-cols-4 gap-1.5 px-1.5 pb-1.5 sm:px-5 sm:pb-3 pointer-events-auto">
+            <div data-lane="0" class="touch-pad rounded-xl sm:rounded-2xl flex flex-col items-center justify-end pb-2.5 sm:pb-3.5 cursor-pointer">
+                <span class="font-gauge text-xs sm:text-sm font-bold text-sky-200 bg-slate-950/70 border border-sky-300/45 px-3 py-0.5 rounded-full">D</span>
+            </div>
+            <div data-lane="1" class="touch-pad rounded-xl sm:rounded-2xl flex flex-col items-center justify-end pb-2.5 sm:pb-3.5 cursor-pointer">
+                <span class="font-gauge text-xs sm:text-sm font-bold text-amber-200 bg-slate-950/70 border border-amber-300/45 px-3 py-0.5 rounded-full">F</span>
+            </div>
+            <div data-lane="2" class="touch-pad rounded-xl sm:rounded-2xl flex flex-col items-center justify-end pb-2.5 sm:pb-3.5 cursor-pointer">
+                <span class="font-gauge text-xs sm:text-sm font-bold text-emerald-200 bg-slate-950/70 border border-emerald-300/45 px-3 py-0.5 rounded-full">J</span>
+            </div>
+            <div data-lane="3" class="touch-pad rounded-xl sm:rounded-2xl flex flex-col items-center justify-end pb-2.5 sm:pb-3.5 cursor-pointer">
+                <span class="font-gauge text-xs sm:text-sm font-bold text-pink-200 bg-slate-950/70 border border-pink-300/45 px-3 py-0.5 rounded-full">K</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         メニュー / 楽曲登録画面（大空海 航海出発ボード）
+         ========================================== -->
+    <div id="menu-screen" class="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6 overflow-y-auto no-scrollbar">
+        <div class="nav-panel rounded-3xl w-full max-w-xl p-5 sm:p-8 flex flex-col gap-4 sm:gap-5 my-auto relative">
+            <!-- タイトルロゴ -->
+            <div class="text-center space-y-1.5">
+                <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-500/15 border border-amber-300/35 text-[10px] sm:text-[11px] font-gauge text-amber-200 tracking-[0.22em]">
+                    <!-- 羅針盤SVG -->
+                    <svg class="w-3.5 h-3.5 text-sky-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="9"/>
+                        <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+                    </svg>
+                    SKYOCEAN RHYTHM VOYAGE
+                </div>
+                <h1 class="font-display text-3xl sm:text-5xl font-black tracking-widest bg-gradient-to-r from-sky-200 via-amber-100 to-emerald-200 bg-clip-text text-transparent drop-shadow-[0_0_18px_rgba(125,211,252,0.5)]">
+                    大空海
+                </h1>
+                <p class="text-xs sm:text-sm text-sky-100/80 tracking-wide">
+                    翼ある木造帆船で地球の上空を翔ける、音楽シンクロ3Dリズム航海
+                </p>
+            </div>
+
+            <!-- DORA-PASS 共通アカウント -->
+            <div id="dora-bar" class="rounded-2xl bg-slate-950/60 border border-amber-300/30 p-3 flex items-center justify-between gap-2 text-xs">
+                <span id="dora-status" class="text-sky-100/90">ゲスト航海中（報酬なし）</span>
+                <button id="dora-login-btn" class="btn-sky px-3 py-1.5 rounded-lg bg-amber-400/20 border border-amber-300/50 text-amber-200 font-bold shrink-0">Googleログイン</button>
+            </div>
+
+            <!-- 管理者が登録した曲リスト（ユーザーは選曲のみ） -->
+            <div class="rounded-2xl bg-sky-950/50 border border-sky-300/25 p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold tracking-wider text-amber-200">🎵 航海曲リスト</span>
+                    <span id="song-list-count" class="text-[11px] text-sky-200/70 font-gauge"></span>
+                </div>
+                <div id="song-list" class="space-y-1.5 max-h-52 overflow-y-auto no-scrollbar">
+                    <p class="text-xs text-sky-200/70 text-center py-3">曲リストを読み込み中…</p>
+                </div>
+            </div>
+
+            <!-- 管理者専用：曲登録 -->
+            <div id="admin-panel" class="hidden rounded-2xl bg-amber-950/40 border border-amber-300/50 p-3.5 space-y-2">
+                <div class="text-xs font-bold text-amber-200">👑 管理者：曲登録</div>
+                <input id="admin-song-title" type="text" placeholder="曲名" class="w-full rounded-lg bg-slate-950/70 border border-amber-300/40 px-3 py-2 text-sm text-white">
+                <input id="admin-song-url" type="url" placeholder="MP3のURL（例: audio/xxx.mp3）" class="w-full rounded-lg bg-slate-950/70 border border-amber-300/40 px-3 py-2 text-sm text-white">
+                <button id="admin-song-add" class="btn-sky w-full py-2 rounded-lg bg-amber-400/25 border border-amber-300/60 text-amber-100 text-sm font-bold">曲を登録する</button>
+                <p class="text-[10px] text-amber-200/70">MP3本体はGitHub Pages等に置き、そのURLを登録。相対パス可。</p>
+            </div>
+
+            <div id="drop-zone" class="hidden"></div>
+            <input type="file" id="audio-file-input" accept="audio/*" class="hidden">
+            <!-- 読み込み済みトラック情報カード -->
+            <div id="track-info-card" class="hidden rounded-2xl bg-sky-950/50 border border-amber-300/40 p-3.5 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-full bg-amber-400/20 border border-amber-300/50 text-amber-200 flex items-center justify-center shrink-0">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+                        </svg>
+                    </div>
+                    <div class="min-w-0">
+                        <div id="selected-track-name" class="text-sm font-bold text-white truncate">Track Name</div>
+                        <div class="flex items-center gap-2 text-[11px] text-sky-200/90 font-gauge">
+                            <span id="selected-track-duration">00:00</span>
+                            <span class="opacity-40">•</span>
+                            <span id="selected-track-bpm">~124 BPM</span>
+                            <span class="opacity-40">•</span>
+                            <span id="selected-track-notes">0 NOTES</span>
+                        </div>
+                    </div>
+                </div>
+                <button id="btn-clear-track" class="text-xs text-sky-200 hover:text-amber-200 px-2.5 py-1 rounded-lg bg-white/5 border border-white/15 shrink-0">
+                    変更
+                </button>
+            </div>
+
+            <!-- 設定パネル（航路難易度・ノーツ速度・判定オフセット） -->
+            <div class="space-y-4 bg-slate-950/50 rounded-2xl p-4 border border-sky-300/15">
+                <div>
+                    <div class="flex items-center justify-between text-xs text-sky-200/90 mb-2">
+                        <span class="font-bold tracking-wider text-amber-200">AIR ROUTE / 難易度</span>
+                        <span id="diff-desc" class="text-emerald-300 text-[11px]">標準・風と光のビート連動</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-diff="EASY" class="diff-btn btn-sky py-2 rounded-xl text-xs font-gauge font-bold border border-sky-200/15 bg-white/5 text-slate-300">
+                            EASY
+                        </button>
+                        <button data-diff="NORMAL" class="diff-btn btn-sky py-2 rounded-xl text-xs font-gauge font-bold border border-amber-300/80 bg-sky-500/30 text-white shadow-[0_0_14px_rgba(56,189,248,0.32)]">
+                            NORMAL
+                        </button>
+                        <button data-diff="HARD" class="diff-btn btn-sky py-2 rounded-xl text-xs font-gauge font-bold border border-sky-200/15 bg-white/5 text-slate-300">
+                            HARD
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <div class="flex justify-between text-xs mb-1.5">
+                            <span class="text-sky-100/90 font-bold">気流速度（ノーツ速度）</span>
+                            <span id="speed-val" class="font-gauge text-amber-200 font-bold">1.4x</span>
+                        </div>
+                        <input id="speed-slider" type="range" min="0.8" max="2.4" step="0.1" value="1.4" class="w-full">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1.5">
+                            <span class="text-sky-100/90 font-bold">判定オフセット</span>
+                            <span id="offset-val" class="font-gauge text-emerald-300 font-bold">0 ms</span>
+                        </div>
+                        <input id="offset-slider" type="range" min="-150" max="150" step="10" value="0" class="w-full">
+                    </div>
+                </div>
+            </div>
+
+            <!-- アクションボタン -->
+            <div class="flex flex-col sm:flex-row gap-2.5">
+                <button id="btn-start-game" disabled class="btn-sky flex-1 py-3.5 px-6 rounded-2xl font-gauge font-black text-base tracking-widest bg-gradient-to-r from-sky-400 via-amber-300 to-emerald-400 text-slate-950 shadow-[0_0_24px_rgba(125,211,252,0.4)] disabled:opacity-35 disabled:cursor-not-allowed disabled:shadow-none">
+                    SET SAIL / 出航
+                </button>
+                <button id="btn-demo-track" class="btn-sky py-3.5 px-4 rounded-2xl text-xs sm:text-sm font-bold bg-sky-500/15 hover:bg-sky-500/25 border border-amber-300/40 text-amber-200 whitespace-nowrap">
+                    ⛵ 大空海デモ曲を試す
+                </button>
+            </div>
+
+            <!-- 操作ガイド -->
+            <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-sky-200/70 pt-1.5 border-t border-sky-200/15">
+                <span>PC: <kbd class="px-1.5 py-0.5 rounded bg-slate-900/80 border border-sky-300/40 text-sky-200 font-gauge">D</kbd> <kbd class="px-1.5 py-0.5 rounded bg-slate-900/80 border border-amber-300/40 text-amber-200 font-gauge">F</kbd> <kbd class="px-1.5 py-0.5 rounded bg-slate-900/80 border border-emerald-300/40 text-emerald-200 font-gauge">J</kbd> <kbd class="px-1.5 py-0.5 rounded bg-slate-900/80 border border-pink-300/40 text-pink-200 font-gauge">K</kbd></span>
+                <span>スマホ: 下部4つの気流パッドをタップ</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         解析中ローディングモーダル
+         ========================================== -->
+    <div id="loading-screen" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md p-6">
+        <div class="nav-panel rounded-3xl p-7 max-w-sm w-full text-center space-y-4">
+            <div class="relative w-16 h-16 mx-auto">
+                <div class="absolute inset-0 rounded-full border-4 border-sky-400/20"></div>
+                <div class="absolute inset-0 rounded-full border-4 border-t-amber-300 border-r-sky-400 animate-spin"></div>
+            </div>
+            <div class="space-y-1">
+                <h2 id="loading-title" class="font-gauge text-lg font-bold text-amber-200 tracking-wider">CHARTING SKY ROUTE...</h2>
+                <p id="loading-sub" class="text-xs text-sky-100/80">ビートと音の強さを解析して雲と光の玉を配置しています</p>
+            </div>
+            <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-sky-300/25">
+                <div id="loading-bar" class="h-full w-1/3 bg-gradient-to-r from-sky-400 to-amber-300 transition-all duration-300"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         一時停止モーダル
+         ========================================== -->
+    <div id="pause-screen" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/70 backdrop-blur-md p-6">
+        <div class="nav-panel rounded-3xl p-6 sm:p-8 max-w-xs w-full text-center space-y-4">
+            <div class="text-[10px] font-gauge tracking-[0.3em] text-amber-200/80">ANCHOR DROPPED</div>
+            <h2 class="font-gauge text-2xl font-black text-white glow-sky tracking-widest">PAUSED</h2>
+            <div class="flex flex-col gap-2.5 pt-2">
+                <button id="btn-resume" class="btn-sky py-3 rounded-xl font-gauge font-bold bg-gradient-to-r from-sky-400 to-emerald-400 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.35)]">
+                    RESUME / 航海再開
+                </button>
+                <button id="btn-restart" class="btn-sky py-3 rounded-xl font-gauge font-bold bg-white/10 hover:bg-white/15 border border-amber-200/25 text-white">
+                    RESTART / 最初から
+                </button>
+                <button id="btn-quit" class="btn-sky py-3 rounded-xl font-gauge font-bold bg-slate-800/70 hover:bg-slate-700/70 border border-sky-300/30 text-sky-200">
+                    PORT / 曲選択へ
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         リザルト画面（航海日誌）
+         ========================================== -->
+    <div id="result-screen" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/80 backdrop-blur-md p-4 overflow-y-auto">
+        <div class="nav-panel rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-5 my-auto">
+            <div class="text-center space-y-1">
+                <div class="font-gauge text-xs tracking-[0.28em] text-amber-200">SKYOCEAN VOYAGE COMPLETE</div>
+                <h2 id="res-song-title" class="text-base sm:text-lg font-bold text-white truncate px-2">Track Title</h2>
+            </div>
+
+            <!-- ランク＆スコア -->
+            <div class="flex items-center justify-around bg-slate-950/60 rounded-2xl p-4 border border-amber-300/25">
+                <div class="text-center">
+                    <div class="text-[10px] font-gauge text-sky-200/70 tracking-widest">RANK</div>
+                    <div id="res-rank" class="font-gauge text-6xl font-black text-amber-200 glow-gold leading-none mt-1">
+                        S
+                    </div>
+                </div>
+                <div class="h-14 w-px bg-amber-300/25"></div>
+                <div class="space-y-1 text-right">
+                    <div class="text-[10px] font-gauge text-sky-200/70 tracking-widest">VOYAGE SCORE</div>
+                    <div id="res-score" class="font-gauge text-2xl sm:text-3xl font-black text-white glow-sky">0000000</div>
+                    <div class="text-xs font-gauge text-sky-200">
+                        MAX COMBO <span id="res-max-combo" class="text-emerald-300 font-bold">0</span>
+                        <span class="mx-1 opacity-40">/</span>
+                        ACC <span id="res-accuracy" class="text-amber-200 font-bold">0%</span>
+                    </div>
+                    <div class="text-[11px] font-gauge text-sky-300/85">
+                        DISTANCE <span id="res-distance" class="text-white font-bold">0.0 km</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 判定内訳 -->
+            <div class="grid grid-cols-2 gap-2.5 font-gauge text-xs">
+                <div class="bg-amber-400/10 border border-amber-300/35 rounded-xl p-3 flex justify-between items-center">
+                    <span class="text-amber-200 font-bold">PERFECT</span>
+                    <span id="res-perfect" class="text-white text-base font-black">0</span>
+                </div>
+                <div class="bg-emerald-400/10 border border-emerald-300/35 rounded-xl p-3 flex justify-between items-center">
+                    <span class="text-emerald-300 font-bold">GREAT</span>
+                    <span id="res-great" class="text-white text-base font-black">0</span>
+                </div>
+                <div class="bg-sky-400/10 border border-sky-300/35 rounded-xl p-3 flex justify-between items-center">
+                    <span class="text-sky-300 font-bold">GOOD</span>
+                    <span id="res-good" class="text-white text-base font-black">0</span>
+                </div>
+                <div class="bg-rose-500/15 border border-rose-400/30 rounded-xl p-3 flex justify-between items-center">
+                    <span class="text-rose-300 font-bold">MISS</span>
+                    <span id="res-miss" class="text-white text-base font-black">0</span>
+                </div>
+            </div>
+
+            <!-- ボタン -->
+            <div class="flex gap-2.5 pt-1">
+                <button id="btn-res-retry" class="btn-sky flex-1 py-3.5 rounded-2xl font-gauge font-bold text-sm bg-gradient-to-r from-sky-400 via-amber-300 to-emerald-400 text-slate-950 shadow-[0_0_18px_rgba(125,211,252,0.35)]">
+                    FLY AGAIN
+                </button>
+                <button id="btn-res-menu" class="btn-sky flex-1 py-3.5 rounded-2xl font-gauge font-bold text-sm bg-white/10 hover:bg-white/15 border border-amber-200/25 text-white">
+                    PORT MENU
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * =====================================================================
+         * 大空海 - SkyOcean 3Dリズム航海ゲーム
+         * 地球の上空を翼ある木造帆船で駆け抜ける、Web Audio解析型3Dリズムゲーム
+         * =====================================================================
+         */
+
+        // ---------------------------------------------------------------------
+        // 1. 定数・ゲーム設定
+        // ---------------------------------------------------------------------
+        const CONFIG = {
+            LANE_COUNT: 4,
+            LANE_WIDTH: 2.15,
+            HIGHWAY_LENGTH: 88,
+            HIT_LINE_Z: 0,
+            BASE_SCROLL_SPEED: 26, // units per second at 1.0x
+            LEAD_IN_TIME: 2.2,     // 出航カウントダウン秒数
+
+            // 判定許容時間（秒）
+            JUDGE_WINDOWS: {
+                PERFECT: 0.048,
+                GREAT: 0.095,
+                GOOD: 0.145,
+                MISS_EARLY: 0.195
+            },
+
+            // 4航路カラー（スカイシアン・太陽ゴールド・若葉エメラルド・茜ピンク）
+            LANE_COLORS: [0x38bdf8, 0xfbd36d, 0x34d399, 0xf49ec4],
+            LANE_CSS_COLORS: ['#7dd3fc', '#fde68a', '#6ee7b7', '#fbcfe8'],
+
+            // キーバインド
+            KEY_MAP: {
+                'KeyD': 0, 'ArrowLeft': 0, 'KeyA': 0,
+                'KeyF': 1, 'ArrowDown': 1, 'KeyS': 1,
+                'KeyJ': 2, 'ArrowUp': 2,   'KeyK': 3,
+                'ArrowRight': 3, 'KeyL': 3
+            },
+
+            // 難易度別解析パラメータ
+            DIFFICULTIES: {
+                EASY: {
+                    label: 'EASY',
+                    desc: '穏やかな気流・強いビートのみ',
+                    minGap: 0.36,
+                    thresholdMul: 1.52,
+                    chordChance: 0.0,
+                    maxSimultaneous: 1
+                },
+                NORMAL: {
+                    label: 'NORMAL',
+                    desc: '標準・風と光のビート連動',
+                    minGap: 0.21,
+                    thresholdMul: 1.32,
+                    chordChance: 0.22,
+                    maxSimultaneous: 2
+                },
+                HARD: {
+                    label: 'HARD',
+                    desc: '高密度ジェット気流・同時押しあり',
+                    minGap: 0.125,
+                    thresholdMul: 1.18,
+                    chordChance: 0.42,
+                    maxSimultaneous: 2
+                }
+            }
+        };
+
+        // ゲーム全体の状態
+        const state = {
+            phase: 'MENU', // 'MENU' | 'LOADING' | 'PLAYING' | 'PAUSED' | 'RESULT'
+            difficulty: 'NORMAL',
+            speedMul: 1.4,
+            offsetMs: 0,
+            sfxEnabled: true,
+
+            // 楽曲・Web Audio
+            audioCtx: null,
+            analyser: null,
+            freqData: null,
+            audioBuffer: null,
+            sourceNode: null,
+            trackName: '',
+            estimatedBpm: 124,
+            rawBeatEvents: [],
+
+            // 再生タイミング
+            songStartAudioTime: 0,
+            pausedSongTime: 0,
+            currentSongTime: -CONFIG.LEAD_IN_TIME,
+            audioStarted: false,
+
+            // 譜面・スコア
+            notes: [], // { id, time, lane, strength, isAccent, isCloudNote, hit, missed, mesh }
+            score: 0,
+            combo: 0,
+            maxCombo: 0,
+            counts: { PERFECT: 0, GREAT: 0, GOOD: 0, MISS: 0 },
+
+            // 飛空船ダイナミクス（成功で加速・ミスで減速）
+            shipSpeed: 1.0,       // 0.35（失速）〜 2.6（超加速）
+            targetShipSpeed: 1.0,
+            shipRoll: 0,          // 左右傾き（レーン操作に連動）
+            shipTargetRoll: 0,
+            shipPitch: 0,         // 加速・減速による機首の上下
+            wingFlapBoost: 0,     // ヒット時の羽ばたき強化
+            distanceKm: 0,        // 累計飛行距離
+
+            // 空模様・天候（0: 昼の青空 -> 0.5: 夕焼け -> 1.0: 星空＆夜景の夜空）
+            skyCycle: 0.0,
+            targetSkyCycle: 0.0,
+            climaxEnergy: 0.0,    // 曲の盛り上がりを追従する平滑エネルギー
+
+            // レーン押下と発光
+            lanePressed: [false, false, false, false],
+            laneFlash: [0, 0, 0, 0],
+
+            // リアルタイム音響エネルギー
+            audioEnergy: { bass: 0, mid: 0, treble: 0, total: 0 },
+            cameraShake: 0
+        };
+
+        // DOMキャッシュ
+        const dom = {
+            canvas: document.getElementById('game-canvas'),
+            toastContainer: document.getElementById('toast-container'),
+
+            menuScreen: document.getElementById('menu-screen'),
+            loadingScreen: document.getElementById('loading-screen'),
+            pauseScreen: document.getElementById('pause-screen'),
+            resultScreen: document.getElementById('result-screen'),
+            hudLayer: document.getElementById('hud-layer'),
+
+            dropZone: document.getElementById('drop-zone'),
+            fileInput: document.getElementById('audio-file-input'),
+            trackInfoCard: document.getElementById('track-info-card'),
+            selectedTrackName: document.getElementById('selected-track-name'),
+            selectedTrackDuration: document.getElementById('selected-track-duration'),
+            selectedTrackBpm: document.getElementById('selected-track-bpm'),
+            selectedTrackNotes: document.getElementById('selected-track-notes'),
+            btnClearTrack: document.getElementById('btn-clear-track'),
+            diffBtns: document.querySelectorAll('.diff-btn'),
+            diffDesc: document.getElementById('diff-desc'),
+            speedSlider: document.getElementById('speed-slider'),
+            speedVal: document.getElementById('speed-val'),
+            offsetSlider: document.getElementById('offset-slider'),
+            offsetVal: document.getElementById('offset-val'),
+            btnStartGame: document.getElementById('btn-start-game'),
+            btnDemoTrack: document.getElementById('btn-demo-track'),
+
+            loadingTitle: document.getElementById('loading-title'),
+            loadingSub: document.getElementById('loading-sub'),
+            loadingBar: document.getElementById('loading-bar'),
+
+            hudProgressBar: document.getElementById('hud-progress-bar'),
+            hudSongTitle: document.getElementById('hud-song-title'),
+            hudScore: document.getElementById('hud-score'),
+            hudAccuracy: document.getElementById('hud-accuracy'),
+            hudDiffBadge: document.getElementById('hud-diff-badge'),
+            hudSkyBadge: document.getElementById('hud-sky-badge'),
+            hudSpeedKt: document.getElementById('hud-speed-kt'),
+            hudSpeedKtMobile: document.getElementById('hud-speed-kt-mobile'),
+            hudSpeedBar: document.getElementById('hud-speed-bar'),
+            hudWindState: document.getElementById('hud-wind-state'),
+            comboWrapper: document.getElementById('combo-wrapper'),
+            hudComboNum: document.getElementById('hud-combo-num'),
+            judgeContainer: document.getElementById('judge-container'),
+            countdownOverlay: document.getElementById('countdown-overlay'),
+            countdownText: document.getElementById('countdown-text'),
+            touchLayer: document.getElementById('touch-layer'),
+            touchPads: document.querySelectorAll('.touch-pad'),
+            btnSfxToggle: document.getElementById('btn-sfx-toggle'),
+            iconSfxOn: document.getElementById('icon-sfx-on'),
+            iconSfxOff: document.getElementById('icon-sfx-off'),
+            btnPause: document.getElementById('btn-pause'),
+
+            btnResume: document.getElementById('btn-resume'),
+            btnRestart: document.getElementById('btn-restart'),
+            btnQuit: document.getElementById('btn-quit'),
+
+            resSongTitle: document.getElementById('res-song-title'),
+            resRank: document.getElementById('res-rank'),
+            resScore: document.getElementById('res-score'),
+            resMaxCombo: document.getElementById('res-max-combo'),
+            resAccuracy: document.getElementById('res-accuracy'),
+            resDistance: document.getElementById('res-distance'),
+            resPerfect: document.getElementById('res-perfect'),
+            resGreat: document.getElementById('res-great'),
+            resGood: document.getElementById('res-good'),
+            resMiss: document.getElementById('res-miss'),
+            btnResRetry: document.getElementById('btn-res-retry'),
+            btnResMenu: document.getElementById('btn-res-menu')
+        };
+
+        // ---------------------------------------------------------------------
+        // ユーティリティ（トースト・時間・AudioContext・爽やかな風鈴＆ハープ風ヒット音）
+        // ---------------------------------------------------------------------
+        function showToast(message, type = 'info') {
+            const el = document.createElement('div');
+            const colors = {
+                info: 'border-sky-300/50 bg-slate-950/90 text-sky-100',
+                error: 'border-rose-400/60 bg-rose-950/90 text-rose-200',
+                success: 'border-emerald-400/50 bg-emerald-950/90 text-emerald-200'
+            };
+            el.className = `px-4 py-2.5 rounded-2xl border backdrop-blur-md text-xs sm:text-sm font-bold shadow-xl transition-all duration-300 opacity-0 -translate-y-2 ${colors[type] || colors.info}`;
+            el.textContent = message;
+            dom.toastContainer.appendChild(el);
+
+            requestAnimationFrame(() => el.classList.remove('opacity-0', '-translate-y-2'));
+            setTimeout(() => {
+                el.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => el.remove(), 300);
+            }, 3200);
+        }
+
+        function formatTime(sec) {
+            const m = Math.floor(sec / 60);
+            const s = Math.floor(sec % 60);
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function ensureAudioContext() {
+            if (!state.audioCtx) {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                state.audioCtx = new AudioCtx();
+                state.analyser = state.audioCtx.createAnalyser();
+                state.analyser.fftSize = 256;
+                state.analyser.smoothingTimeConstant = 0.78;
+                state.freqData = new Uint8Array(state.analyser.frequencyBinCount);
+                state.analyser.connect(state.audioCtx.destination);
+            }
+            if (state.audioCtx.state === 'suspended') {
+                state.audioCtx.resume();
+            }
+            return state.audioCtx;
+        }
+
+        // 澄んだ空に響くクリスタルベル風ヒット音
+        function playHitSfx(judge) {
+            if (!state.sfxEnabled || !state.audioCtx) return;
+            try {
+                const ctx = state.audioCtx;
+                const now = ctx.currentTime;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+
+                if (judge === 'PERFECT') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(1174.66, now); // D6
+                    osc.frequency.exponentialRampToValueAtTime(1567.98, now + 0.065); // G6
+                    gain.gain.setValueAtTime(0.14, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+                } else if (judge === 'GREAT') {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(880.0, now); // A5
+                    osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.055);
+                    gain.gain.setValueAtTime(0.11, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+                } else {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(523.25, now);
+                    osc.frequency.exponentialRampToValueAtTime(440.0, now + 0.05);
+                    gain.gain.setValueAtTime(0.08, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+                }
+
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.1);
+            } catch (e) {}
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. Web Audio API 音楽解析エンジン（ビート＆強度検出・自動譜面生成）
+        // ---------------------------------------------------------------------
+        async function analyzeAudioBuffer(audioBuffer) {
+            const sampleRate = audioBuffer.sampleRate;
+            const length = audioBuffer.length;
+            const numChannels = audioBuffer.numberOfChannels;
+
+            const mono = new Float32Array(length);
+            for (let ch = 0; ch < numChannels; ch++) {
+                const data = audioBuffer.getChannelData(ch);
+                for (let i = 0; i < length; i++) {
+                    mono[i] += data[i] / numChannels;
+                }
+            }
+
+            const hopSize = Math.max(256, Math.floor(sampleRate * 0.023));
+            const frameCount = Math.floor(length / hopSize);
+            const lowEnergy = new Float32Array(frameCount);
+            const highEnergy = new Float32Array(frameCount);
+            const totalEnergy = new Float32Array(frameCount);
+
+            const dt = 1 / sampleRate;
+            const rc = 1 / (2 * Math.PI * 220);
+            const alpha = dt / (rc + dt);
+            let lp = 0;
+
+            for (let f = 0; f < frameCount; f++) {
+                const start = f * hopSize;
+                let sumLow = 0;
+                let sumHigh = 0;
+                for (let i = 0; i < hopSize; i++) {
+                    const s = mono[start + i];
+                    lp += alpha * (s - lp);
+                    const hp = s - lp;
+                    sumLow += lp * lp;
+                    sumHigh += hp * hp;
+                }
+                const rmsLow = Math.sqrt(sumLow / hopSize);
+                const rmsHigh = Math.sqrt(sumHigh / hopSize);
+                lowEnergy[f] = rmsLow;
+                highEnergy[f] = rmsHigh;
+                totalEnergy[f] = rmsLow * 0.65 + rmsHigh * 0.35;
+            }
+
+            const onsetFlux = new Float32Array(frameCount);
+            for (let f = 1; f < frameCount; f++) {
+                const dLow = Math.max(0, lowEnergy[f] - lowEnergy[f - 1]);
+                const dHigh = Math.max(0, highEnergy[f] - highEnergy[f - 1]);
+                onsetFlux[f] = dLow * 1.15 + dHigh * 0.85;
+            }
+
+            const localWin = 22;
+            const rawEvents = [];
+            let maxTotal = 0.0001;
+            for (let f = 0; f < frameCount; f++) {
+                if (totalEnergy[f] > maxTotal) maxTotal = totalEnergy[f];
+            }
+            const minAbsoluteEnergy = maxTotal * 0.08;
+
+            for (let f = 2; f < frameCount - 2; f++) {
+                const val = onsetFlux[f];
+                if (val <= 0 || totalEnergy[f] < minAbsoluteEnergy) continue;
+                if (val < onsetFlux[f - 1] || val < onsetFlux[f + 1]) continue;
+
+                const winStart = Math.max(0, f - localWin);
+                const winEnd = Math.min(frameCount - 1, f + localWin);
+                let sum = 0;
+                for (let k = winStart; k <= winEnd; k++) sum += onsetFlux[k];
+                const avg = sum / (winEnd - winStart + 1);
+                if (avg <= 0.00001) continue;
+
+                const ratio = val / avg;
+                if (ratio >= 1.08) {
+                    const time = (f * hopSize) / sampleRate;
+                    const energySum = lowEnergy[f] + highEnergy[f] + 0.00001;
+                    rawEvents.push({
+                        time,
+                        strength: ratio,
+                        bassRatio: lowEnergy[f] / energySum,
+                        highRatio: highEnergy[f] / energySum,
+                        energy: totalEnergy[f] / maxTotal
+                    });
+                }
+            }
+
+            const strongPeaks = rawEvents.filter(e => e.strength >= 1.38);
+            const bpmBins = new Int32Array(200);
+            for (let i = 1; i < strongPeaks.length; i++) {
+                const diff = strongPeaks[i].time - strongPeaks[i - 1].time;
+                if (diff < 0.2 || diff > 1.5) continue;
+                let bpm = 60 / diff;
+                while (bpm < 75) bpm *= 2;
+                while (bpm > 175) bpm /= 2;
+                const bin = Math.round(bpm);
+                if (bin >= 70 && bin < 190) {
+                    bpmBins[bin] += 2;
+                    if (bin > 70) bpmBins[bin - 1] += 1;
+                    if (bin < 189) bpmBins[bin + 1] += 1;
+                }
+            }
+
+            let estimatedBpm = 124;
+            let bestCount = 0;
+            for (let b = 75; b <= 175; b++) {
+                if (bpmBins[b] > bestCount) {
+                    bestCount = bpmBins[b];
+                    estimatedBpm = b;
+                }
+            }
+
+            return { rawEvents, estimatedBpm };
+        }
+
+        function generateChartFromEvents(rawEvents, difficulty) {
+            const cfg = CONFIG.DIFFICULTIES[difficulty] || CONFIG.DIFFICULTIES.NORMAL;
+            const notes = [];
+            let lastTime = -1;
+            let prevLane = 1;
+            let noteId = 0;
+
+            for (let i = 0; i < rawEvents.length; i++) {
+                const ev = rawEvents[i];
+                if (ev.time < 0.45) continue;
+                if (ev.strength < cfg.thresholdMul) continue;
+                if (ev.time - lastTime < cfg.minGap) continue;
+
+                let lane;
+                const hash = Math.abs(Math.floor(ev.time * 1000) + i * 37);
+                if (ev.bassRatio > 0.62) {
+                    lane = (hash % 2 === 0) ? 1 : 2;
+                } else if (ev.highRatio > 0.56) {
+                    lane = (hash % 2 === 0) ? 0 : 3;
+                } else {
+                    lane = hash % CONFIG.LANE_COUNT;
+                }
+
+                if (lane === prevLane && (ev.time - lastTime) < cfg.minGap * 1.65) {
+                    lane = (lane + 1 + (hash % 2)) % CONFIG.LANE_COUNT;
+                }
+
+                const isAccent = ev.strength >= cfg.thresholdMul * 1.48 && ev.energy >= 0.35;
+                // 低音や穏やかなビートは「雲ノーツ」、高音や強アクセントは「光の玉オーブ」に振り分け
+                const isCloudNote = !isAccent && (ev.bassRatio > 0.52 || (hash % 3 === 0));
+
+                notes.push({
+                    id: noteId++,
+                    time: ev.time,
+                    lane,
+                    strength: ev.strength,
+                    isAccent,
+                    isCloudNote,
+                    hit: false,
+                    missed: false,
+                    mesh: null
+                });
+
+                const pseudoRand = ((hash * 9301 + 49297) % 233280) / 233280;
+                if (cfg.maxSimultaneous >= 2 && isAccent && pseudoRand < cfg.chordChance) {
+                    const secondLane = (lane + 2) % CONFIG.LANE_COUNT;
+                    notes.push({
+                        id: noteId++,
+                        time: ev.time,
+                        lane: secondLane,
+                        strength: ev.strength,
+                        isAccent: true,
+                        isCloudNote: false,
+                        hit: false,
+                        missed: false,
+                        mesh: null
+                    });
+                }
+
+                lastTime = ev.time;
+                prevLane = lane;
+            }
+
+            notes.sort((a, b) => a.time - b.time || a.lane - b.lane);
+            return notes;
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. 大空海オリジナルデモ曲合成（青空〜夕焼け〜夜空へ盛り上がる航海テーマ）
+        // ---------------------------------------------------------------------
+        async function createDemoAudioBuffer() {
+            const bpm = 124;
+            const beatSec = 60 / bpm;
+            const totalBeats = 96; // 約46秒（昼の爽やかな導入→夕焼けの広がり→夜空のサビ盛り上がり）
+            const duration = totalBeats * beatSec + 2.0;
+            const sampleRate = 44100;
+
+            const offlineCtx = new OfflineAudioContext(2, Math.floor(sampleRate * duration), sampleRate);
+            const master = offlineCtx.createGain();
+            master.gain.value = 0.78;
+            master.connect(offlineCtx.destination);
+
+            const noiseBuf = offlineCtx.createBuffer(1, sampleRate * 0.4, sampleRate);
+            const noiseData = noiseBuf.getChannelData(0);
+            for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random() * 2 - 1;
+
+            // 壮大な空の冒険進行: Fmaj7 - G6 - Em7 - Am9
+            const bassFreqs = [87.31, 98.0, 82.41, 110.0];
+            const chordVoicings = [
+                [349.23, 440.0, 523.25, 659.25], // Fmaj7
+                [392.0, 493.88, 587.33, 659.25], // G6
+                [329.63, 392.0, 493.88, 587.33], // Em7
+                [440.0, 523.25, 659.25, 783.99]  // Am7
+            ];
+
+            for (let b = 0; b < totalBeats; b++) {
+                const t = 0.5 + b * beatSec;
+                const bar = Math.floor(b / 4);
+                const chordIdx = bar % 4;
+                const isSunset = bar >= 8 && bar < 16;
+                const isClimax = bar >= 14 && bar < 22;
+
+                // 1) 軽快なリズムキック（盛り上がりで力強く）
+                if (bar >= 1 && bar < 23) {
+                    const osc = offlineCtx.createOscillator();
+                    const g = offlineCtx.createGain();
+                    osc.frequency.setValueAtTime(isClimax ? 148 : 128, t);
+                    osc.frequency.exponentialRampToValueAtTime(44, t + 0.13);
+                    g.gain.setValueAtTime(isClimax ? 0.96 : 0.78, t);
+                    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+                    osc.connect(g);
+                    g.connect(master);
+                    osc.start(t);
+                    osc.stop(t + 0.24);
+                }
+
+                // 2) 爽やかなスネア・クラップ（2拍・4拍）
+                if (bar >= 3 && bar < 22 && (b % 2 === 1)) {
+                    const src = offlineCtx.createBufferSource();
+                    src.buffer = noiseBuf;
+                    const filter = offlineCtx.createBiquadFilter();
+                    filter.type = 'bandpass';
+                    filter.frequency.value = isClimax ? 2600 : 1950;
+                    const g = offlineCtx.createGain();
+                    g.gain.setValueAtTime(isClimax ? 0.48 : 0.32, t);
+                    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+                    src.connect(filter);
+                    filter.connect(g);
+                    g.connect(master);
+                    src.start(t);
+                    src.stop(t + 0.15);
+                }
+
+                // 3) 疾走感を生む裏拍ハイハット
+                if (bar >= 4 && bar < 22) {
+                    const hatT = t + beatSec * 0.5;
+                    const src = offlineCtx.createBufferSource();
+                    src.buffer = noiseBuf;
+                    const hp = offlineCtx.createBiquadFilter();
+                    hp.type = 'highpass';
+                    hp.frequency.value = 7200;
+                    const g = offlineCtx.createGain();
+                    g.gain.setValueAtTime(isClimax ? 0.22 : 0.14, hatT);
+                    g.gain.exponentialRampToValueAtTime(0.001, hatT + 0.055);
+                    src.connect(hp);
+                    hp.connect(g);
+                    g.connect(master);
+                    src.start(hatT);
+                    src.stop(hatT + 0.06);
+                }
+
+                // 4) 広がりのあるシンセベース
+                const bassOsc = offlineCtx.createOscillator();
+                bassOsc.type = isClimax ? 'sawtooth' : 'triangle';
+                bassOsc.frequency.setValueAtTime(bassFreqs[chordIdx], t);
+                const lp = offlineCtx.createBiquadFilter();
+                lp.type = 'lowpass';
+                lp.frequency.value = isClimax ? 680 : 420;
+                const bg = offlineCtx.createGain();
+                bg.gain.setValueAtTime(isClimax ? 0.45 : 0.35, t);
+                bg.gain.exponentialRampToValueAtTime(0.001, t + beatSec * 0.88);
+                bassOsc.connect(lp);
+                lp.connect(bg);
+                bg.connect(master);
+                bassOsc.start(t);
+                bassOsc.stop(t + beatSec * 0.9);
+
+                // 5) 壮大なパッド＆ストリングスコード
+                if (b % 4 === 0 || (isClimax && b % 4 === 2)) {
+                    const chord = chordVoicings[chordIdx];
+                    chord.forEach((freq, idx) => {
+                        const osc = offlineCtx.createOscillator();
+                        osc.type = isClimax ? 'triangle' : 'sine';
+                        osc.frequency.setValueAtTime(freq, t + idx * 0.01);
+                        const g = offlineCtx.createGain();
+                        g.gain.setValueAtTime(isClimax ? 0.13 : 0.095, t + idx * 0.01);
+                        g.gain.exponentialRampToValueAtTime(0.001, t + beatSec * 1.85);
+                        osc.connect(g);
+                        g.connect(master);
+                        osc.start(t + idx * 0.01);
+                        osc.stop(t + beatSec * 1.9);
+                    });
+                }
+
+                // 6) キラキラした空のアルペジオ＆メロディ
+                const subSteps = isClimax ? 4 : (isSunset ? 3 : 2);
+                const notesInChord = chordVoicings[chordIdx];
+                for (let s = 0; s < subSteps; s++) {
+                    const st = t + s * (beatSec / subSteps);
+                    const oct = (isClimax && s % 2 === 1) ? 2 : 1;
+                    const noteFreq = notesInChord[(b + s) % notesInChord.length] * oct;
+                    const osc = offlineCtx.createOscillator();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(noteFreq, st);
+                    const g = offlineCtx.createGain();
+                    g.gain.setValueAtTime(isClimax ? 0.14 : 0.10, st);
+                    g.gain.exponentialRampToValueAtTime(0.001, st + (beatSec / subSteps) * 0.92);
+                    osc.connect(g);
+                    g.connect(master);
+                    osc.start(st);
+                    osc.stop(st + (beatSec / subSteps) * 0.98);
+                }
+            }
+
+            return await offlineCtx.startRendering();
+        }
+
+        // ---------------------------------------------------------------------
+        // 4. Three.js 「大空海」3D世界レンダリング
+        //    （地球の曲面・雲海・翼ある木造帆船・空と夕焼けと夜空の遷移）
+        // ---------------------------------------------------------------------
+        const gfx = {
+            scene: null,
+            camera: null,
+            renderer: null,
+            baseCameraPos: new THREE.Vector3(0, 6.7, 10.6),
+            baseFov: 60,
+
+            // 環境・ライティング
+            hemiLight: null,
+            sunLight: null,
+            shipGlowLight: null,
+            skyColorCur: new THREE.Color(0x52a8e8),
+            fogColorCur: new THREE.Color(0x7cc4f5),
+
+            // 地球・空・雲海
+            earthMesh: null,
+            earthMat: null,
+            atmoGlowMesh: null,
+            sunDisc: null,
+            moonDisc: null,
+            starField: null,
+            starMat: null,
+            clouds: [],        // 流れる3D雲海オブジェクト
+            cloudMaterials: [],
+            speedLines: [],    // 風切りスピードライン
+
+            // 主人公：翼のある木造の飛ぶ船
+            shipGroup: null,
+            leftWingPivot: null,
+            rightWingPivot: null,
+            leftSubWingPivot: null,
+            rightSubWingPivot: null,
+            sailMeshes: [],
+            flagMesh: null,
+            thrusterFlames: [],
+
+            // 航路＆ノーツ＆エフェクト
+            noteGroup: null,
+            laneFlashes: [],
+            receptors: [],
+            hitLineBar: null,
+            gridLines: [],
+            particles: [],
+            shockwaves: [],
+
+            // 共有ジオメトリ
+            orbGeo: null,
+            orbRingGeo: null,
+            cloudPuffGeo: null,
+            particleGeo: null
+        };
+
+        // 空の3フェーズカラーパレット（昼の青空・茜の夕焼け・満天の夜空）
+        const SKY_PALETTE = {
+            day: {
+                bg: new THREE.Color(0x4ba4e6),
+                fog: new THREE.Color(0x8fd0f8),
+                cloud: new THREE.Color(0xffffff),
+                sun: new THREE.Color(0xfff6d6),
+                hemiTop: new THREE.Color(0xbce4ff),
+                hemiBot: new THREE.Color(0x2d6a8e),
+                atmo: new THREE.Color(0x7cd4ff)
+            },
+            sunset: {
+                bg: new THREE.Color(0xd9664a),
+                fog: new THREE.Color(0xf29f6d),
+                cloud: new THREE.Color(0xffb48a),
+                sun: new THREE.Color(0xff944d),
+                hemiTop: new THREE.Color(0xffb88c),
+                hemiBot: new THREE.Color(0x47264d),
+                atmo: new THREE.Color(0xff9e68)
+            },
+            night: {
+                bg: new THREE.Color(0x061229),
+                fog: new THREE.Color(0x0b1f42),
+                cloud: new THREE.Color(0x3a527a),
+                sun: new THREE.Color(0x9ec5ff),
+                hemiTop: new THREE.Color(0x4e79bd),
+                hemiBot: new THREE.Color(0x091326),
+                atmo: new THREE.Color(0x2f8dff)
+            }
+        };
+
+        function getLaneX(lane) {
+            return (lane - (CONFIG.LANE_COUNT - 1) / 2) * CONFIG.LANE_WIDTH;
+        }
+
+        function updateCameraForViewport() {
+            if (!gfx.camera || !gfx.renderer) return;
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const aspect = w / Math.max(1, h);
+
+            gfx.camera.aspect = aspect;
+            if (aspect < 0.85) {
+                // スマホ縦画面：飛空船・地球の曲面・4本の気流レーンがバランスよく収まる構図
+                gfx.baseFov = 68;
+                gfx.baseCameraPos.set(0, 8.0, 12.6);
+            } else if (aspect < 1.2) {
+                gfx.baseFov = 62;
+                gfx.baseCameraPos.set(0, 7.2, 11.4);
+            } else {
+                gfx.baseFov = 58;
+                gfx.baseCameraPos.set(0, 6.7, 10.5);
+            }
+
+            gfx.camera.fov = gfx.baseFov;
+            gfx.camera.position.copy(gfx.baseCameraPos);
+            gfx.camera.lookAt(0, 0.7, -16);
+            gfx.camera.updateProjectionMatrix();
+            gfx.renderer.setSize(w, h);
+        }
+
+        /**
+         * ブラウザ内で地球の昼テクスチャ（海・緑の大地・雲の筋）と夜景テクスチャ（街明かり）を生成
+         */
+        function generateEarthTextures() {
+            const w = 1024;
+            const h = 512;
+
+            // 昼マップ
+            const dayCanvas = document.createElement('canvas');
+            dayCanvas.width = w;
+            dayCanvas.height = h;
+            const ctx = dayCanvas.getContext('2d');
+
+            // 深い大洋のグラデーション
+            const seaGrad = ctx.createLinearGradient(0, 0, 0, h);
+            seaGrad.addColorStop(0, '#0d3d73');
+            seaGrad.addColorStop(0.5, '#12548f');
+            seaGrad.addColorStop(1, '#0b3464');
+            ctx.fillStyle = seaGrad;
+            ctx.fillRect(0, 0, w, h);
+
+            // 夜マップ（街明かりエミッシブ用）
+            const nightCanvas = document.createElement('canvas');
+            nightCanvas.width = w;
+            nightCanvas.height = h;
+            const nctx = nightCanvas.getContext('2d');
+            nctx.fillStyle = '#000000';
+            nctx.fillRect(0, 0, w, h);
+
+            // 決定論的疑似乱数で大陸と島々を描画
+            let seed = 4219;
+            function rand() {
+                seed = (seed * 16807) % 2147483647;
+                return (seed - 1) / 2147483646;
+            }
+
+            for (let c = 0; c < 46; c++) {
+                const cx = rand() * w;
+                const cy = 65 + rand() * (h - 130);
+                const rx = 28 + rand() * 88;
+                const ry = 18 + rand() * 52;
+
+                // 浅瀬のターコイズ
+                ctx.fillStyle = 'rgba(42, 165, 178, 0.38)';
+                ctx.beginPath();
+                ctx.ellipse(cx, cy, rx * 1.18, ry * 1.18, rand() * Math.PI, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 緑の大地と山脈
+                const landGrad = ctx.createRadialGradient(cx - rx * 0.2, cy - ry * 0.2, 4, cx, cy, rx);
+                landGrad.addColorStop(0, '#5d8a4b');
+                landGrad.addColorStop(0.55, '#3b6c3d');
+                landGrad.addColorStop(1, '#2a5337');
+                ctx.fillStyle = landGrad;
+
+                for (let k = 0; k < 6; k++) {
+                    const ox = (rand() - 0.5) * rx * 0.9;
+                    const oy = (rand() - 0.5) * ry * 0.9;
+                    ctx.beginPath();
+                    ctx.ellipse(cx + ox, cy + oy, rx * (0.38 + rand() * 0.45), ry * (0.35 + rand() * 0.45), rand() * Math.PI, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // 沿岸部・平野に夜の街明かり（NASA VIIRS風の温かな光点群）を配置
+                const cityClusters = 6 + Math.floor(rand() * 14);
+                for (let s = 0; s < cityClusters; s++) {
+                    const ang = rand() * Math.PI * 2;
+                    const rad = (0.3 + rand() * 0.65);
+                    const lx = cx + Math.cos(ang) * rx * rad;
+                    const ly = cy + Math.sin(ang) * ry * rad;
+
+                    const glow = nctx.createRadialGradient(lx, ly, 0.5, lx, ly, 5 + rand() * 8);
+                    glow.addColorStop(0, 'rgba(255, 240, 185, 0.95)');
+                    glow.addColorStop(0.4, 'rgba(255, 188, 86, 0.55)');
+                    glow.addColorStop(1, 'rgba(255, 160, 50, 0)');
+                    nctx.fillStyle = glow;
+                    nctx.beginPath();
+                    nctx.arc(lx, ly, 11, 0, Math.PI * 2);
+                    nctx.fill();
+                }
+            }
+
+            // 地表にかかるうっすらした大気雲の帯
+            for (let i = 0; i < 65; i++) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${0.12 + rand() * 0.16})`;
+                ctx.beginPath();
+                ctx.ellipse(rand() * w, rand() * h, 35 + rand() * 90, 5 + rand() * 14, (rand() - 0.5) * 0.4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            const dayTex = new THREE.CanvasTexture(dayCanvas);
+            dayTex.wrapS = THREE.RepeatWrapping;
+            dayTex.wrapT = THREE.ClampToEdgeWrapping;
+
+            const nightTex = new THREE.CanvasTexture(nightCanvas);
+            nightTex.wrapS = THREE.RepeatWrapping;
+            nightTex.wrapT = THREE.ClampToEdgeWrapping;
+
+            return { dayTex, nightTex };
+        }
+
+        /**
+         * 船の帆に描くワンポイントエンブレム（添付画像風の太陽/熊モチーフの可愛い帆テクスチャ）
+         */
+        function createSailTexture(variant) {
+            const c = document.createElement('canvas');
+            c.width = 256;
+            c.height = 192;
+            const ctx = c.getContext('2d');
+
+            // 帆のクリーム白地
+            ctx.fillStyle = '#fffdf5';
+            ctx.fillRect(0, 0, 256, 192);
+
+            // 金色の縁取り枠
+            ctx.strokeStyle = '#f2bd3d';
+            ctx.lineWidth = 14;
+            ctx.strokeRect(10, 10, 236, 172);
+
+            if (variant === 'bear') {
+                // 中段帆：大空海アイコン風の可愛いオレンジのクマ＆青いスカーフモチーフ
+                ctx.fillStyle = '#eb7a34';
+                ctx.beginPath(); ctx.arc(92, 64, 22, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(164, 64, 22, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.ellipse(128, 104, 48, 40, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#fff3d6';
+                ctx.beginPath(); ctx.ellipse(128, 114, 22, 16, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#5c3118';
+                ctx.beginPath(); ctx.arc(110, 96, 5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(146, 96, 5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(128, 110, 5, 0, Math.PI * 2); ctx.fill();
+            } else {
+                // 上段・下段帆：太陽と柑橘の羅針盤紋章
+                ctx.strokeStyle = '#f5cb42';
+                ctx.lineWidth = 7;
+                ctx.beginPath(); ctx.arc(128, 96, 40, 0, Math.PI * 2); ctx.stroke();
+                ctx.fillStyle = 'rgba(253, 224, 71, 0.35)';
+                ctx.fill();
+                for (let i = 0; i < 6; i++) {
+                    const a = (i / 6) * Math.PI * 2;
+                    ctx.beginPath();
+                    ctx.moveTo(128, 96);
+                    ctx.lineTo(128 + Math.cos(a) * 38, 96 + Math.sin(a) * 38);
+                    ctx.stroke();
+                }
+            }
+
+            return new THREE.CanvasTexture(c);
+        }
+
+        function initThreeScene() {
+            gfx.scene = new THREE.Scene();
+            gfx.scene.background = gfx.skyColorCur.clone();
+            gfx.scene.fog = new THREE.FogExp2(gfx.fogColorCur.getHex(), 0.0085);
+
+            gfx.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 420);
+
+            gfx.renderer = new THREE.WebGLRenderer({
+                canvas: dom.canvas,
+                antialias: true,
+                powerPreference: 'high-performance'
+            });
+            gfx.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            gfx.renderer.setSize(window.innerWidth, window.innerHeight);
+
+            updateCameraForViewport();
+
+            // ライティング
+            gfx.hemiLight = new THREE.HemisphereLight(0xbce4ff, 0x2d6a8e, 1.05);
+            gfx.scene.add(gfx.hemiLight);
+
+            gfx.sunLight = new THREE.DirectionalLight(0xfff6d6, 1.25);
+            gfx.sunLight.position.set(18, 36, -42);
+            gfx.scene.add(gfx.sunLight);
+
+            // 飛空船周辺を照らす温かなキャビン＆ランタン光
+            gfx.shipGlowLight = new THREE.PointLight(0xffcf70, 1.8, 28);
+            gfx.shipGlowLight.position.set(0, 3.2, 4.2);
+            gfx.scene.add(gfx.shipGlowLight);
+
+            // 共有ノーツジオメトリ
+            gfx.orbGeo = new THREE.SphereGeometry(0.46, 16, 16);
+            gfx.orbRingGeo = new THREE.TorusGeometry(0.64, 0.065, 8, 24);
+            gfx.cloudPuffGeo = new THREE.SphereGeometry(0.36, 12, 10);
+            gfx.particleGeo = new THREE.OctahedronGeometry(0.16, 0);
+
+            buildCurvedEarthAndSky();
+            buildSeaOfClouds();
+            buildWindHighway();
+            buildWingedWoodenShip();
+            buildSpeedLines();
+
+            gfx.noteGroup = new THREE.Group();
+            gfx.scene.add(gfx.noteGroup);
+        }
+
+        /**
+         * 地球の曲面（巨大な回転球体）、青い大気圏リム、太陽・月・満天の星空を構築
+         */
+        function buildCurvedEarthAndSky() {
+            const { dayTex, nightTex } = generateEarthTextures();
+
+            // 地球本体（手前から奥の水平線にかけて緩やかな曲面が見える位置に配置）
+            const earthGeo = new THREE.SphereGeometry(155, 64, 48);
+            gfx.earthMat = new THREE.MeshStandardMaterial({
+                map: dayTex,
+                emissiveMap: nightTex,
+                emissive: new THREE.Color(0xffc966),
+                emissiveIntensity: 0.05,
+                roughness: 0.78,
+                metalness: 0.06
+            });
+            gfx.earthMesh = new THREE.Mesh(earthGeo, gfx.earthMat);
+            gfx.earthMesh.position.set(0, -163.5, -34);
+            gfx.earthMesh.rotation.z = 0.14;
+            gfx.scene.add(gfx.earthMesh);
+
+            // 地球の曲面を縁取る大気圏グロー（リム発光）
+            const atmoGeo = new THREE.SphereGeometry(158.5, 48, 36);
+            const atmoMat = new THREE.MeshBasicMaterial({
+                color: 0x7cd4ff,
+                transparent: true,
+                opacity: 0.18,
+                side: THREE.BackSide,
+                blending: THREE.AdditiveBlending
+            });
+            gfx.atmoGlowMesh = new THREE.Mesh(atmoGeo, atmoMat);
+            gfx.atmoGlowMesh.position.copy(gfx.earthMesh.position);
+            gfx.scene.add(gfx.atmoGlowMesh);
+
+            // 遠方の太陽（昼〜夕焼けで沈みながら茜色に変化）
+            const sunGeo = new THREE.SphereGeometry(7.2, 24, 24);
+            const sunMat = new THREE.MeshBasicMaterial({
+                color: 0xfff4c2,
+                transparent: true,
+                opacity: 0.92,
+                fog: false
+            });
+            gfx.sunDisc = new THREE.Mesh(sunGeo, sunMat);
+            gfx.sunDisc.position.set(24, 34, -155);
+            gfx.scene.add(gfx.sunDisc);
+
+            // 夜空に昇る月
+            const moonGeo = new THREE.SphereGeometry(4.8, 24, 24);
+            const moonMat = new THREE.MeshBasicMaterial({
+                color: 0xfff5d6,
+                transparent: true,
+                opacity: 0.0,
+                fog: false
+            });
+            gfx.moonDisc = new THREE.Mesh(moonGeo, moonMat);
+            gfx.moonDisc.position.set(-28, 30, -150);
+            gfx.scene.add(gfx.moonDisc);
+
+            // 夜空・盛り上がりで輝く満天の星々
+            const starCount = 520;
+            const pos = new Float32Array(starCount * 3);
+            const cols = new Float32Array(starCount * 3);
+            const s1 = new THREE.Color(0xffffff);
+            const s2 = new THREE.Color(0xbce7ff);
+            const s3 = new THREE.Color(0xffe6a3);
+
+            for (let i = 0; i < starCount; i++) {
+                const theta = (Math.random() - 0.5) * Math.PI * 1.4;
+                const phi = Math.random() * 0.65 + 0.05;
+                const r = 135 + Math.random() * 65;
+                pos[i * 3] = Math.sin(theta) * Math.cos(phi) * r;
+                pos[i * 3 + 1] = Math.sin(phi) * r + 6;
+                pos[i * 3 + 2] = -Math.cos(theta) * Math.cos(phi) * r - 10;
+
+                const pick = Math.random();
+                const c = pick < 0.55 ? s1 : (pick < 0.8 ? s2 : s3);
+                cols[i * 3] = c.r;
+                cols[i * 3 + 1] = c.g;
+                cols[i * 3 + 2] = c.b;
+            }
+
+            const starGeo = new THREE.BufferGeometry();
+            starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            starGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+            gfx.starMat = new THREE.PointsMaterial({
+                size: 1.05,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.12,
+                blending: THREE.AdditiveBlending,
+                fog: false
+            });
+            gfx.starField = new THREE.Points(starGeo, gfx.starMat);
+            gfx.scene.add(gfx.starField);
+        }
+
+        /**
+         * 地球の上空に浮かぶふわふわの雲海（左右＆下層を流れる3D雲クラスター）
+         */
+        function buildSeaOfClouds() {
+            const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+            const cloudCount = 46;
+
+            for (let i = 0; i < cloudCount; i++) {
+                const group = new THREE.Group();
+                const mat = new THREE.MeshLambertMaterial({
+                    color: 0xffffff,
+                    transparent: true,
+                    opacity: 0.82
+                });
+                gfx.cloudMaterials.push(mat);
+
+                const puffs = 3 + (i % 3);
+                for (let p = 0; p < puffs; p++) {
+                    const m = new THREE.Mesh(puffGeo, mat);
+                    const s = 1.6 + Math.random() * 2.2;
+                    m.scale.set(s * 1.45, s * 0.62, s * 1.15);
+                    m.position.set(
+                        (p - (puffs - 1) / 2) * 2.1 + (Math.random() - 0.5),
+                        (Math.random() - 0.5) * 0.7,
+                        (Math.random() - 0.5) * 1.6
+                    );
+                    group.add(m);
+                }
+
+                // 航路の左右・下層に配置して見通しを確保しつつ雄大な雲海を演出
+                const side = i % 3 === 0 ? 0 : (i % 2 === 0 ? 1 : -1);
+                const x = side === 0
+                    ? (Math.random() - 0.5) * 34
+                    : side * (9.5 + Math.random() * 34);
+                const y = side === 0
+                    ? -4.6 - Math.random() * 4.5
+                    : -3.2 + Math.random() * 10.5;
+                const z = -Math.random() * 135 + 16;
+
+                group.position.set(x, y, z);
+                group.userData = {
+                    baseY: y,
+                    side: side,
+                    bobPhase: Math.random() * Math.PI * 2,
+                    speedFactor: 0.7 + Math.random() * 0.65
+                };
+                gfx.scene.add(group);
+                gfx.clouds.push(group);
+            }
+        }
+
+        /**
+         * 地球と雲海が透けて見える「光の気流4レーン」＆羅針盤リングレセプター
+         */
+        function buildWindHighway() {
+            const totalW = CONFIG.LANE_COUNT * CONFIG.LANE_WIDTH;
+            const len = CONFIG.HIGHWAY_LENGTH;
+            const zCenter = -len / 2 + 4;
+
+            // 透明感のある気流ベース（下の地球と雲海を邪魔しない淡いシアン光幕）
+            const deckGeo = new THREE.PlaneGeometry(totalW + 0.5, len);
+            const deckMat = new THREE.MeshBasicMaterial({
+                color: 0x0b223d,
+                transparent: true,
+                opacity: 0.24,
+                depthWrite: false
+            });
+            const deck = new THREE.Mesh(deckGeo, deckMat);
+            deck.rotation.x = -Math.PI / 2;
+            deck.position.set(0, -0.08, zCenter);
+            gfx.scene.add(deck);
+
+            // 左右の黄金航路レール
+            const railGeo = new THREE.BoxGeometry(0.11, 0.08, len);
+            const railMat = new THREE.MeshBasicMaterial({
+                color: 0xf6d379,
+                transparent: true,
+                opacity: 0.72
+            });
+            [-1, 1].forEach(dir => {
+                const rail = new THREE.Mesh(railGeo, railMat);
+                rail.position.set(dir * (totalW / 2 + 0.22), 0.02, zCenter);
+                gfx.scene.add(rail);
+            });
+
+            // レーン仕切り線（繊細な気流ライン）
+            const divGeo = new THREE.PlaneGeometry(0.04, len);
+            const divMat = new THREE.MeshBasicMaterial({
+                color: 0xbae6fd,
+                transparent: true,
+                opacity: 0.34,
+                depthWrite: false
+            });
+            for (let i = 1; i < CONFIG.LANE_COUNT; i++) {
+                const x = -totalW / 2 + i * CONFIG.LANE_WIDTH;
+                const div = new THREE.Mesh(divGeo, divMat);
+                div.rotation.x = -Math.PI / 2;
+                div.position.set(x, -0.02, zCenter);
+                gfx.scene.add(div);
+            }
+
+            // レーン発光フラッシュ & 判定リングレセプター
+            for (let i = 0; i < CONFIG.LANE_COUNT; i++) {
+                const x = getLaneX(i);
+                const flashGeo = new THREE.PlaneGeometry(CONFIG.LANE_WIDTH - 0.14, len);
+                const flashMat = new THREE.MeshBasicMaterial({
+                    color: CONFIG.LANE_COLORS[i],
+                    transparent: true,
+                    opacity: 0.0,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+                const flashMesh = new THREE.Mesh(flashGeo, flashMat);
+                flashMesh.rotation.x = -Math.PI / 2;
+                flashMesh.position.set(x, 0.0, zCenter);
+                gfx.scene.add(flashMesh);
+                gfx.laneFlashes.push(flashMesh);
+
+                // 判定リング（羅針盤＆光の輪）
+                const recGroup = new THREE.Group();
+                recGroup.position.set(x, 0.05, CONFIG.HIT_LINE_Z);
+
+                const padGeo = new THREE.CircleGeometry(CONFIG.LANE_WIDTH * 0.34, 24);
+                const padMat = new THREE.MeshBasicMaterial({
+                    color: CONFIG.LANE_COLORS[i],
+                    transparent: true,
+                    opacity: 0.28,
+                    side: THREE.DoubleSide
+                });
+                const pad = new THREE.Mesh(padGeo, padMat);
+                pad.rotation.x = -Math.PI / 2;
+                recGroup.add(pad);
+
+                const rimGeo = new THREE.RingGeometry(CONFIG.LANE_WIDTH * 0.33, CONFIG.LANE_WIDTH * 0.42, 28);
+                const edgeMat = new THREE.MeshBasicMaterial({
+                    color: 0xfff3c4,
+                    side: THREE.DoubleSide
+                });
+                const rim = new THREE.Mesh(rimGeo, edgeMat);
+                rim.rotation.x = -Math.PI / 2;
+                rim.position.y = 0.02;
+                recGroup.add(rim);
+
+                gfx.scene.add(recGroup);
+                gfx.receptors.push({ group: recGroup, padMat, edgeMat });
+            }
+
+            // 横断判定ライン（黄金の気流バー）
+            const hitBarGeo = new THREE.BoxGeometry(totalW + 0.7, 0.06, 0.12);
+            const hitBarMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+            gfx.hitLineBar = new THREE.Mesh(hitBarGeo, hitBarMat);
+            gfx.hitLineBar.position.set(0, 0.05, CONFIG.HIT_LINE_Z);
+            gfx.scene.add(gfx.hitLineBar);
+
+            // 奥から手前へ流れる風の距離グリッド線
+            const gridCount = 18;
+            const gridGeo = new THREE.PlaneGeometry(totalW, 0.055);
+            const gridMat = new THREE.MeshBasicMaterial({
+                color: 0xe0f2fe,
+                transparent: true,
+                opacity: 0.22,
+                depthWrite: false
+            });
+            for (let i = 0; i < gridCount; i++) {
+                const line = new THREE.Mesh(gridGeo, gridMat);
+                line.rotation.x = -Math.PI / 2;
+                line.position.set(0, 0.0, -i * (len / gridCount) + 4);
+                gfx.scene.add(line);
+                gfx.gridLines.push(line);
+            }
+        }
+
+        /**
+         * 主人公：翼のある木造の飛ぶ船（添付画像のデザインを3Dジオメトリで忠実に再現）
+         * - 木造船体（ダークブラウン船底＋赤いキャビン＆3つの暖かい光窓＋金色トリム）
+         * - 中央マスト＆3段の白い四角帆（金色枠＆エンブレム）＋旗
+         * - 左右に広がる黄金と白の羽ばたく大きな鳥の翼＋後方補助翼＋水色エネルギーフィン
+         */
+        function buildWingedWoodenShip() {
+            const ship = new THREE.Group();
+
+            // マテリアル群
+            const hullWoodMat = new THREE.MeshStandardMaterial({ color: 0x4f2a14, roughness: 0.72, metalness: 0.1 });
+            const deckWoodMat = new THREE.MeshStandardMaterial({ color: 0x8a5126, roughness: 0.65 });
+            const cabinRedMat = new THREE.MeshStandardMaterial({ color: 0xc2352b, roughness: 0.48, emissive: 0x3b0c08, emissiveIntensity: 0.35 });
+            const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xf6c945, roughness: 0.28, metalness: 0.65, emissive: 0x5c3e08, emissiveIntensity: 0.3 });
+            const windowGlowMat = new THREE.MeshBasicMaterial({ color: 0xfff1a8 });
+            const featherGoldMat = new THREE.MeshStandardMaterial({ color: 0xf6c945, roughness: 0.32, metalness: 0.35, emissive: 0x6b4708, emissiveIntensity: 0.35 });
+            const featherWhiteMat = new THREE.MeshStandardMaterial({ color: 0xfffef5, roughness: 0.38, emissive: 0x545448, emissiveIntensity: 0.2 });
+            const cyanFinMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.88, side: THREE.DoubleSide });
+
+            // 1) 木造船底（丸みのある船体）
+            const hullGeo = new THREE.SphereGeometry(0.92, 18, 12, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55);
+            const hull = new THREE.Mesh(hullGeo, hullWoodMat);
+            hull.scale.set(1.05, 0.9, 1.85);
+            hull.position.set(0, 0.22, 0);
+            ship.add(hull);
+
+            // 甲板＆黄金の舷側ライン
+            const deck = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.18, 2.7), deckWoodMat);
+            deck.position.set(0, 0.32, -0.05);
+            ship.add(deck);
+
+            const rimLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 2.75), goldTrimMat);
+            rimLeft.position.set(-0.92, 0.42, -0.05);
+            ship.add(rimLeft);
+            const rimRight = rimLeft.clone();
+            rimRight.position.x = 0.92;
+            ship.add(rimRight);
+
+            // 船首のバウスプリット（前方に突き出す木製槍）
+            const bowsprit = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 1.35, 8), hullWoodMat);
+            bowsprit.rotation.x = Math.PI / 2 - 0.22;
+            bowsprit.position.set(0, 0.52, -1.85);
+            ship.add(bowsprit);
+
+            // 2) 赤い船尾キャビン＆3つの暖かい光窓
+            const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.78, 1.15), cabinRedMat);
+            cabin.position.set(0, 0.72, 0.72);
+            ship.add(cabin);
+
+            const cabinRoof = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.12, 1.24), goldTrimMat);
+            cabinRoof.position.set(0, 1.14, 0.72);
+            ship.add(cabinRoof);
+
+            // 3つのキャビン窓（背面からくっきり見える）
+            for (let w = -1; w <= 1; w++) {
+                const win = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.28), windowGlowMat);
+                win.position.set(w * 0.42, 0.72, 1.31);
+                ship.add(win);
+            }
+
+            // 3) 中央の木製マスト＆3段の白い帆（金色枠・エンブレム入り）
+            const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.11, 3.85, 10), hullWoodMat);
+            mast.position.set(0, 2.25, -0.15);
+            ship.add(mast);
+
+            const sailTexSun = createSailTexture('sun');
+            const sailTexBear = createSailTexture('bear');
+
+            const sailConfigs = [
+                { y: 1.55, w: 1.95, h: 0.88, tex: sailTexSun },
+                { y: 2.52, w: 1.72, h: 0.82, tex: sailTexBear },
+                { y: 3.42, w: 1.36, h: 0.68, tex: sailTexSun }
+            ];
+
+            sailConfigs.forEach(cfg => {
+                // 横桁（ヤード）
+                const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, cfg.w + 0.35, 8), hullWoodMat);
+                yard.rotation.z = Math.PI / 2;
+                yard.position.set(0, cfg.y + cfg.h * 0.5, -0.18);
+                ship.add(yard);
+
+                // 風を受けて少し膨らむ帆
+                const sailGeo = new THREE.PlaneGeometry(cfg.w, cfg.h, 8, 4);
+                const posAttr = sailGeo.attributes.position;
+                for (let i = 0; i < posAttr.count; i++) {
+                    const px = posAttr.getX(i);
+                    const py = posAttr.getY(i);
+                    const bulge = Math.cos((px / cfg.w) * Math.PI) * Math.cos((py / cfg.h) * Math.PI) * 0.24;
+                    posAttr.setZ(i, -bulge);
+                }
+                sailGeo.computeVertexNormals();
+
+                const sailMat = new THREE.MeshStandardMaterial({
+                    map: cfg.tex,
+                    side: THREE.DoubleSide,
+                    emissive: 0xfff3cc,
+                    emissiveIntensity: 0.28,
+                    roughness: 0.5
+                });
+                const sailMesh = new THREE.Mesh(sailGeo, sailMat);
+                sailMesh.position.set(0, cfg.y, -0.22);
+                ship.add(sailMesh);
+                gfx.sailMeshes.push(sailMesh);
+            });
+
+            // マスト頂上のたなびく旗
+            const flagGeo = new THREE.PlaneGeometry(0.68, 0.26);
+            const flagMat = new THREE.MeshBasicMaterial({ color: 0xd97724, side: THREE.DoubleSide });
+            gfx.flagMesh = new THREE.Mesh(flagGeo, flagMat);
+            gfx.flagMesh.position.set(0.36, 4.02, -0.15);
+            ship.add(gfx.flagMesh);
+
+            // 4) 左右の大きな「黄金と白の鳥の翼」（段々羽根構造）
+            function createWing(dir) {
+                const pivot = new THREE.Group();
+                pivot.position.set(dir * 0.92, 0.58, 0.05);
+
+                // 翼の付け根（黄金の肩パーツ）
+                const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.65), goldTrimMat);
+                shoulder.position.set(dir * 0.25, 0, 0);
+                pivot.add(shoulder);
+
+                // 9枚の段々になった黄金＆白の羽根
+                for (let f = 0; f < 9; f++) {
+                    const ratio = f / 8;
+                    const fLen = 0.62 + (1 - Math.abs(ratio - 0.35)) * 0.65;
+                    const fMat = f >= 6 ? featherWhiteMat : featherGoldMat;
+                    const feather = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, fLen), fMat);
+                    feather.position.set(
+                        dir * (0.48 + f * 0.34),
+                        -ratio * 0.14 + Math.sin(ratio * Math.PI) * 0.12,
+                        ratio * 0.32 + 0.08
+                    );
+                    feather.rotation.y = -dir * (0.14 + ratio * 0.22);
+                    feather.rotation.z = -dir * (ratio * 0.08);
+                    pivot.add(feather);
+                }
+
+                // 翼の後縁に白い風切り羽アクセント
+                const tipFeather = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.35, 4), featherWhiteMat);
+                tipFeather.rotation.z = -dir * (Math.PI / 2 - 0.12);
+                tipFeather.position.set(dir * 3.65, -0.1, 0.38);
+                pivot.add(tipFeather);
+
+                return pivot;
+            }
+
+            gfx.leftWingPivot = createWing(-1);
+            gfx.rightWingPivot = createWing(1);
+            ship.add(gfx.leftWingPivot);
+            ship.add(gfx.rightWingPivot);
+
+            // 5) 前方＆後方の小型黄金補助翼＋水色エネルギーフィン（添付画像の特徴）
+            function createSubWing(dir) {
+                const sub = new THREE.Group();
+                sub.position.set(dir * 0.85, 0.55, -0.75);
+                const blade = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.9, 4), featherGoldMat);
+                blade.rotation.z = -dir * (Math.PI / 2 + 0.16);
+                blade.rotation.y = dir * 0.26;
+                blade.position.set(dir * 0.85, 0.12, -0.12);
+                sub.add(blade);
+                return sub;
+            }
+            gfx.leftSubWingPivot = createSubWing(-1);
+            gfx.rightSubWingPivot = createSubWing(1);
+            ship.add(gfx.leftSubWingPivot);
+            ship.add(gfx.rightSubWingPivot);
+
+            // 船尾下部の水色エネルギーフィン（加速時に明るく伸びる！）
+            [-1, 1].forEach(dir => {
+                for (let k = 0; k < 2; k++) {
+                    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.24), cyanFinMat);
+                    fin.position.set(dir * 1.15, 0.16 - k * 0.14, 0.85 + k * 0.22);
+                    fin.rotation.z = dir * 0.15;
+                    fin.rotation.y = -dir * 0.18;
+                    ship.add(fin);
+                    gfx.thrusterFlames.push(fin);
+                }
+            });
+
+            // 判定ラインのすぐ手前下方（4レーンとノーツを遮らず、堂々と飛ぶベストポジション）
+            ship.scale.setScalar(0.76);
+            ship.position.set(0, -0.45, 3.6);
+            gfx.scene.add(ship);
+            gfx.shipGroup = ship;
+        }
+
+        /**
+         * 船の加速感を演出する風切りスピードライン（成功で加速すると伸びて高速化）
+         */
+        function buildSpeedLines() {
+            const lineGeo = new THREE.BoxGeometry(0.04, 0.04, 3.4);
+            for (let i = 0; i < 42; i++) {
+                const mat = new THREE.MeshBasicMaterial({
+                    color: 0xe0f7ff,
+                    transparent: true,
+                    opacity: 0.35,
+                    blending: THREE.AdditiveBlending
+                });
+                const line = new THREE.Mesh(lineGeo, mat);
+                const angle = Math.random() * Math.PI * 2;
+                const radius = 4.8 + Math.random() * 14;
+                line.position.set(
+                    Math.cos(angle) * radius,
+                    Math.sin(angle) * radius * 0.6 + 3.2,
+                    -Math.random() * 85 + 10
+                );
+                gfx.scene.add(line);
+                gfx.speedLines.push(line);
+            }
+        }
+
+        /**
+         * 譜面データから「雲ノーツ」と「光の玉ノーツ」を3D生成
+         */
+        function buildNoteMeshes() {
+            while (gfx.noteGroup.children.length > 0) {
+                gfx.noteGroup.remove(gfx.noteGroup.children[0]);
+            }
+
+            state.notes.forEach(note => {
+                const laneColor = CONFIG.LANE_COLORS[note.lane];
+                const group = new THREE.Group();
+
+                if (note.isCloudNote) {
+                    // ふわふわ輝く「雲ノーツ」＋レーン色のオーラリング
+                    const cloudMat = new THREE.MeshStandardMaterial({
+                        color: 0xffffff,
+                        emissive: laneColor,
+                        emissiveIntensity: 0.42,
+                        roughness: 0.45
+                    });
+                    const centerPuff = new THREE.Mesh(gfx.cloudPuffGeo, cloudMat);
+                    centerPuff.scale.set(1.35, 0.92, 1.05);
+                    group.add(centerPuff);
+
+                    const leftPuff = new THREE.Mesh(gfx.cloudPuffGeo, cloudMat);
+                    leftPuff.scale.set(0.95, 0.76, 0.88);
+                    leftPuff.position.set(-0.42, -0.06, 0.05);
+                    group.add(leftPuff);
+
+                    const rightPuff = new THREE.Mesh(gfx.cloudPuffGeo, cloudMat);
+                    rightPuff.scale.set(0.95, 0.76, 0.88);
+                    rightPuff.position.set(0.42, -0.06, -0.04);
+                    group.add(rightPuff);
+
+                    const ring = new THREE.Mesh(
+                        gfx.orbRingGeo,
+                        new THREE.MeshBasicMaterial({ color: laneColor })
+                    );
+                    ring.rotation.x = Math.PI / 2;
+                    ring.position.y = -0.14;
+                    group.add(ring);
+                } else {
+                    // 輝く「光の玉（スターオーブ）」ノーツ（強ビートは黄金コア＆二重リング）
+                    const orbColor = note.isAccent ? 0xffe27a : laneColor;
+                    const coreMat = new THREE.MeshStandardMaterial({
+                        color: 0xffffff,
+                        emissive: orbColor,
+                        emissiveIntensity: note.isAccent ? 1.15 : 0.85,
+                        roughness: 0.15
+                    });
+                    const core = new THREE.Mesh(gfx.orbGeo, coreMat);
+                    core.scale.setScalar(note.isAccent ? 1.16 : 0.96);
+                    group.add(core);
+
+                    const haloMat = new THREE.MeshBasicMaterial({
+                        color: orbColor,
+                        transparent: true,
+                        opacity: 0.82
+                    });
+                    const halo = new THREE.Mesh(gfx.orbRingGeo, haloMat);
+                    halo.rotation.x = Math.PI / 2;
+                    group.add(halo);
+
+                    if (note.isAccent) {
+                        const halo2 = new THREE.Mesh(
+                            gfx.orbRingGeo,
+                            new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })
+                        );
+                        halo2.scale.setScalar(1.18);
+                        group.add(halo2);
+                        group.userData.spinRing = halo2;
+                    }
+                }
+
+                group.position.set(getLaneX(note.lane), 0.42, -999);
+                group.visible = false;
+                gfx.noteGroup.add(group);
+                note.mesh = group;
+            });
+        }
+
+        /**
+         * ノーツヒット時の光粒＆風輪エフェクト
+         */
+        function spawnHitEffect(lane, judge) {
+            const x = getLaneX(lane);
+            const color = judge === 'PERFECT' ? 0xfef08a
+                        : judge === 'GREAT'   ? 0x6ee7b7
+                        : judge === 'GOOD'    ? 0x7dd3fc
+                        : 0xfb7185;
+
+            const count = judge === 'PERFECT' ? 16 : 10;
+            for (let i = 0; i < count; i++) {
+                const mat = new THREE.MeshBasicMaterial({
+                    color: i % 3 === 0 ? 0xffffff : color,
+                    transparent: true,
+                    opacity: 1,
+                    blending: THREE.AdditiveBlending
+                });
+                const p = new THREE.Mesh(gfx.particleGeo, mat);
+                p.position.set(x + (Math.random() - 0.5) * 0.8, 0.4, CONFIG.HIT_LINE_Z);
+
+                const angle = Math.random() * Math.PI * 2;
+                const spd = 2.6 + Math.random() * 5.8;
+                gfx.scene.add(p);
+
+                gfx.particles.push({
+                    mesh: p,
+                    vx: Math.cos(angle) * spd * 0.7,
+                    vy: 2.8 + Math.random() * 4.8,
+                    vz: (Math.random() - 0.5) * spd * 0.8,
+                    life: 1.0
+                });
+            }
+
+            const ringGeo = new THREE.RingGeometry(0.45, 0.72, 24);
+            const ringMat = new THREE.MeshBasicMaterial({
+                color: color,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.92,
+                blending: THREE.AdditiveBlending
+            });
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.set(x, 0.16, CONFIG.HIT_LINE_Z);
+            gfx.scene.add(ring);
+
+            gfx.shockwaves.push({ mesh: ring, scale: 1.0, life: 1.0 });
+        }
+
+        // ---------------------------------------------------------------------
+        // 5. 判定システム＆船の加速・減速連動
+        // ---------------------------------------------------------------------
+        function triggerLanePress(lane) {
+            if (lane < 0 || lane >= CONFIG.LANE_COUNT) return;
+            state.lanePressed[lane] = true;
+            state.laneFlash[lane] = 1.0;
+
+            // タップしたレーン方向へ飛空船が軽くバンク（傾き）
+            state.shipTargetRoll = (1.5 - lane) * 0.15;
+
+            const pad = dom.touchPads[lane];
+            if (pad) pad.classList.add(`active-${lane}`);
+
+            if (state.phase !== 'PLAYING') return;
+
+            const currentTime = state.currentSongTime;
+            let targetNote = null;
+            let bestAbsDiff = Infinity;
+
+            for (let i = 0; i < state.notes.length; i++) {
+                const n = state.notes[i];
+                if (n.hit || n.missed || n.lane !== lane) continue;
+
+                const diff = n.time - currentTime;
+                const absDiff = Math.abs(diff);
+
+                if (absDiff < bestAbsDiff) {
+                    bestAbsDiff = absDiff;
+                    targetNote = n;
+                }
+                if (diff > 0.35) break;
+            }
+
+            if (!targetNote) return;
+
+            const W = CONFIG.JUDGE_WINDOWS;
+            if (bestAbsDiff <= W.PERFECT) {
+                registerJudgment(targetNote, 'PERFECT');
+            } else if (bestAbsDiff <= W.GREAT) {
+                registerJudgment(targetNote, 'GREAT');
+            } else if (bestAbsDiff <= W.GOOD) {
+                registerJudgment(targetNote, 'GOOD');
+            } else if (bestAbsDiff <= W.MISS_EARLY) {
+                registerJudgment(targetNote, 'MISS');
+            }
+        }
+
+        function triggerLaneRelease(lane) {
+            if (lane < 0 || lane >= CONFIG.LANE_COUNT) return;
+            state.lanePressed[lane] = false;
+            const pad = dom.touchPads[lane];
+            if (pad) pad.classList.remove(`active-${lane}`);
+
+            // 押しているレーンがなければ水平へ戻す
+            if (!state.lanePressed.some(Boolean)) {
+                state.shipTargetRoll = 0;
+            }
+        }
+
+        function registerJudgment(note, judge) {
+            if (judge === 'MISS') {
+                note.missed = true;
+                state.combo = 0;
+                state.counts.MISS++;
+                // ミスで船が減速し、向かい風で機体が揺れる
+                state.targetShipSpeed = Math.max(0.38, state.targetShipSpeed - 0.34);
+                state.shipPitch = -0.14;
+                state.cameraShake = Math.max(state.cameraShake, 0.24);
+            } else {
+                note.hit = true;
+                if (note.mesh) note.mesh.visible = false;
+
+                state.combo++;
+                if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+                state.counts[judge]++;
+
+                // 成功で船が加速！PERFECTほど強く加速＆力強く羽ばたく
+                const speedBoost = judge === 'PERFECT' ? 0.14 : (judge === 'GREAT' ? 0.09 : 0.045);
+                state.targetShipSpeed = Math.min(2.45, state.targetShipSpeed + speedBoost);
+                state.wingFlapBoost = Math.min(1.6, state.wingFlapBoost + (judge === 'PERFECT' ? 0.85 : 0.5));
+                state.shipPitch = 0.09;
+
+                const basePts = judge === 'PERFECT' ? 300 : (judge === 'GREAT' ? 200 : 100);
+                const comboMul = 1 + Math.min(state.combo, 100) * 0.01;
+                const accentBonus = note.isAccent ? 1.25 : 1.0;
+                state.score += Math.round(basePts * comboMul * accentBonus);
+
+                playHitSfx(judge);
+                spawnHitEffect(note.lane, judge);
+
+                if (note.isAccent && judge === 'PERFECT') {
+                    state.cameraShake = Math.max(state.cameraShake, 0.12);
+                }
+            }
+
+            showJudgePopup(judge);
+            updateHUD();
+        }
+
+        function showJudgePopup(judge) {
+            const el = document.createElement('div');
+            const styles = {
+                PERFECT: 'text-amber-200 glow-gold text-3xl sm:text-4xl',
+                GREAT:   'text-emerald-300 glow-emerald text-2xl sm:text-3xl',
+                GOOD:    'text-sky-200 glow-sky text-2xl sm:text-3xl',
+                MISS:    'text-rose-400 text-2xl sm:text-3xl'
+            };
+            el.className = `absolute left-1/2 top-1/2 font-gauge font-black tracking-widest pointer-events-none judge-animate ${styles[judge]}`;
+            el.textContent = judge;
+
+            while (dom.judgeContainer.children.length > 3) {
+                dom.judgeContainer.firstChild.remove();
+            }
+            dom.judgeContainer.appendChild(el);
+            setTimeout(() => el.remove(), 580);
+        }
+
+        function calcAccuracy() {
+            const { PERFECT, GREAT, GOOD, MISS } = state.counts;
+            const total = PERFECT + GREAT + GOOD + MISS;
+            if (total === 0) return 100.0;
+            const weighted = PERFECT * 1.0 + GREAT * 0.72 + GOOD * 0.4;
+            return (weighted / total) * 100;
+        }
+
+        function updateHUD() {
+            dom.hudScore.textContent = String(state.score).padStart(7, '0');
+            dom.hudAccuracy.textContent = `${calcAccuracy().toFixed(1)}%`;
+
+            if (state.combo >= 2) {
+                dom.comboWrapper.style.opacity = '1';
+                dom.hudComboNum.textContent = state.combo;
+                dom.hudComboNum.classList.remove('combo-pop');
+                void dom.hudComboNum.offsetWidth;
+                dom.hudComboNum.classList.add('combo-pop');
+            } else {
+                dom.comboWrapper.style.opacity = '0';
+            }
+        }
+
+        function updateFlightGaugesUI() {
+            const knots = Math.round(state.shipSpeed * 48);
+            dom.hudSpeedKt.textContent = knots;
+            dom.hudSpeedKtMobile.textContent = `${knots}kt`;
+
+            const pct = Math.max(5, Math.min(100, ((state.shipSpeed - 0.35) / (2.45 - 0.35)) * 100));
+            dom.hudSpeedBar.style.width = `${pct}%`;
+
+            if (state.shipSpeed >= 1.65) {
+                dom.hudWindState.textContent = '超順風';
+                dom.hudWindState.className = 'text-amber-300 font-bold';
+            } else if (state.shipSpeed >= 0.85) {
+                dom.hudWindState.textContent = '順風';
+                dom.hudWindState.className = 'text-emerald-300 font-bold';
+            } else {
+                dom.hudWindState.textContent = '向かい風';
+                dom.hudWindState.className = 'text-rose-300 font-bold';
+            }
+
+            // 空フェーズ表示更新
+            if (state.skyCycle < 0.33) {
+                dom.hudSkyBadge.textContent = '青空 DAY';
+                dom.hudSkyBadge.className = 'ml-auto text-[9px] font-gauge px-1.5 py-0.5 rounded-full bg-sky-500/30 border border-sky-300/50 text-sky-100';
+            } else if (state.skyCycle < 0.68) {
+                dom.hudSkyBadge.textContent = '夕焼け SUNSET';
+                dom.hudSkyBadge.className = 'ml-auto text-[9px] font-gauge px-1.5 py-0.5 rounded-full bg-orange-500/35 border border-amber-300/60 text-amber-100';
+            } else {
+                dom.hudSkyBadge.textContent = '星夜 NIGHT';
+                dom.hudSkyBadge.className = 'ml-auto text-[9px] font-gauge px-1.5 py-0.5 rounded-full bg-indigo-500/40 border border-sky-300/50 text-sky-100';
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 6. 再生コントロール（出航・一時停止・再開・航海完了）
+        // ---------------------------------------------------------------------
+        function stopAudioSource() {
+            if (state.sourceNode) {
+                try {
+                    state.sourceNode.onended = null;
+                    state.sourceNode.stop();
+                    state.sourceNode.disconnect();
+                } catch (e) {}
+                state.sourceNode = null;
+            }
+            state.audioStarted = false;
+        }
+
+        function startGame() {
+            if (!state.audioBuffer) {
+                showToast('曲リストから曲を選んでください', 'error');
+                return;
+            }
+            if (window.doraRhythm && !window.doraRhythm.tryStart()) return;
+
+            const ctx = ensureAudioContext();
+            stopAudioSource();
+
+            state.notes = generateChartFromEvents(state.rawBeatEvents, state.difficulty);
+            buildNoteMeshes();
+
+            state.score = 0;
+            state.combo = 0;
+            state.maxCombo = 0;
+            state.counts = { PERFECT: 0, GREAT: 0, GOOD: 0, MISS: 0 };
+            state.currentSongTime = -CONFIG.LEAD_IN_TIME;
+            state.pausedSongTime = -CONFIG.LEAD_IN_TIME;
+            state.shipSpeed = 1.0;
+            state.targetShipSpeed = 1.0;
+            state.shipRoll = 0;
+            state.shipTargetRoll = 0;
+            state.distanceKm = 0;
+            state.skyCycle = 0.0;
+            state.targetSkyCycle = 0.0;
+            state.climaxEnergy = 0.0;
+
+            state.lanePressed.fill(false);
+            state.laneFlash.fill(0);
+            dom.touchPads.forEach((p, idx) => p.classList.remove(`active-${idx}`));
+
+            dom.menuScreen.classList.add('hidden');
+            dom.pauseScreen.classList.add('hidden');
+            dom.resultScreen.classList.add('hidden');
+            dom.hudLayer.classList.remove('hidden');
+            dom.hudLayer.classList.add('flex');
+
+            dom.hudSongTitle.textContent = state.trackName;
+            dom.hudDiffBadge.textContent = state.difficulty;
+            dom.hudProgressBar.style.width = '0%';
+            updateHUD();
+            updateFlightGaugesUI();
+
+            state.songStartAudioTime = ctx.currentTime + CONFIG.LEAD_IN_TIME;
+            scheduleAudioPlayback(0, state.songStartAudioTime);
+            state.phase = 'PLAYING';
+        }
+
+        function scheduleAudioPlayback(songOffsetSec, whenAudioTime) {
+            const ctx = ensureAudioContext();
+            stopAudioSource();
+
+            const src = ctx.createBufferSource();
+            src.buffer = state.audioBuffer;
+            src.connect(state.analyser);
+
+            const safeOffset = Math.max(0, songOffsetSec);
+            if (safeOffset < state.audioBuffer.duration) {
+                src.start(whenAudioTime, safeOffset);
+                state.sourceNode = src;
+                state.audioStarted = true;
+            }
+        }
+
+        function pauseGame() {
+            if (state.phase !== 'PLAYING') return;
+            state.phase = 'PAUSED';
+            state.pausedSongTime = state.currentSongTime;
+            stopAudioSource();
+
+            dom.countdownOverlay.classList.add('hidden');
+            dom.pauseScreen.classList.remove('hidden');
+            dom.pauseScreen.classList.add('flex');
+        }
+
+        function resumeGame() {
+            if (state.phase !== 'PAUSED') return;
+            const ctx = ensureAudioContext();
+            dom.pauseScreen.classList.add('hidden');
+            dom.pauseScreen.classList.remove('flex');
+
+            const resumeTime = state.pausedSongTime;
+            if (resumeTime < 0) {
+                state.songStartAudioTime = ctx.currentTime - resumeTime;
+                scheduleAudioPlayback(0, state.songStartAudioTime);
+            } else {
+                state.songStartAudioTime = ctx.currentTime - resumeTime;
+                scheduleAudioPlayback(resumeTime, ctx.currentTime);
+            }
+            state.phase = 'PLAYING';
+        }
+
+        function returnToMenu() {
+            stopAudioSource();
+            state.phase = 'MENU';
+            state.targetShipSpeed = 1.0;
+            dom.pauseScreen.classList.add('hidden');
+            dom.pauseScreen.classList.remove('flex');
+            dom.resultScreen.classList.add('hidden');
+            dom.resultScreen.classList.remove('flex');
+            dom.hudLayer.classList.add('hidden');
+            dom.hudLayer.classList.remove('flex');
+            dom.menuScreen.classList.remove('hidden');
+
+            state.notes.forEach(n => { if (n.mesh) n.mesh.visible = false; });
+        }
+
+        function finishGame() {
+            stopAudioSource();
+            state.phase = 'RESULT';
+
+            const acc = calcAccuracy();
+            let rank = 'D';
+            let rankColor = 'text-slate-400';
+            if (acc >= 95 && state.counts.MISS === 0) { rank = 'S+'; rankColor = 'text-amber-200 glow-gold'; }
+            else if (acc >= 92) { rank = 'S'; rankColor = 'text-amber-300 glow-gold'; }
+            else if (acc >= 84) { rank = 'A'; rankColor = 'text-emerald-300 glow-emerald'; }
+            else if (acc >= 72) { rank = 'B'; rankColor = 'text-sky-300 glow-sky'; }
+            else if (acc >= 55) { rank = 'C'; rankColor = 'text-sky-100'; }
+
+            dom.resSongTitle.textContent = state.trackName;
+            dom.resRank.textContent = rank;
+            dom.resRank.className = `font-gauge text-6xl font-black leading-none mt-1 ${rankColor}`;
+            dom.resScore.textContent = String(state.score).padStart(7, '0');
+            dom.resMaxCombo.textContent = state.maxCombo;
+            dom.resAccuracy.textContent = `${acc.toFixed(1)}%`;
+            dom.resDistance.textContent = `${state.distanceKm.toFixed(1)} km`;
+
+            dom.resPerfect.textContent = state.counts.PERFECT;
+            dom.resGreat.textContent = state.counts.GREAT;
+            dom.resGood.textContent = state.counts.GOOD;
+            dom.resMiss.textContent = state.counts.MISS;
+
+            if (window.doraRhythm) window.doraRhythm.onFinish({score: state.score, accuracy: acc, rank, track: state.trackName, maxCombo: state.maxCombo});
+            dom.hudLayer.classList.add('hidden');
+            dom.hudLayer.classList.remove('flex');
+            dom.resultScreen.classList.remove('hidden');
+            dom.resultScreen.classList.add('flex');
+        }
+
+        // ---------------------------------------------------------------------
+        // 7. MP3ファイル読み込み＆大空海デモ曲生成
+        // ---------------------------------------------------------------------
+        function setLoadingVisible(show, title = '', sub = '', progressPct = 30) {
+            if (show) {
+                dom.loadingTitle.textContent = title;
+                dom.loadingSub.textContent = sub;
+                dom.loadingBar.style.width = `${progressPct}%`;
+                dom.loadingScreen.classList.remove('hidden');
+                dom.loadingScreen.classList.add('flex');
+            } else {
+                dom.loadingScreen.classList.add('hidden');
+                dom.loadingScreen.classList.remove('flex');
+            }
+        }
+
+        async function loadAudioFile(file) {
+            if (!file) return;
+            if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|flac)$/i.test(file.name)) {
+                showToast('MP3などの音声ファイルを選択してください', 'error');
+                return;
+            }
+
+            try {
+                const ctx = ensureAudioContext();
+                setLoadingVisible(true, 'DECODING MP3...', 'ブラウザ内で音声データをデコード中...', 35);
+
+                const arrayBuf = await file.arrayBuffer();
+                const decoded = await ctx.decodeAudioData(arrayBuf);
+
+                setLoadingVisible(true, 'ANALYZING SKY BEATS...', 'ビートと音の強さを解析して雲と光の玉を配置中...', 75);
+                await new Promise(r => setTimeout(r, 40));
+
+                const { rawEvents, estimatedBpm } = await analyzeAudioBuffer(decoded);
+
+                state.audioBuffer = decoded;
+                state.trackName = file.name.replace(/\.[^/.]+$/, '');
+                state.rawBeatEvents = rawEvents;
+                state.estimatedBpm = estimatedBpm;
+
+                updateTrackPreviewUI();
+                setLoadingVisible(false);
+                showToast(`「${state.trackName}」の航路解析が完了しました！`, 'success');
+            } catch (err) {
+                console.error(err);
+                setLoadingVisible(false);
+                showToast('音声ファイルのデコードに失敗しました。別のMP3をお試しください。', 'error');
+            }
+        }
+
+        async function loadAudioUrl(url, title) {
+            try {
+                const ctx = ensureAudioContext();
+                setLoadingVisible(true, 'LOADING TRACK...', '曲を読み込み中...', 35);
+                const res = await fetch(url);
+                if (!res.ok) throw new Error('fetch ' + res.status);
+                const arrayBuf = await res.arrayBuffer();
+                const decoded = await ctx.decodeAudioData(arrayBuf);
+                setLoadingVisible(true, 'ANALYZING SKY BEATS...', 'ビートと音の強さを解析中...', 75);
+                await new Promise(r => setTimeout(r, 40));
+                const { rawEvents, estimatedBpm } = await analyzeAudioBuffer(decoded);
+                state.audioBuffer = decoded;
+                state.trackName = title || url.split('/').pop().replace(/\.[^/.]+$/, '');
+                state.rawBeatEvents = rawEvents;
+                state.estimatedBpm = estimatedBpm;
+                updateTrackPreviewUI();
+                setLoadingVisible(false);
+                showToast(`「${state.trackName}」の航路解析が完了しました！`, 'success');
+            } catch (err) {
+                console.error(err);
+                setLoadingVisible(false);
+                showToast('曲の読み込みに失敗しました。URLを確認してください。', 'error');
+            }
+        }
+        window.loadRhythmTrack = loadAudioUrl;
+
+        async function loadDemoTrack() {
+            try {
+                ensureAudioContext();
+                setLoadingVisible(true, 'SYNTHESIZING VOYAGE...', '大空海オリジナル航路テーマ（124 BPM）を生成中...', 40);
+                await new Promise(r => setTimeout(r, 40));
+
+                const demoBuffer = await createDemoAudioBuffer();
+
+                setLoadingVisible(true, 'ANALYZING SKY BEATS...', 'ビートと盛り上がりを解析中...', 80);
+                await new Promise(r => setTimeout(r, 40));
+
+                const { rawEvents, estimatedBpm } = await analyzeAudioBuffer(demoBuffer);
+
+                state.audioBuffer = demoBuffer;
+                state.trackName = 'SkyOcean - 大空海航海テーマ (124 BPM)';
+                state.rawBeatEvents = rawEvents;
+                state.estimatedBpm = estimatedBpm;
+
+                updateTrackPreviewUI();
+                setLoadingVisible(false);
+                showToast('デモ曲の準備完了！「SET SAIL / 出航」で飛び立とう', 'success');
+            } catch (err) {
+                console.error(err);
+                setLoadingVisible(false);
+                showToast('デモ曲の生成中にエラーが発生しました', 'error');
+            }
+        }
+
+        function updateTrackPreviewUI() {
+            if (!state.audioBuffer) return;
+            const previewChart = generateChartFromEvents(state.rawBeatEvents, state.difficulty);
+
+            dom.selectedTrackName.textContent = state.trackName;
+            dom.selectedTrackDuration.textContent = formatTime(state.audioBuffer.duration);
+            dom.selectedTrackBpm.textContent = `~${state.estimatedBpm} BPM`;
+            dom.selectedTrackNotes.textContent = `${previewChart.length} NOTES`;
+
+            dom.trackInfoCard.classList.remove('hidden');
+            dom.dropZone.classList.add('hidden');
+            dom.btnStartGame.disabled = false;
+        }
+
+        // ---------------------------------------------------------------------
+        // 8. 毎フレームのアニメーション（空模様の遷移・船の加速・地球回転・雲海）
+        // ---------------------------------------------------------------------
+        let lastFrameTime = performance.now();
+        let hudThrottleTimer = 0;
+
+        function updateAudioVisualizerData() {
+            if (state.phase === 'PLAYING' && state.analyser && state.freqData && state.currentSongTime >= 0) {
+                state.analyser.getByteFrequencyData(state.freqData);
+
+                let bassSum = 0, midSum = 0, trebleSum = 0;
+                for (let i = 0; i < 10; i++) bassSum += state.freqData[i];
+                for (let i = 10; i < 42; i++) midSum += state.freqData[i];
+                for (let i = 42; i < 96; i++) trebleSum += state.freqData[i];
+
+                state.audioEnergy.bass = bassSum / (10 * 255);
+                state.audioEnergy.mid = midSum / (32 * 255);
+                state.audioEnergy.treble = trebleSum / (54 * 255);
+                state.audioEnergy.total = (state.audioEnergy.bass * 0.5 + state.audioEnergy.mid * 0.35 + state.audioEnergy.treble * 0.15);
+            } else {
+                const t = performance.now() * 0.0016;
+                state.audioEnergy.bass = 0.12 + Math.sin(t * 2.0) * 0.06;
+                state.audioEnergy.mid = 0.10 + Math.cos(t * 1.4) * 0.05;
+                state.audioEnergy.treble = 0.09 + Math.sin(t * 2.8) * 0.04;
+                state.audioEnergy.total = 0.12;
+            }
+        }
+
+        /**
+         * 曲の進行度と音の盛り上がりに応じて 青空(0.0) → 夕焼け(0.5) → 夜空(1.0) を滑らかに補間
+         */
+        function updateSkyAtmosphere(dt, now) {
+            const { bass, total } = state.audioEnergy;
+
+            if (state.phase === 'PLAYING' && state.audioBuffer) {
+                const progress = Math.max(0, Math.min(1, state.currentSongTime / Math.max(1, state.audioBuffer.duration)));
+                // 音の盛り上がりを平滑化
+                state.climaxEnergy += (total - state.climaxEnergy) * Math.min(1, dt * 1.8);
+                // 曲の進行（昼→夕→夜）＋盛り上がりブーストで空模様が劇的に変化
+                state.targetSkyCycle = Math.min(1.0, progress * 0.85 + Math.max(0, state.climaxEnergy - 0.18) * 0.72);
+            } else {
+                // メニュー画面では青空を中心に、わずかに空が呼吸する爽やかな演出
+                state.targetSkyCycle = 0.08 + (Math.sin(now * 0.00018) * 0.5 + 0.5) * 0.25;
+            }
+
+            state.skyCycle += (state.targetSkyCycle - state.skyCycle) * Math.min(1, dt * 1.2);
+            const c = state.skyCycle;
+
+            // 2段階補間（0..0.5: 昼→夕焼け / 0.5..1.0: 夕焼け→夜空）
+            const fromP = c < 0.5 ? SKY_PALETTE.day : SKY_PALETTE.sunset;
+            const toP   = c < 0.5 ? SKY_PALETTE.sunset : SKY_PALETTE.night;
+            const f     = c < 0.5 ? (c * 2.0) : ((c - 0.5) * 2.0);
+
+            gfx.skyColorCur.copy(fromP.bg).lerp(toP.bg, f);
+            gfx.fogColorCur.copy(fromP.fog).lerp(toP.fog, f);
+
+            // ビートの盛り上がりで空にほんのり輝きを乗せる
+            const beatGlow = bass * 0.06;
+            gfx.scene.background.copy(gfx.skyColorCur).offsetHSL(0, 0, beatGlow);
+            gfx.scene.fog.color.copy(gfx.fogColorCur).offsetHSL(0, 0, beatGlow);
+
+            // 雲海の色（昼は純白→夕焼けは茜＆黄金→夜は藍＆月光色＋ビートで淡く発光）
+            const cloudCol = fromP.cloud.clone().lerp(toP.cloud, f);
+            if (bass > 0.35) {
+                cloudCol.offsetHSL(0, 0.08, bass * 0.08);
+            }
+            for (let i = 0; i < gfx.cloudMaterials.length; i++) {
+                gfx.cloudMaterials[i].color.copy(cloudCol);
+            }
+
+            // 環境光・太陽光・大気リム色
+            gfx.hemiLight.color.copy(fromP.hemiTop).lerp(toP.hemiTop, f);
+            gfx.hemiLight.groundColor.copy(fromP.hemiBot).lerp(toP.hemiBot, f);
+            gfx.sunLight.color.copy(fromP.sun).lerp(toP.sun, f);
+            gfx.sunLight.intensity = 1.32 - c * 0.65 + bass * 0.25;
+
+            if (gfx.atmoGlowMesh) {
+                gfx.atmoGlowMesh.material.color.copy(fromP.atmo).lerp(toP.atmo, f);
+                gfx.atmoGlowMesh.material.opacity = 0.18 + c * 0.14 + bass * 0.08;
+            }
+
+            // 地球の夜景（街明かり）：夕方後半〜夜空にかけて黄金に浮かび上がる
+            if (gfx.earthMat) {
+                const nightStrength = Math.max(0, (c - 0.42) / 0.58);
+                gfx.earthMat.emissiveIntensity = 0.04 + nightStrength * 1.45 + bass * 0.2 * nightStrength;
+            }
+
+            // 太陽は夕方にかけて地平線へ沈み、夜になると月と満天の星が輝く
+            if (gfx.sunDisc) {
+                gfx.sunDisc.position.y = 36 - c * 46;
+                gfx.sunDisc.material.color.copy(fromP.sun).lerp(toP.sun, f);
+                gfx.sunDisc.material.opacity = Math.max(0, 1.0 - Math.max(0, (c - 0.45) * 2.5));
+            }
+            if (gfx.moonDisc) {
+                const moonVis = Math.max(0, (c - 0.55) / 0.45);
+                gfx.moonDisc.position.y = 14 + moonVis * 20;
+                gfx.moonDisc.material.opacity = moonVis * 0.92;
+            }
+            if (gfx.starMat) {
+                const starVis = Math.max(0.05, Math.pow(c, 1.6) * 0.95 + bass * 0.12);
+                gfx.starMat.opacity = Math.min(1.0, starVis);
+            }
+        }
+
+        function animateLoop(now) {
+            requestAnimationFrame(animateLoop);
+
+            const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+            lastFrameTime = now;
+
+            updateAudioVisualizerData();
+            const { bass, mid, treble, total } = state.audioEnergy;
+
+            // 船速の滑らかな追従＆自然減衰（放置すると巡航速度 1.0 へゆっくり収束）
+            if (state.phase === 'PLAYING') {
+                state.targetShipSpeed += (1.0 - state.targetShipSpeed) * dt * 0.08;
+            }
+            state.shipSpeed += (state.targetShipSpeed - state.shipSpeed) * Math.min(1, dt * 4.5);
+
+            // 飛行距離を加算
+            if (state.phase === 'PLAYING' && state.currentSongTime >= 0) {
+                state.distanceKm += state.shipSpeed * dt * 0.18;
+            }
+
+            // 空・雲・地球夜景のダイナミック変化
+            updateSkyAtmosphere(dt, now);
+
+            // --- 1) プレイ中の時刻同期とノーツ更新 ---
+            if (state.phase === 'PLAYING' && state.audioCtx && state.audioBuffer) {
+                const offsetSec = state.offsetMs / 1000;
+                state.currentSongTime = (state.audioCtx.currentTime - state.songStartAudioTime) + offsetSec;
+
+                if (state.currentSongTime < 0) {
+                    dom.countdownOverlay.classList.remove('hidden');
+                    const secLeft = Math.ceil(-state.currentSongTime);
+                    dom.countdownText.textContent = secLeft > 0 ? secLeft : 'GO!';
+                } else {
+                    dom.countdownOverlay.classList.add('hidden');
+                }
+
+                const pct = Math.max(0, Math.min(100, (state.currentSongTime / state.audioBuffer.duration) * 100));
+                dom.hudProgressBar.style.width = `${pct}%`;
+
+                // 譜面のタイミング同期は厳密に維持（加速演出は景色・地球・雲・スピードライン・FOVで表現）
+                const scrollSpeed = CONFIG.BASE_SCROLL_SPEED * state.speedMul;
+                const missWindow = CONFIG.JUDGE_WINDOWS.GOOD;
+
+                for (let i = 0; i < state.notes.length; i++) {
+                    const n = state.notes[i];
+                    if (n.hit) continue;
+
+                    const timeToHit = n.time - state.currentSongTime;
+
+                    if (!n.missed && timeToHit < -missWindow) {
+                        registerJudgment(n, 'MISS');
+                    }
+
+                    if (n.mesh) {
+                        const z = CONFIG.HIT_LINE_Z - timeToHit * scrollSpeed;
+                        if (z >= -CONFIG.HIGHWAY_LENGTH - 2 && z <= 6.5) {
+                            n.mesh.visible = true;
+                            n.mesh.position.z = z;
+                            n.mesh.position.y = n.missed ? -0.35 : 0.42 + Math.sin(now * 0.006 + n.id) * 0.08;
+                            const pulse = 1.0 + bass * 0.16;
+                            n.mesh.scale.setScalar(pulse);
+                            if (n.mesh.userData.spinRing) {
+                                n.mesh.userData.spinRing.rotation.x += dt * 3.8;
+                                n.mesh.userData.spinRing.rotation.y += dt * 2.6;
+                            }
+                        } else {
+                            n.mesh.visible = false;
+                        }
+                    }
+                }
+
+                hudThrottleTimer += dt;
+                if (hudThrottleTimer >= 0.1) {
+                    hudThrottleTimer = 0;
+                    updateFlightGaugesUI();
+                }
+
+                if (state.currentSongTime >= state.audioBuffer.duration + 1.0) {
+                    finishGame();
+                }
+            }
+
+            // --- 2) 地球の自転＆雲海＆スピードライン（船の速度に直結して景色が進む！） ---
+            const worldSpeed = state.shipSpeed;
+            if (gfx.earthMesh) {
+                // 地球の曲面が足元から前方へ回転して進む
+                gfx.earthMesh.rotation.x += dt * 0.028 * worldSpeed;
+                gfx.earthMesh.rotation.y += dt * 0.004 * worldSpeed;
+            }
+
+            // 雲海のスクロール
+            for (let i = 0; i < gfx.clouds.length; i++) {
+                const cl = gfx.clouds[i];
+                cl.position.z += dt * (15 * worldSpeed * cl.userData.speedFactor);
+                cl.position.y = cl.userData.baseY + Math.sin(now * 0.0012 + cl.userData.bobPhase) * 0.35;
+                if (cl.position.z > 22) {
+                    cl.position.z = -125 - Math.random() * 20;
+                }
+            }
+
+            // 風切りスピードライン（加速するほど速く・明るく・長く伸びる）
+            for (let i = 0; i < gfx.speedLines.length; i++) {
+                const sl = gfx.speedLines[i];
+                sl.position.z += dt * (36 * worldSpeed + 12);
+                sl.scale.z = 0.65 + worldSpeed * 0.95;
+                sl.material.opacity = Math.min(0.75, 0.12 + Math.max(0, worldSpeed - 0.65) * 0.35 + bass * 0.12);
+                if (sl.position.z > 14) {
+                    sl.position.z = -78 - Math.random() * 18;
+                }
+            }
+
+            if (gfx.starField) {
+                gfx.starField.rotation.z += dt * 0.008;
+            }
+
+            // --- 3) 主人公「翼のある木造の飛ぶ船」の飛行・羽ばたき・加速アニメーション ---
+            if (gfx.shipGroup) {
+                state.shipRoll += (state.shipTargetRoll - state.shipRoll) * Math.min(1, dt * 8.5);
+                state.shipPitch += (0 - state.shipPitch) * Math.min(1, dt * 4.5);
+                state.wingFlapBoost = Math.max(0, state.wingFlapBoost - dt * 1.8);
+
+                const hoverY = Math.sin(now * 0.0032) * 0.14;
+                // 加速すると船が少し前方へグッと押し出され、ミス減速で手前へ戻る
+                const speedForwardOffset = (state.shipSpeed - 1.0) * -0.58;
+                gfx.shipGroup.position.set(
+                    -state.shipRoll * 1.8,
+                    -0.45 + hoverY + (state.shipSpeed - 1.0) * 0.12,
+                    3.6 + speedForwardOffset
+                );
+                gfx.shipGroup.rotation.z = state.shipRoll;
+                gfx.shipGroup.rotation.x = state.shipPitch + (state.shipSpeed - 1.0) * 0.04;
+
+                // 大きな翼の羽ばたき（ビートとヒット成功で力強く羽ばたく）
+                const flapFreq = 0.0045 + state.shipSpeed * 0.0018;
+                const flapAmp = 0.14 + state.wingFlapBoost * 0.22 + bass * 0.14;
+                const flapAngle = Math.sin(now * flapFreq) * flapAmp;
+                if (gfx.leftWingPivot && gfx.rightWingPivot) {
+                    gfx.leftWingPivot.rotation.z = -flapAngle;
+                    gfx.rightWingPivot.rotation.z = flapAngle;
+                }
+                if (gfx.leftSubWingPivot && gfx.rightSubWingPivot) {
+                    gfx.leftSubWingPivot.rotation.z = -flapAngle * 0.65;
+                    gfx.rightSubWingPivot.rotation.z = flapAngle * 0.65;
+                }
+
+                // 旗と帆の風受け揺れ
+                if (gfx.flagMesh) {
+                    gfx.flagMesh.rotation.y = Math.sin(now * 0.015 * Math.max(0.6, state.shipSpeed)) * 0.35;
+                }
+
+                // 船尾の水色エネルギーフィン（加速で輝く＆伸縮）
+                const thrustScale = 0.7 + state.shipSpeed * 0.5 + bass * 0.25;
+                for (let i = 0; i < gfx.thrusterFlames.length; i++) {
+                    gfx.thrusterFlames[i].scale.set(thrustScale, 1, 1 + state.shipSpeed * 0.25);
+                }
+
+                if (gfx.shipGlowLight) {
+                    gfx.shipGlowLight.position.set(gfx.shipGroup.position.x, gfx.shipGroup.position.y + 2.2, gfx.shipGroup.position.z + 1.4);
+                    gfx.shipGlowLight.intensity = 1.4 + state.skyCycle * 1.4 + bass * 0.8;
+                }
+            }
+
+            // --- 4) レーンフラッシュ＆レセプター＆気流グリッド ---
+            for (let i = 0; i < CONFIG.LANE_COUNT; i++) {
+                if (state.lanePressed[i]) {
+                    state.laneFlash[i] = Math.min(1, state.laneFlash[i] + dt * 12);
+                } else {
+                    state.laneFlash[i] = Math.max(0, state.laneFlash[i] - dt * 6.5);
+                }
+                const fl = state.laneFlash[i];
+                if (gfx.laneFlashes[i]) {
+                    gfx.laneFlashes[i].material.opacity = fl * 0.34 + bass * 0.05;
+                }
+                if (gfx.receptors[i]) {
+                    const rec = gfx.receptors[i];
+                    rec.padMat.opacity = 0.26 + fl * 0.65;
+                    const s = 1.0 + fl * 0.18 + bass * 0.06;
+                    rec.group.scale.set(s, 1, s);
+                }
+            }
+
+            const gridSpeed = CONFIG.BASE_SCROLL_SPEED * (state.phase === 'PLAYING' ? state.speedMul : 0.45) * (0.7 + worldSpeed * 0.3);
+            gfx.gridLines.forEach(line => {
+                line.position.z += gridSpeed * dt;
+                if (line.position.z > 4) line.position.z -= CONFIG.HIGHWAY_LENGTH;
+            });
+            if (gfx.hitLineBar) {
+                const barPulse = 1.0 + bass * 0.45;
+                gfx.hitLineBar.scale.set(1, barPulse, barPulse);
+            }
+
+            // --- 5) ヒットパーティクル＆波紋更新 ---
+            for (let i = gfx.particles.length - 1; i >= 0; i--) {
+                const p = gfx.particles[i];
+                p.life -= dt * 2.1;
+                if (p.life <= 0) {
+                    gfx.scene.remove(p.mesh);
+                    p.mesh.material.dispose();
+                    gfx.particles.splice(i, 1);
+                    continue;
+                }
+                p.vy -= 13 * dt;
+                p.mesh.position.x += p.vx * dt;
+                p.mesh.position.y += p.vy * dt;
+                p.mesh.position.z += p.vz * dt;
+                p.mesh.rotation.x += dt * 8;
+                p.mesh.rotation.y += dt * 6;
+                p.mesh.scale.setScalar(p.life);
+                p.mesh.material.opacity = p.life;
+            }
+
+            for (let i = gfx.shockwaves.length - 1; i >= 0; i--) {
+                const sw = gfx.shockwaves[i];
+                sw.life -= dt * 3.2;
+                if (sw.life <= 0) {
+                    gfx.scene.remove(sw.mesh);
+                    sw.mesh.geometry.dispose();
+                    sw.mesh.material.dispose();
+                    gfx.shockwaves.splice(i, 1);
+                    continue;
+                }
+                sw.scale += dt * 5.2;
+                sw.mesh.scale.setScalar(sw.scale);
+                sw.mesh.material.opacity = sw.life * 0.9;
+            }
+
+            // --- 6) 加速連動のカメラFOV＆ビート揺れ ---
+            state.cameraShake = Math.max(0, state.cameraShake - dt * 1.4);
+            const shakeX = (Math.random() - 0.5) * state.cameraShake;
+            const shakeY = (Math.random() - 0.5) * state.cameraShake;
+
+            const targetFov = gfx.baseFov + (state.shipSpeed - 1.0) * 5.5 + bass * 1.4;
+            if (Math.abs(gfx.camera.fov - targetFov) > 0.05) {
+                gfx.camera.fov += (targetFov - gfx.camera.fov) * Math.min(1, dt * 6);
+                gfx.camera.updateProjectionMatrix();
+            }
+
+            gfx.camera.position.set(
+                gfx.baseCameraPos.x + shakeX,
+                gfx.baseCameraPos.y + shakeY,
+                gfx.baseCameraPos.z - bass * 0.2
+            );
+
+            gfx.renderer.render(gfx.scene, gfx.camera);
+        }
+
+        // ---------------------------------------------------------------------
+        // 9. イベントリスナー（ファイル選択・ドラッグ＆ドロップ・キーボード・マルチタッチ）
+        // ---------------------------------------------------------------------
+        function setupEventListeners() {
+            window.addEventListener('resize', updateCameraForViewport);
+
+            // ファイル選択（バブリング防止済み）
+            dom.fileInput.addEventListener('click', e => e.stopPropagation());
+            dom.dropZone.addEventListener('click', () => dom.fileInput.click());
+            dom.fileInput.addEventListener('change', e => {
+                if (e.target.files && e.target.files[0]) {
+                    loadAudioFile(e.target.files[0]);
+                }
+                e.target.value = '';
+            });
+
+            // 画面全体のドラッグ＆ドロップ
+            ['dragenter', 'dragover'].forEach(ev => {
+                window.addEventListener(ev, e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (state.phase === 'MENU') dom.dropZone.classList.add('drag-over');
+                });
+            });
+            ['dragleave', 'drop'].forEach(ev => {
+                window.addEventListener(ev, e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dom.dropZone.classList.remove('drag-over');
+                });
+            });
+            window.addEventListener('drop', e => {
+                if (state.phase !== 'MENU') return;
+                const file = e.dataTransfer?.files?.[0];
+                if (file) loadAudioFile(file);
+            });
+
+            dom.btnClearTrack.addEventListener('click', () => {
+                dom.trackInfoCard.classList.add('hidden');
+                dom.dropZone.classList.remove('hidden');
+                dom.fileInput.click();
+            });
+
+            dom.btnDemoTrack.addEventListener('click', loadDemoTrack);
+
+            // 難易度選択
+            dom.diffBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const diff = btn.dataset.diff;
+                    state.difficulty = diff;
+                    dom.diffDesc.textContent = CONFIG.DIFFICULTIES[diff].desc;
+
+                    dom.diffBtns.forEach(b => {
+                        const active = b.dataset.diff === diff;
+                        b.className = active
+                            ? 'diff-btn btn-sky py-2 rounded-xl text-xs font-gauge font-bold border border-amber-300/80 bg-sky-500/30 text-white shadow-[0_0_14px_rgba(56,189,248,0.32)]'
+                            : 'diff-btn btn-sky py-2 rounded-xl text-xs font-gauge font-bold border border-sky-200/15 bg-white/5 text-slate-300';
+                    });
+
+                    if (state.audioBuffer) updateTrackPreviewUI();
+                });
+            });
+
+            // スライダー
+            dom.speedSlider.addEventListener('input', e => {
+                state.speedMul = parseFloat(e.target.value);
+                dom.speedVal.textContent = `${state.speedMul.toFixed(1)}x`;
+            });
+            dom.offsetSlider.addEventListener('input', e => {
+                state.offsetMs = parseInt(e.target.value, 10);
+                dom.offsetVal.textContent = `${state.offsetMs > 0 ? '+' : ''}${state.offsetMs} ms`;
+            });
+
+            // 各画面ボタン
+            dom.btnStartGame.addEventListener('click', startGame);
+            dom.btnPause.addEventListener('click', pauseGame);
+            dom.btnResume.addEventListener('click', resumeGame);
+            dom.btnRestart.addEventListener('click', startGame);
+            dom.btnQuit.addEventListener('click', returnToMenu);
+            dom.btnResRetry.addEventListener('click', startGame);
+            dom.btnResMenu.addEventListener('click', returnToMenu);
+
+            dom.btnSfxToggle.addEventListener('click', () => {
+                state.sfxEnabled = !state.sfxEnabled;
+                dom.iconSfxOn.classList.toggle('hidden', !state.sfxEnabled);
+                dom.iconSfxOff.classList.toggle('hidden', state.sfxEnabled);
+                showToast(state.sfxEnabled ? 'ヒット効果音: ON' : 'ヒット効果音: OFF', 'info');
+            });
+
+            // キーボード入力
+            window.addEventListener('keydown', e => {
+                if (e.repeat) return;
+                if (e.code === 'Escape' || e.code === 'Space') {
+                    if (state.phase === 'PLAYING') {
+                        e.preventDefault();
+                        pauseGame();
+                    } else if (state.phase === 'PAUSED') {
+                        e.preventDefault();
+                        resumeGame();
+                    }
+                    return;
+                }
+                const lane = CONFIG.KEY_MAP[e.code];
+                if (lane !== undefined) {
+                    if (state.phase === 'PLAYING') e.preventDefault();
+                    triggerLanePress(lane);
+                }
+            });
+
+            window.addEventListener('keyup', e => {
+                const lane = CONFIG.KEY_MAP[e.code];
+                if (lane !== undefined) triggerLaneRelease(lane);
+            });
+
+            // スマホ向けマルチタッチ入力（同時押し完全対応）
+            const activeTouches = new Map();
+
+            function getLaneFromClientX(clientX) {
+                const rect = dom.touchLayer.getBoundingClientRect();
+                const ratio = (clientX - rect.left) / rect.width;
+                const lane = Math.floor(ratio * CONFIG.LANE_COUNT);
+                return Math.max(0, Math.min(CONFIG.LANE_COUNT - 1, lane));
+            }
+
+            dom.touchLayer.addEventListener('touchstart', e => {
+                e.preventDefault();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    const lane = getLaneFromClientX(t.clientX);
+                    activeTouches.set(t.identifier, lane);
+                    triggerLanePress(lane);
+                }
+            }, { passive: false });
+
+            dom.touchLayer.addEventListener('touchend', e => {
+                e.preventDefault();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    const lane = activeTouches.get(t.identifier);
+                    activeTouches.delete(t.identifier);
+                    if (lane !== undefined) {
+                        const stillHeld = Array.from(activeTouches.values()).includes(lane);
+                        if (!stillHeld) triggerLaneRelease(lane);
+                    }
+                }
+            }, { passive: false });
+
+            dom.touchLayer.addEventListener('touchcancel', e => {
+                e.preventDefault();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    const lane = activeTouches.get(t.identifier);
+                    activeTouches.delete(t.identifier);
+                    if (lane !== undefined) triggerLaneRelease(lane);
+                }
+            }, { passive: false });
+
+            // PCマウス操作でもレーンをタップ可能
+            dom.touchPads.forEach(pad => {
+                const lane = parseInt(pad.dataset.lane, 10);
+                pad.addEventListener('mousedown', e => {
+                    e.preventDefault();
+                    triggerLanePress(lane);
+                });
+                pad.addEventListener('mouseup', () => triggerLaneRelease(lane));
+                pad.addEventListener('mouseleave', () => {
+                    if (state.lanePressed[lane]) triggerLaneRelease(lane);
+                });
+            });
+        }
+
+        // ---------------------------------------------------------------------
+        // 10. 起動エントリーポイント
+        // ---------------------------------------------------------------------
+        window.onload = function () {
+            initThreeScene();
+            setupEventListeners();
+            lastFrameTime = performance.now();
+            requestAnimationFrame(animateLoop);
+        };
+    </script>
+
+    <script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, collection, getDocs, addDoc, deleteDoc, setDoc, updateDoc, onSnapshot, increment, query, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+const firebaseConfig = {
+            apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac",
+            authDomain: "voice-chat-streamer.firebaseapp.com",
+            projectId: "voice-chat-streamer",
+            storageBucket: "voice-chat-streamer.firebasestorage.app",
+            messagingSenderId: "403894004803",
+            appId: "1:403894004803:web:c75b2d63b57f5f4ab978f6"
+        };
+const DORA_APP_ID = 'streamer-card-game';
+const PLAY_COST_G = 10, FREE_PER_DAY = 3, DAILY_REWARD_CAP = 300;
+let app, auth, db, accRef = null, accUnsub = null;
+try { app = initializeApp(firebaseConfig); auth = getAuth(app); db = getFirestore(app); } catch(e){ console.warn(e); }
+
+const st = { user:null, name:'', coins:0, isAdmin:false };
+const $ = id => document.getElementById(id);
+function todayKey(){ const d=new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
+function freeLeft(){ try{ const v=JSON.parse(localStorage.getItem('skyrhythm_free')||'{}'); return v.day===todayKey()? Math.max(0,FREE_PER_DAY-(v.used||0)) : FREE_PER_DAY; }catch(e){ return FREE_PER_DAY; } }
+function useFree(){ const used=FREE_PER_DAY-freeLeft()+1; localStorage.setItem('skyrhythm_free', JSON.stringify({day:todayKey(),used})); }
+function rewardToday(){ try{ const v=JSON.parse(localStorage.getItem('skyrhythm_reward')||'{}'); return v.day===todayKey()? (v.got||0):0; }catch(e){ return 0; } }
+function addRewardToday(n){ localStorage.setItem('skyrhythm_reward', JSON.stringify({day:todayKey(),got:rewardToday()+n})); }
+
+function renderBar(){
+  const el=$('dora-status'), btn=$('dora-login-btn'); if(!el) return;
+  if(st.user){ el.textContent = `${st.name||'プレイヤー'} ・ ${st.coins.toLocaleString()}G ・ 無料あと${freeLeft()}回（以後${PLAY_COST_G}G）`;
+    btn.textContent='ログアウト'; }
+  else { el.textContent = `ゲスト航海中（報酬なし）・ 無料あと${freeLeft()}回`; btn.textContent='Googleログイン'; }
+  const ap=$('admin-panel'); if(ap) ap.classList.toggle('hidden', !st.isAdmin);
+}
+
+async function loadSongs(){
+  const list=$('song-list'); if(!list||!db) return;
+  try{
+    const snap = await getDocs(query(collection(db,'artifacts',DORA_APP_ID,'public','data','rhythm_songs'), orderBy('createdAt','asc')));
+    const songs=[]; snap.forEach(d=>songs.push({id:d.id,...d.data()}));
+    $('song-list-count').textContent = songs.length+'曲';
+    if(!songs.length){ list.innerHTML='<p class="text-xs text-sky-200/70 text-center py-3">まだ曲が登録されていません</p>'; return; }
+    list.innerHTML='';
+    songs.forEach(song=>{
+      const row=document.createElement('div');
+      row.className='flex items-center gap-2 rounded-xl bg-slate-950/50 border border-sky-300/20 px-3 py-2.5';
+      const b=document.createElement('button');
+      b.className='btn-sky flex-1 text-left text-sm font-bold text-white truncate';
+      b.textContent='🎵 '+song.title;
+      b.onclick=()=>{ if(window.loadRhythmTrack) window.loadRhythmTrack(song.url, song.title); };
+      row.appendChild(b);
+      if(st.isAdmin){
+        const del=document.createElement('button');
+        del.className='text-xs text-red-300 px-2 py-1 rounded bg-white/5 border border-red-300/40 shrink-0';
+        del.textContent='削除';
+        del.onclick=async()=>{ if(confirm('「'+song.title+'」を削除しますか？')){ await deleteDoc(doc(db,'artifacts',DORA_APP_ID,'public','data','rhythm_songs',song.id)); loadSongs(); } };
+        row.appendChild(del);
+      }
+      list.appendChild(row);
+    });
+  }catch(e){ console.warn(e); list.innerHTML='<p class="text-xs text-red-300 text-center py-3">曲リストの読み込みに失敗しました</p>'; }
+}
+
+window.doraRhythm = {
+  tryStart(){
+    if(freeLeft()>0){ useFree(); renderBar(); return true; }
+    if(!st.user){ alert('無料分が終わりました。Googleログインすると10Gで続けられます'); return false; }
+    if(st.coins < PLAY_COST_G){ alert('GameCoinが足りません（残高 '+st.coins+'G）'); return false; }
+    st.coins -= PLAY_COST_G; renderBar();
+    if(accRef) updateDoc(accRef,{coins:increment(-PLAY_COST_G)}).catch(()=>{});
+    return true;
+  },
+  onFinish(r){
+    if(!st.user || !accRef) return;
+    // 報酬: 精度ベース 0〜100G、1日上限300G、1回+150G以内
+    let reward = Math.min(100, Math.floor(r.accuracy));
+    reward = Math.min(reward, Math.max(0, DAILY_REWARD_CAP - rewardToday()));
+    if(reward>0){ addRewardToday(reward); st.coins+=reward; renderBar();
+      updateDoc(accRef,{coins:increment(reward)}).catch(()=>{}); }
+    setDoc(doc(db,'artifacts',DORA_APP_ID,'public','data','rankings',st.user.uid),
+      { name: st.name||'名無しの航海士', rhythmBest: r.score, rhythmTrack: r.track, rhythmUpdatedAt: Date.now() },
+      { merge:true }).catch(()=>{});
+  }
+};
+
+$('dora-login-btn').onclick = async ()=>{
+  if(st.user){ try{ await signOut(auth); }catch(e){} return; }
+  const provider=new GoogleAuthProvider(); provider.setCustomParameters({prompt:'select_account'});
+  const inApp=/LINE|Twitter|Instagram|FBAV|FBAN|; wv\)/i.test(navigator.userAgent||'');
+  try{ if(inApp) await signInWithRedirect(auth,provider); else await signInWithPopup(auth,provider); }
+  catch(e){ try{ await signInWithRedirect(auth,provider); }catch(e2){ alert('ログインに失敗しました'); } }
+};
+$('admin-song-add').onclick = async ()=>{
+  const title=$('admin-song-title').value.trim(), url=$('admin-song-url').value.trim();
+  if(!title||!url){ alert('曲名とURLを入力してください'); return; }
+  await addDoc(collection(db,'artifacts',DORA_APP_ID,'public','data','rhythm_songs'),
+    { title, url, createdAt: Date.now(), createdBy: st.user?st.user.uid:'' });
+  $('admin-song-title').value=''; $('admin-song-url').value='';
+  loadSongs();
+};
+
+if(auth){
+  getRedirectResult(auth).catch(()=>{});
+  onAuthStateChanged(auth, async user=>{
+    st.user=user||null;
+    if(user){
+      st.name=user.displayName||'';
+      accRef=doc(db,'artifacts',DORA_APP_ID,'public','data','accounts',user.uid);
+      if(accUnsub) accUnsub();
+      accUnsub=onSnapshot(accRef,snap=>{ if(snap.exists()){ const d=snap.data(); if(typeof d.coins==='number')st.coins=d.coins; if(d.name)st.name=d.name; renderBar(); } },()=>{});
+      try{
+        const setSnap=await getDocs(collection(db,'artifacts',DORA_APP_ID,'public','data','global'));
+        setSnap.forEach(d=>{ if(d.id==='settings' && d.data().adminUid===user.uid) st.isAdmin=true; });
+      }catch(e){}
+    } else { st.coins=0; st.name=''; st.isAdmin=false; accRef=null; if(accUnsub){accUnsub();accUnsub=null;} }
+    renderBar(); loadSongs();
+  });
+}
+renderBar(); loadSongs();
+    </script>
+</body>
+</html>

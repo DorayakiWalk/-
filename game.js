@@ -1635,7 +1635,7 @@ window.importStoryPack = async function() {
         }
         let deletedCamps = 0;
         for (const dc of (pack.deleteCampaigns || [])) {
-            const camp = (globalSettings.campaigns || []).find(c => c.title === dc.title && (!dc.stagesLength || (c.stages || []).length === dc.stagesLength));
+            const norm = t => (t||'').replace(/[~〜]/g,'~').replace(/\s+/g,' '); const camp = (globalSettings.campaigns || []).find(c => norm(c.title) === norm(dc.title) && (!dc.stagesLength || (c.stages || []).length === dc.stagesLength));
             if (!camp) continue;
             await deleteDoc(doc(db, 'artifacts', appIdStr, 'public', 'data', 'campaigns', camp.id));
             deletedCamps++;

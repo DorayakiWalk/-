@@ -3941,7 +3941,7 @@ window.startStoryBattle = async function() {
                 const fin = document.getElementById('story-fin');
                 const ov2 = document.getElementById('story-overlay');
                 if (ov2) { ov2.classList.remove('hidden'); ov2.classList.add('flex'); }
-                if (fin) { fin.classList.remove('hidden'); fin.classList.add('flex'); fin.onclick = () => window.exitStoryMode(); }
+                if (fin) { fin.classList.remove('hidden'); fin.classList.add('flex'); requestAnimationFrame(() => { fin.style.background = 'rgba(0,0,0,0.92)'; const t = fin.querySelector('div'); if (t) t.style.opacity = '1'; }); fin.onclick = () => window.exitStoryMode(); }
                 else window.exitStoryMode();
             }
         }

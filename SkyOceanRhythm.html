@@ -2499,7 +2499,11 @@
                 const decoded = await ctx.decodeAudioData(arrayBuf);
                 setLoadingVisible(true, 'ANALYZING SKY BEATS...', 'ビートと音の強さを解析中...', 75);
                 await new Promise(r => setTimeout(r, 40));
-                const { rawEvents, estimatedBpm } = await analyzeAudioBuffer(decoded);
+                let rawEvents, estimatedBpm;
+                const cacheKey='rhythm_chart_v1_'+url;
+                try{ const c=JSON.parse(localStorage.getItem(cacheKey)||'null'); if(c){ rawEvents=c.rawEvents; estimatedBpm=c.estimatedBpm; } }catch(e){}
+                if(!rawEvents){ ({ rawEvents, estimatedBpm } = await analyzeAudioBuffer(decoded));
+                  try{ localStorage.setItem(cacheKey, JSON.stringify({rawEvents,estimatedBpm})); }catch(e){} }
                 state.audioBuffer = decoded;
                 state.trackName = title || url.split('/').pop().replace(/\.[^/.]+$/, '');
                 state.rawBeatEvents = rawEvents;
@@ -2514,6 +2518,20 @@
             }
         }
         window.loadRhythmTrack = loadAudioUrl;
+        window.precomputeRhythmCharts = async (urls) => {
+            for (const url of urls) {
+                const key='rhythm_chart_v1_'+url;
+                if (localStorage.getItem(key)) continue;
+                try {
+                    const ctx = ensureAudioContext();
+                    const res = await fetch(url); if(!res.ok) continue;
+                    const decoded = await ctx.decodeAudioData(await res.arrayBuffer());
+                    const { rawEvents, estimatedBpm } = await analyzeAudioBuffer(decoded);
+                    localStorage.setItem(key, JSON.stringify({rawEvents,estimatedBpm}));
+                } catch(e) {}
+                await new Promise(r=>setTimeout(r,300));
+            }
+        };
 
         async function loadDemoTrack() {
             try {

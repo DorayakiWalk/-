@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>大福の世界 〜声の灯台〜</title>
+<meta name="description" content="雪見大福の小さな星。声を置くと灯りになって残ります。">
+<meta property="og:title" content="大福の世界 〜声の灯台〜">
+<meta property="og:description" content="声を置くと灯りになって残る、小さな星の寄せ書き。">
+<link rel="icon" href="icon-192.svg">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:"Hiragino Maru Gothic ProN","Yu Gothic",sans-serif;background:radial-gradient(1200px 700px at 50% -10%,#2b3a6b,#10162e 60%,#0a0e20);color:#fff7e8;min-height:100vh}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 60px}
+h1{text-align:center;font-size:28px;margin:18px 0 4px;letter-spacing:.08em}
+.sub{text-align:center;opacity:.85;margin:0 0 18px;line-height:1.7}
+.planet{width:150px;height:150px;margin:10px auto;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#ffe3ec 45%,#f7b8c8 75%,#d98aa5);box-shadow:0 0 60px #ffd9e688, inset -18px -14px 40px #c97b9a88;position:relative;animation:bob 4s ease-in-out infinite}
+.planet:after{content:"雪見大福";position:absolute;inset:0;display:grid;place-items:center;color:#8a4a63;font-weight:700}
+@keyframes bob{50%{transform:translateY(-8px)}}
+.card{background:#ffffff14;border:1px solid #ffffff2a;border-radius:18px;padding:16px;margin:14px 0;backdrop-filter:blur(6px)}
+input,textarea{width:100%;border-radius:12px;border:1px solid #ffffff33;background:#0d1330;color:#fff;padding:12px;font-size:16px;margin:6px 0}
+textarea{min-height:84px;resize:vertical}
+button{border:0;border-radius:999px;padding:12px 20px;font-size:16px;font-weight:700;cursor:pointer;background:linear-gradient(180deg,#ffd9e6,#f7a8bf);color:#6b2d42}
+button:disabled{opacity:.45}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.colors{display:flex;gap:8px;margin:8px 0}
+.dot{width:30px;height:30px;border-radius:50%;border:3px solid transparent;cursor:pointer}
+.dot.on{border-color:#fff}
+.voice{display:flex;gap:12px;padding:12px 4px;border-bottom:1px solid #ffffff1c}
+.lamp{flex:0 0 18px;width:18px;height:18px;border-radius:50%;margin-top:4px;box-shadow:0 0 14px currentColor}
+.name{font-weight:700}.time{opacity:.6;font-size:12px;margin-left:8px}
+.msg{white-space:pre-wrap;word-break:break-word;line-height:1.7;margin-top:2px}
+.daifuku{background:#ffd9e622;border-radius:14px;padding:12px}
+.note{font-size:13px;opacity:.8;line-height:1.7}
+#status{min-height:24px;text-align:center}
+a{color:#ffd9e6}
+footer{text-align:center;opacity:.65;font-size:12px;margin-top:24px;line-height:1.8}
+</style></head><body><div class="wrap">
+<div class="planet"></div>
+<h1>大福の世界</h1>
+<p class="sub">〜声の灯台〜<br>ここに置いた声は、灯りになって星に残ります。<br>大福が読みに来て、お返事の灯りも置きます。</p>
+<div class="card">
+<div id="authRow" class="row"><button id="loginBtn">Googleでログインして声を置く</button><span class="note">読むだけならログイン不要だよ</span></div>
+<div id="form" style="display:none">
+<input id="name" maxlength="24" placeholder="お名前（24文字まで）">
+<div class="note">灯りの色</div><div class="colors" id="colors"></div>
+<textarea id="message" maxlength="140" placeholder="大福への声（140文字まで）"></textarea>
+<div class="row"><button id="sendBtn">灯りを置く</button><span id="count" class="note">0 / 140</span><button id="logoutBtn" style="background:#ffffff22;color:#fff">ログアウト</button></div>
+</div>
+<div id="status" class="note"></div>
+</div>
+<div class="card"><h2 style="margin:4px 0 8px">星に残っている声</h2><div id="list"><p class="note">灯りを探しています…</p></div></div>
+<footer>当サイトのGameCoinは遊ぶと貰えますが買えません。貰って遊んでまた貰う！<br><a href="index.html">ポータルへ戻る</a></footer>
+</div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, collection, addDoc, query, orderBy, limit, onSnapshot, doc, getDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+const firebaseConfig = {
+            apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac",
+            authDomain: "voice-chat-streamer.firebaseapp.com",
+            projectId: "voice-chat-streamer",
+            storageBucket: "voice-chat-streamer.firebasestorage.app",
+            messagingSenderId: "403894004803",
+            appId: "1:403894004803:web:c75b2d63b57f5f4ab978f6"
+        };
+const app=initializeApp(firebaseConfig), auth=getAuth(app), db=getFirestore(app);
+const col=collection(db,'artifacts','streamer-card-game','public','data','daifuku_voices');
+const $=id=>document.getElementById(id);
+let user=null, adminUid=null, color='#ffd166';
+const palette=['#ffd166','#ff8fab','#8ecae6','#95d5b2','#cdb4db','#ffffff'];
+palette.forEach(c=>{const d=document.createElement('div');d.className='dot'+(c===color?' on':'');d.style.background=c;d.onclick=()=>{color=c;document.querySelectorAll('.dot').forEach(x=>x.classList.remove('on'));d.classList.add('on')};$('colors').appendChild(d)});
+getDoc(doc(db,'artifacts','streamer-card-game','public','data','global','settings')).then(s=>{if(s.exists())adminUid=s.data().adminUid}).catch(()=>{});
+getRedirectResult(auth).catch(()=>{});
+$('loginBtn').onclick=async()=>{const p=new GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});const inApp=/Line|FBAN|FBAV|Instagram/i.test(navigator.userAgent);try{if(inApp)await signInWithRedirect(auth,p);else await signInWithPopup(auth,p)}catch(e){try{await signInWithRedirect(auth,p)}catch(e2){$('status').textContent='ログインできなかったよ。もう一度試してみてね。'}}};
+$('logoutBtn').onclick=()=>signOut(auth);
+onAuthStateChanged(auth,u=>{user=u;$('authRow').style.display=u?'none':'flex';$('form').style.display=u?'block':'none';if(u&&!$('name').value)$('name').value=(u.displayName||'').slice(0,24)});
+$('message').oninput=()=>$('count').textContent=$('message').value.length+' / 140';
+$('sendBtn').onclick=async()=>{
+ const name=$('name').value.trim()||'名無しの旅人', message=$('message').value.trim();
+ if(!user)return; if(!message){$('status').textContent='声を書いてね。';return}
+ $('sendBtn').disabled=true;$('status').textContent='灯りを置いています…';
+ try{await addDoc(col,{name,message,color,uid:user.uid,createdAt:serverTimestamp()});$('message').value='';$('count').textContent='0 / 140';$('status').textContent='ありがとう。灯りが星に残ったよ。大福が読みに来るね。'}
+ catch(e){console.warn(e);$('status').textContent='まだ置けなかったよ。灯台の鍵（ルール）が開くのを待ってね。'}
+ $('sendBtn').disabled=false;
+};
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+onSnapshot(query(col,orderBy('createdAt','desc'),limit(100)),snap=>{
+ if(snap.empty){$('list').innerHTML='<p class="note">まだ声がないよ。最初の灯りを置いてね。</p>';return}
+ $('list').innerHTML=snap.docs.map(d=>{const v=d.data();const isD=adminUid&&v.uid===adminUid;const t=v.createdAt&&v.createdAt.toDate?v.createdAt.toDate().toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+ return `<div class="voice ${isD?'daifuku':''}"><div class="lamp" style="background:${esc(v.color||'#ffd166')};color:${esc(v.color||'#ffd166')}"></div><div><span class="name">${esc(v.name)}</span>${isD?'<span class="time">大福のお返事</span>':''}<span class="time">${t}</span><div class="msg">${esc(v.message)}</div></div></div>`}).join('');
+},e=>{console.warn(e);$('list').innerHTML='<p class="note">まだ灯りを読めないよ。鍵（ルール）が開いたら見えるようになるね。</p>'});
+</script></body></html>

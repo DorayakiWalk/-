@@ -1312,6 +1312,9 @@
         shootingStar: null,
         shipTrail: [],
         launchParticles: [],
+        tapPulseAt: -10,
+        shipAngleOffset: 0,
+        shipBoost: 0,
         hitTargets: [] // タップ判定キャッシュ
       };
 
@@ -1715,8 +1718,13 @@
         const cx = g.cx;
         const cy = g.cy + Math.sin(t * 1.1) * 4.5;
         const R = Math.min(48, Math.max(36, g.unit * 0.125));
+        const pulseAge = t - worldState.tapPulseAt;
+        const squash = pulseAge < 0.7 ? Math.sin(pulseAge / 0.7 * Math.PI) * 0.16 : 0;
 
         ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1 + squash, 1 - squash);
+        ctx.translate(-cx, -cy - squash * 26);
 
         // 外側のやわらかな大気ハロー
         const halo = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 2.5);
@@ -2184,7 +2192,7 @@
 
       /* ---------- 5. 翼ある木造船「くまぬくキュンキュン号」（船体＋翼、気球ではない） ---------- */
       function getShipPose(g, t) {
-        const angle = t * 0.38;
+        const angle = t * 0.38 + worldState.shipAngleOffset;
         const a = g.spreadX * 0.44;
         const b = g.spreadY * 0.24;
         const rot = -0.11;
@@ -2596,6 +2604,10 @@
 
       function updateSimulation(dt, g) {
         worldState.time += dt;
+        if (worldState.shipBoost > 0.01) {
+          worldState.shipAngleOffset += dt * worldState.shipBoost;
+          worldState.shipBoost *= Math.pow(0.35, dt);
+        }
         const targetDay = worldState.isDay ? 1 : 0;
         worldState.dayMix += (targetDay - worldState.dayMix) * Math.min(1, dt * 3.5);
 
@@ -2710,6 +2722,21 @@
 
       peekCloseBtn.addEventListener('click', closeLanternPeek);
 
+      function tapBurst(x, y, color) {
+        for (let i = 0; i < 22; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 26 + Math.random() * 74;
+          worldState.launchParticles.push({
+            x: x, y: y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 34,
+            life: 1.0,
+            color: color || '#ffd670',
+            size: 2.2 + Math.random() * 3.4
+          });
+        }
+      }
+
       canvas.addEventListener('click', function (ev) {
         const rect = canvas.getBoundingClientRect();
         const x = ev.clientX - rect.left;
@@ -2727,6 +2754,9 @@
               return;
             }
             closeLanternPeek();
+            tapBurst(hit.x, hit.y, hit.color);
+            if (hit.type === 'star') worldState.tapPulseAt = worldState.time;
+            if (hit.type === 'ship') worldState.shipBoost = 1.6;
             if (hit.type === 'island') {
               highlightIsland(hit.islandId);
             } else {

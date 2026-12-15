@@ -5046,27 +5046,41 @@
 
   <script>
     (function(){
-      var inst=document.getElementById('songInst'),voc=document.getElementById('songVocal');
       var playBtn=document.getElementById('songPlayBtn'),voiceBtn=document.getElementById('songVoiceBtn');
-      if(!inst||!voc||!playBtn)return;
-      var voiceOn=true,fadeTimer=null;
-      function fadeVoc(to){
-        clearInterval(fadeTimer);
-        fadeTimer=setInterval(function(){
-          var d=to-voc.volume;
-          if(Math.abs(d)<0.04){voc.volume=to;clearInterval(fadeTimer);return;}
-          voc.volume=Math.max(0,Math.min(1,voc.volume+d*0.25));
-        },50);
+      if(!playBtn||!voiceBtn)return;
+      var ctx=null,instBuf=null,vocBuf=null,instSrc=null,vocSrc=null,vocGain=null;
+      var playing=false,voiceOn=true,startedAt=0,pausedAt=0,loading=false;
+      function load(){
+        if(instBuf&&vocBuf)return Promise.resolve();
+        ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+        function fetchBuf(url){return fetch(url).then(function(r){return r.arrayBuffer();}).then(function(b){return ctx.decodeAudioData(b);});}
+        return Promise.all([fetchBuf('daifuku_inst.mp3'),fetchBuf('daifuku_vocal.mp3')]).then(function(bufs){instBuf=bufs[0];vocBuf=bufs[1];});
+      }
+      function startSources(offset){
+        instSrc=ctx.createBufferSource();instSrc.buffer=instBuf;
+        vocSrc=ctx.createBufferSource();vocSrc.buffer=vocBuf;
+        vocGain=ctx.createGain();vocGain.gain.value=voiceOn?1:0;
+        instSrc.connect(ctx.destination);
+        vocSrc.connect(vocGain);vocGain.connect(ctx.destination);
+        var when=ctx.currentTime+0.08;
+        instSrc.start(when,offset);vocSrc.start(when,offset);
+        startedAt=when-offset;
+        instSrc.onended=function(){if(playing&&ctx.currentTime-startedAt>=instBuf.duration-0.2){playing=false;pausedAt=0;playBtn.textContent='▶ 歌をともす';}};
       }
       playBtn.addEventListener('click',function(){
-        if(inst.paused){
-          voc.currentTime=inst.currentTime;
-          voc.volume=voiceOn?1:0;
-          inst.play();voc.play();
-          playBtn.textContent='⏸ 歌を消す';
+        if(loading)return;
+        if(!playing){
+          loading=true;playBtn.textContent='♪ 読み込み中…';
+          load().then(function(){
+            loading=false;
+            if(ctx.state==='suspended')ctx.resume();
+            startSources(pausedAt);
+            playing=true;playBtn.textContent='⏸ 歌を消す';
+          }).catch(function(){loading=false;playBtn.textContent='▶ 歌をともす';});
         }else{
-          inst.pause();voc.pause();
-          playBtn.textContent='▶ 歌をともす';
+          pausedAt=ctx.currentTime-startedAt;
+          try{instSrc.stop();vocSrc.stop();}catch(e){}
+          playing=false;playBtn.textContent='▶ 歌をともす';
         }
       });
       voiceBtn.addEventListener('click',function(){
@@ -5074,14 +5088,11 @@
         voiceBtn.textContent=voiceOn?'声あり':'声なし';
         voiceBtn.classList.toggle('is-off',!voiceOn);
         voiceBtn.setAttribute('aria-pressed',String(voiceOn));
-        fadeVoc(voiceOn?1:0);
-      });
-      setInterval(function(){
-        if(!inst.paused&&Math.abs(voc.currentTime-inst.currentTime)>0.35){
-          voc.currentTime=inst.currentTime;
+        if(vocGain&&ctx){
+          vocGain.gain.cancelScheduledValues(ctx.currentTime);
+          vocGain.gain.setTargetAtTime(voiceOn?1:0,ctx.currentTime,0.12);
         }
-      },2000);
-      inst.addEventListener('ended',function(){voc.pause();playBtn.textContent='▶ 歌をともす';});
+      });
     })();
   </script>
 </body>

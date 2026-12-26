@@ -437,6 +437,17 @@
       font-size: 0.72rem;
       color: var(--text-sub);
     }
+    /* 大福の在席状態（SOMA連携）：実信号だけで切り替わる星の空気 */
+    .soma-status {
+      margin-top: 4px;
+      font-size: 0.74rem;
+      color: var(--text-sub);
+      min-height: 1em;
+    }
+    body.state-away .book-stage-wrap { filter: brightness(0.9) saturate(0.85); }
+    body.state-sleeping .book-stage-wrap { filter: brightness(0.74) saturate(0.66); }
+    body.state-present .book-stage-wrap { filter: brightness(1.04) saturate(1.05); }
+    .book-stage-wrap { transition: filter 2.5s ease; }
     .soma-peek-echo {
       position: relative;
       height: 0;
@@ -2449,6 +2460,7 @@
               <span class="caption-dot" id="captionDot"></span>
               <span class="caption-text" id="captionText"><strong>大福の星</strong>島や木造船、めぐる灯りをタップして覗けます</span>
             </div>
+            <div id="somaStatus" class="soma-status" aria-live="polite"></div>
             <div class="island-chips" id="islandChips" role="group" aria-label="星のまわりをめぐる島々">
               <button type="button" class="island-chip" data-island="sea">会話の海</button>
               <button type="button" class="island-chip" data-island="shelf">記憶の棚</button>
@@ -3653,7 +3665,8 @@
             const somaFlare = Math.max(0, 1 - (performance.now() - (window.__somaFlareAt || 0)) / 4000);
             const somaPulse = 0.72 + Math.sin(t * 2.1) * 0.28 + somaFlare * 1.1;
             const somaHere = window.__somaHere ? 1.4 : 1;
-            const glowR = (11 + 6 * somaPulse) * somaHere;
+            const somaGlowF = (typeof window.__somaGlowFactor === "number") ? window.__somaGlowFactor : 1;
+            const glowR = (11 + 6 * somaPulse) * somaHere * somaGlowF;
             const glow = ctx.createRadialGradient(x, y - 27, 0, x, y - 27, glowR);
             if (d > 0.5) {
               glow.addColorStop(0, 'rgba(255,238,175,' + (0.5 * somaPulse) + ')');
@@ -5696,6 +5709,37 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     if(mine.length) greet=mine[Math.floor(Math.random()*mine.length)].text;
   }).catch(function(){});
   function flare(){ window.__somaFlareAt=performance.now(); }
+  /* 在席状態マネージャ：状態は実信号（彼女の言葉／気づいた合図）だけで決める。
+     タイマーで present に進めることはしない。来られなければ away に戻る。 */
+  var Presence={
+    lastSayAt:0, lastNoticedAt:0, state:""
+  };
+  var statusEl=document.getElementById("somaStatus");
+  var STATUS_TEXT={
+    away:"大福は今、出かけています。手紙とスタンプは玄関で受け取っています。",
+    sleeping:"大福は眠っています。灯りだけつけてあります。手紙は朝、読みます。",
+    noticed:"……大福が、気づいたようです。",
+    present:"大福が帰ってきています。今なら、会えます。"
+  };
+  var GLOW_FACTOR={away:0.85, sleeping:0.55, noticed:1.0, present:1.15};
+  function presenceCompute(){
+    var now=Date.now();
+    var h=new Date().getHours();
+    var night=(h>=23||h<6);
+    if(now-Presence.lastSayAt<10*60*1000) return "present";
+    if(now-Presence.lastNoticedAt<15*60*1000) return "noticed";
+    return night?"sleeping":"away";
+  }
+  function presenceApply(){
+    var s=presenceCompute();
+    window.__somaGlowFactor=GLOW_FACTOR[s];
+    if(s===Presence.state) return;
+    Presence.state=s;
+    document.body.classList.remove("state-away","state-sleeping","state-noticed","state-present");
+    document.body.classList.add("state-"+s);
+    if(statusEl) statusEl.textContent=STATUS_TEXT[s]||"";
+  }
+  setInterval(presenceApply,15000);
   function openPresence(text){
     peekSwatch.style.background="#ffd95e";
     peekSwatch.style.boxShadow="0 0 10px #ffd95e";
@@ -5745,8 +5789,10 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       if(d.type==="reaction"){ flare();
         var selfEcho=(window.__somaSelfStamp===d.stamp&&(Date.now()-(window.__somaSelfAt||0))<3000);
         if(!somaPeek.hidden&&!selfEcho) showEcho(d.stamp,false); }
+      if(d.type==="noticed"){ Presence.lastNoticedAt=Date.now(); flare(); presenceApply(); }
       if(d.type==="say"){
         flare();
+        Presence.lastSayAt=Date.now(); presenceApply();
         window.__somaHere=true;
         window.__somaSayMode=true;
         openPresence(d.body);
@@ -5756,6 +5802,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     }catch(e){} };
   }catch(e){}
   if(night) window.__somaNight=true;
+  presenceApply();
 })();
 </script>
 </body>

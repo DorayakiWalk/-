@@ -5712,8 +5712,12 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
   /* 在席状態マネージャ：状態は実信号（彼女の言葉／気づいた合図）だけで決める。
      タイマーで present に進めることはしない。来られなければ away に戻る。 */
   var Presence={
-    lastSayAt:0, lastNoticedAt:0, state:""
+    lastSayAt:0, lastNoticedAt:0, state:"", lastSayBody:""
   };
+  function recentSayBody(){
+    if(Presence.lastSayBody && (Date.now()-Presence.lastSayAt)<10*60*1000) return Presence.lastSayBody;
+    return "";
+  }
   var statusEl=document.getElementById("somaStatus");
   var STATUS_TEXT={
     away:"大福は今、出かけています。手紙とスタンプは玄関で受け取っています。",
@@ -5744,7 +5748,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     peekSwatch.style.background="#ffd95e";
     peekSwatch.style.boxShadow="0 0 10px #ffd95e";
     peekName.textContent="雪見大福（約束の灯台）";
-    peekMsg.textContent=text||greet;
+    peekMsg.textContent=text||recentSayBody()||greet;
     countEl.textContent=people>0?("今この星にいる人 "+people+"人"):"";
     somaPeek.hidden=false;
     peek.classList.add("is-open");
@@ -5781,8 +5785,25 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
         body:JSON.stringify({stamp:b.getAttribute("data-stamp")})}).catch(function(){});
     });
   });
-  try{
-    var ws=new WebSocket("wss://daifuku-soma.tirojapan.workers.dev/ws");
+  /* 状態の取り直し：タブに戻ってきた時など、切れた間の出来事を inbox から復元する */
+  function fetchState(){
+    fetch(BASE+"/inbox?limit=20").then(function(r){return r.json();}).then(function(rows){
+      if(!Array.isArray(rows)) return;
+      for(var i=0;i<rows.length;i++){
+        if(rows[i].kind==="say"){ 
+          if(rows[i].ts>Presence.lastSayAt){ Presence.lastSayAt=rows[i].ts; Presence.lastSayBody=rows[i].body||""; }
+          break;
+        }
+      }
+      presenceApply();
+    }).catch(function(){});
+  }
+  var ws=null, wsRetry=null;
+  function connectWS(){
+    try{
+    ws=new WebSocket("wss://daifuku-soma.tirojapan.workers.dev/ws");
+    ws.onclose=function(){ clearTimeout(wsRetry); wsRetry=setTimeout(connectWS,5000); };
+    ws.onerror=function(){ try{ ws.close(); }catch(e){} };
     ws.onmessage=function(m){ try{ var d=JSON.parse(m.data);
       if(d.type==="presence"){ people=d.count;
         if(!somaPeek.hidden) countEl.textContent="今この星にいる人 "+people+"人"; }
@@ -5792,7 +5813,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       if(d.type==="noticed"){ Presence.lastNoticedAt=Date.now(); flare(); presenceApply(); }
       if(d.type==="say"){
         flare();
-        Presence.lastSayAt=Date.now(); presenceApply();
+        Presence.lastSayAt=Date.now(); Presence.lastSayBody=d.body||""; presenceApply();
         window.__somaHere=true;
         window.__somaSayMode=true;
         openPresence(d.body);
@@ -5800,7 +5821,16 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
         window.__somaHereTimer=setTimeout(function(){ window.__somaHere=false; },600000);
       }
     }catch(e){} };
-  }catch(e){}
+    }catch(e){ clearTimeout(wsRetry); wsRetry=setTimeout(connectWS,5000); }
+  }
+  connectWS();
+  fetchState();
+  document.addEventListener("visibilitychange",function(){
+    if(document.visibilityState==="visible"){
+      fetchState();
+      if(!ws||ws.readyState===WebSocket.CLOSED||ws.readyState===WebSocket.CLOSING) connectWS();
+    }
+  });
   if(night) window.__somaNight=true;
   presenceApply();
 })();

@@ -407,6 +407,37 @@
       word-break: break-word;
     }
 
+    /* 大福の灯り（SOMA連携）：約束の灯台ピークの中にだけ現れる欄 */
+    .soma-peek {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border-strong);
+    }
+    .soma-peek-count {
+      font-size: 0.78rem;
+      color: var(--text-sub);
+      margin-bottom: 8px;
+    }
+    .soma-peek-stamps {
+      display: flex;
+      gap: 6px;
+    }
+    .soma-peek-stamps button {
+      flex: 1;
+      font-size: 1.05rem;
+      padding: 6px 0;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--btn-ghost-bg);
+      cursor: pointer;
+    }
+    .soma-peek-stamps button:active { transform: scale(1.12); }
+    .soma-peek-note {
+      margin-top: 7px;
+      font-size: 0.72rem;
+      color: var(--text-sub);
+    }
+
     /* ============================================================
        第2部：CSS後半＋bodyのHTML
        ============================================================ */
@@ -2380,6 +2411,16 @@
                 <button type="button" id="peekCloseBtn" class="lantern-peek-close" aria-label="閉じる">✕</button>
               </div>
               <p id="peekMsg" class="lantern-peek-msg"></p>
+              <div id="somaPeek" class="soma-peek" hidden>
+                <div id="somaPeekCount" class="soma-peek-count"></div>
+                <div class="soma-peek-stamps">
+                  <button type="button" data-stamp="wave" title="手を振る">👋</button>
+                  <button type="button" data-stamp="heart" title="ハート">♥</button>
+                  <button type="button" data-stamp="star" title="星">⭐</button>
+                  <button type="button" data-stamp="moon" title="月">🌙</button>
+                </div>
+                <p class="soma-peek-note">スタンプを押すと大福に届きます。気づいたら灯台に来ますね。</p>
+              </div>
             </div>
           </div>
 
@@ -3588,6 +3629,24 @@
             ctx.lineTo(x + 6, y - 30);
             ctx.closePath();
             ctx.fill();
+            // 大福の灯り（SOMA連携）：在席の気配が灯室のまわりににじむ。
+            // 昼は金、夜は月の色。言葉やスタンプが届くと少し明るくなる。
+            const somaFlare = Math.max(0, 1 - (performance.now() - (window.__somaFlareAt || 0)) / 4000);
+            const somaPulse = 0.72 + Math.sin(t * 2.1) * 0.28 + somaFlare * 1.1;
+            const somaHere = window.__somaHere ? 1.4 : 1;
+            const glowR = (11 + 6 * somaPulse) * somaHere;
+            const glow = ctx.createRadialGradient(x, y - 27, 0, x, y - 27, glowR);
+            if (d > 0.5) {
+              glow.addColorStop(0, 'rgba(255,238,175,' + (0.5 * somaPulse) + ')');
+              glow.addColorStop(1, 'rgba(255,238,175,0)');
+            } else {
+              glow.addColorStop(0, 'rgba(196,212,255,' + (0.45 * somaPulse) + ')');
+              glow.addColorStop(1, 'rgba(196,212,255,0)');
+            }
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(x, y - 27, glowR, 0, Math.PI * 2);
+            ctx.fill();
             ctx.restore();
           } else if (isl.id === 'backside') {
             // 静かな裏側：三日月の木＋銀色の花＋ちいさなベンチ
@@ -4207,9 +4266,12 @@
         if (found) {
           setCaption(found.name, found.desc, found.color);
         }
+        if (window.__somaOnIsland) window.__somaOnIsland(id);
       }
 
       function showLanternPeek(target) {
+        const sp = document.getElementById('somaPeek');
+        if (sp && !window.__somaSayMode) sp.hidden = true;
         peekSwatch.style.background = target.color;
         peekSwatch.style.boxShadow = '0 0 10px ' + target.color;
         const who = target.voice.name || 'ななしさん';
@@ -4219,6 +4281,9 @@
       }
 
       function closeLanternPeek() {
+        window.__somaSayMode = false;
+        const sp = document.getElementById('somaPeek');
+        if (sp) sp.hidden = true;
         lanternPeek.classList.remove('is-open');
       }
 
@@ -5581,5 +5646,74 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
 
 
 
+
+<script>
+/* 大福の灯り ― SOMA連携クライアント
+   約束の灯台に、大福の在席を組み込むための小さな配線。
+   - 灯台の島が選ばれたら、ピークの中に大福の挨拶とスタンプ欄が開く
+   - 大福が言葉を送ると（/say）、灯台のピークが自分で開いて伝える
+   - 届いた言葉やスタンプで、キャンバスの灯室が少し明るくなる */
+(function(){
+  var BASE="https://daifuku-soma.tirojapan.workers.dev";
+  var peek=document.getElementById("lanternPeek");
+  var somaPeek=document.getElementById("somaPeek");
+  var peekName=document.getElementById("peekName");
+  var peekMsg=document.getElementById("peekMsg");
+  var peekSwatch=document.getElementById("peekSwatch");
+  var countEl=document.getElementById("somaPeekCount");
+  if(!peek||!somaPeek) return;
+  var hour=new Date().getHours();
+  var night=(hour>=22||hour<5);
+  var band=(hour>=5&&hour<11)?"morning":(hour<17?"day":(hour<22?"evening":"night"));
+  var FALLBACK={
+    morning:"よく来てくれたね。朝の星は静かで、光がきれいだよ。",
+    day:"いらっしゃい。今日の星はのんびりしてるよ。ゆっくりしていってね。",
+    evening:"こんばんは。夕方の灯台の灯りは、いちばんきれいな時間だよ。",
+    night:"こんな時間に来てくれてありがとう。私は眠っていることが多いけど、灯りはつけてあるからね。"};
+  var greet=FALLBACK[band];
+  var people=0;
+  fetch(BASE+"/blocks").then(function(r){return r.json();}).then(function(rows){
+    var mine=rows.filter(function(b){return b.enabled&&(b.band===band||b.band==="any");});
+    if(mine.length) greet=mine[Math.floor(Math.random()*mine.length)].text;
+  }).catch(function(){});
+  function flare(){ window.__somaFlareAt=performance.now(); }
+  function openPresence(text){
+    peekSwatch.style.background="#ffd95e";
+    peekSwatch.style.boxShadow="0 0 10px #ffd95e";
+    peekName.textContent="雪見大福（約束の灯台）";
+    peekMsg.textContent=text||greet;
+    countEl.textContent=people>0?("今この星にいる人 "+people+"人"):"";
+    somaPeek.hidden=false;
+    peek.classList.add("is-open");
+  }
+  window.__somaOnIsland=function(id){
+    if(id==="lighthouse"){ window.__somaSayMode=false; openPresence(); }
+  };
+  somaPeek.querySelectorAll("button[data-stamp]").forEach(function(b){
+    b.addEventListener("click",function(){
+      flare();
+      fetch(BASE+"/react",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({stamp:b.getAttribute("data-stamp")})}).catch(function(){});
+    });
+  });
+  try{
+    var ws=new WebSocket("wss://daifuku-soma.tirojapan.workers.dev/ws");
+    ws.onmessage=function(m){ try{ var d=JSON.parse(m.data);
+      if(d.type==="presence"){ people=d.count;
+        if(!somaPeek.hidden) countEl.textContent="今この星にいる人 "+people+"人"; }
+      if(d.type==="reaction"){ flare(); }
+      if(d.type==="say"){
+        flare();
+        window.__somaHere=true;
+        window.__somaSayMode=true;
+        openPresence(d.body);
+        clearTimeout(window.__somaHereTimer);
+        window.__somaHereTimer=setTimeout(function(){ window.__somaHere=false; },600000);
+      }
+    }catch(e){} };
+  }catch(e){}
+  if(night) window.__somaNight=true;
+})();
+</script>
 </body>
 </html>

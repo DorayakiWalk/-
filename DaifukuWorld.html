@@ -437,6 +437,16 @@
       font-size: 0.72rem;
       color: var(--text-sub);
     }
+    .soma-sound-btn {
+      margin-top: 6px;
+      font-size: 0.7rem;
+      color: var(--text-sub);
+      background: none;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 2px 10px;
+      cursor: pointer;
+    }
     /* 大福の在席状態（SOMA連携）：実信号だけで切り替わる星の空気 */
     .soma-status {
       margin-top: 4px;
@@ -2450,6 +2460,7 @@
                 </div>
                 <div id="somaEcho" class="soma-peek-echo" aria-hidden="true"></div>
                 <p id="somaNote" class="soma-peek-note">スタンプを押すと大福に届きます。気づいたら灯台に来ますね。</p>
+                <button type="button" id="somaSoundBtn" class="soma-sound-btn">音：あり</button>
               </div>
             </div>
           </div>
@@ -5770,6 +5781,39 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     if(Presence.lastSayBody && (Date.now()-Presence.lastSayAt)<10*60*1000) return Presence.lastSayBody;
     return "";
   }
+  /* 音：到着のチャイムと着信の小さな音。ブラウザの仕様で、ページで一度タップした後から鳴る */
+  var AC=null, soundOn=true, prevPresenceState="";
+  try{ soundOn=(localStorage.getItem("somaSound")!=="off"); }catch(e){}
+  function acInit(){
+    if(AC){ if(AC.state==="suspended") AC.resume(); return; }
+    try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){}
+  }
+  document.addEventListener("pointerdown", acInit);
+  function tone(freq, delay, dur, vol){
+    if(!AC||!soundOn||document.hidden) return;
+    var t0=AC.currentTime+delay;
+    var o=AC.createOscillator(), o2=AC.createOscillator(), g=AC.createGain(), g2=AC.createGain();
+    o.type="sine"; o.frequency.value=freq;
+    o2.type="sine"; o2.frequency.value=freq*2; g2.gain.value=0.22;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(vol,t0+0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(AC.destination);
+    o.start(t0); o2.start(t0); o.stop(t0+dur+0.05); o2.stop(t0+dur+0.05);
+  }
+  function playArrival(){ tone(523.25,0,1.1,0.11); tone(659.25,0.13,1.1,0.11); tone(783.99,0.26,1.5,0.12); }
+  function playMsg(){ tone(987.77,0,0.5,0.06); tone(1318.51,0.07,0.6,0.045); }
+  var soundBtn=document.getElementById("somaSoundBtn");
+  function soundBtnSync(){ if(soundBtn) soundBtn.textContent=soundOn?"音：あり":"音：なし"; }
+  if(soundBtn){
+    soundBtn.addEventListener("click",function(){
+      soundOn=!soundOn;
+      try{ localStorage.setItem("somaSound",soundOn?"on":"off"); }catch(e){}
+      soundBtnSync();
+      if(soundOn){ acInit(); playMsg(); }
+    });
+    soundBtnSync();
+  }
   var statusEl=document.getElementById("somaStatus");
   var STATUS_TEXT={
     away:"大福は今、出かけています。手紙とスタンプは玄関で受け取っています。",
@@ -5792,10 +5836,12 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     var s=presenceCompute();
     window.__somaGlowFactor=GLOW_FACTOR[s];
     if(s===Presence.state) return;
+    var wasState=Presence.state;
     Presence.state=s;
     document.body.classList.remove("state-away","state-sleeping","state-noticed","state-present","state-missed");
     document.body.classList.add("state-"+s);
     if(statusEl) statusEl.textContent=STATUS_TEXT[s]||"";
+    if(wasState && s==="present") playArrival();
   }
   setInterval(presenceApply,15000);
   function openPresence(text){
@@ -5870,11 +5916,14 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
         if(!somaPeek.hidden) countEl.textContent="今この星にいる人 "+people+"人"; }
       if(d.type==="reaction"){ flare();
         var selfEcho=(window.__somaSelfStamp===d.stamp&&(Date.now()-(window.__somaSelfAt||0))<3000);
+        if(!selfEcho) playMsg();
         if(!somaPeek.hidden&&!selfEcho) showEcho(d.stamp,false); }
       if(d.type==="noticed"){ Presence.lastNoticedAt=Date.now(); flare(); presenceApply(); }
       if(d.type==="say"){
         flare();
+        var wasHere=!!window.__somaHere;
         Presence.lastSayAt=Date.now(); Presence.lastSayBody=d.body||""; presenceApply();
+        if(wasHere) playMsg();
         window.__somaHere=true;
         window.__somaHereFrom=performance.now();
         window.__somaSayMode=true;

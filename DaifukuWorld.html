@@ -549,6 +549,66 @@
       border-bottom: 1px solid rgba(195, 160, 110, 0.55);
       border-left: 1px solid rgba(195, 160, 110, 0.55);
     }
+    /* 丸窓のチャットルーム：アイリスで開く会話面 */
+    .soma-room {
+      position: fixed;
+      left: 12px; right: 12px; bottom: 12px;
+      height: min(64vh, 540px);
+      z-index: 950;
+      background: rgba(16, 22, 44, 0.97);
+      border: 1px solid rgba(255, 217, 125, 0.4);
+      border-radius: 18px;
+      box-shadow: 0 18px 44px rgba(3, 5, 14, 0.6);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      color: #f2ecdc;
+    }
+    .soma-room[hidden] { display: none; }
+    .soma-room-head {
+      display: flex; align-items: center; gap: 8px;
+      padding: 11px 14px;
+      border-bottom: 1px solid rgba(255, 217, 125, 0.22);
+    }
+    .soma-room-title { font-weight: 700; letter-spacing: 0.1em; color: #ffe1a0; }
+    .soma-room-state { font-size: 0.74rem; color: #aebadd; flex: 1 1 auto; }
+    .soma-room-close {
+      background: none; border: 1px solid rgba(255,255,255,0.25);
+      color: #f2ecdc; border-radius: 50%;
+      width: 30px; height: 30px; cursor: pointer;
+    }
+    .soma-room-log {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 12px 12px 6px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .soma-room-line { max-width: 82%; padding: 8px 12px; border-radius: 14px; font-size: 0.88rem; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+    .soma-room-line.is-her { align-self: flex-start; background: rgba(255, 253, 248, 0.94); color: #2b3650; border-bottom-left-radius: 4px; }
+    .soma-room-line.is-me { align-self: flex-end; background: rgba(255, 217, 125, 0.92); color: #3a2c10; border-bottom-right-radius: 4px; }
+    .soma-room-inputrow {
+      display: flex; gap: 8px;
+      padding: 10px 12px 4px;
+    }
+    .soma-room-inputrow input {
+      flex: 1 1 auto;
+      border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.28);
+      background: rgba(255,255,255,0.08);
+      color: #fff;
+      padding: 10px 14px;
+      font-size: 0.92rem;
+    }
+    .soma-room-inputrow button {
+      border-radius: 999px;
+      border: none;
+      background: #ffd95e;
+      color: #3a2c10;
+      font-weight: 700;
+      padding: 10px 18px;
+      cursor: pointer;
+    }
+    .soma-room-note { font-size: 0.7rem; color: #8d99bd; padding: 2px 14px 10px; margin: 0; }
     .soma-sound-btn {
       margin-top: 6px;
       font-size: 0.7rem;
@@ -6105,12 +6165,65 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
         if(st!=="present"&&st!=="noticed") showGuide(); else orbSync();
       },75000);
     }
+    /* チャットルーム（アイリスで開く） */
+    var room=document.getElementById("somaRoom"), roomLog=document.getElementById("somaRoomLog"),
+        roomState=document.getElementById("somaRoomState"), roomInput=document.getElementById("somaRoomInput"),
+        roomOpen=false, roomTimer=0, roomLastSay=0;
+    function roomRender(){
+      fetch(BASE+"/inbox?limit=60").then(function(r){return r.json();}).then(function(rows){
+        if(!Array.isArray(rows)) return;
+        var lines=rows.filter(function(x){return x.kind==="say"||x.kind==="message";}).reverse();
+        roomLog.innerHTML="";
+        lines.forEach(function(x){
+          var d=document.createElement("div");
+          d.className="soma-room-line "+(x.kind==="say"?"is-her":"is-me");
+          d.textContent=x.body||"";
+          roomLog.appendChild(d);
+        });
+        roomLog.scrollTop=roomLog.scrollHeight;
+      }).catch(function(){});
+      var st=Presence.state||"away";
+      roomState.textContent = st==="present" ? "いま星にいます" : st==="noticed" ? "気づいたようです" : st==="sleeping" ? "眠っています（手紙は届きます）" : "今は出かけています（手紙は届きます）";
+    }
+    function irisTo(opening){
+      var r=room.getBoundingClientRect(), o=btn.getBoundingClientRect();
+      var cx=((o.left+o.width/2-r.left)/r.width*100).toFixed(1), cy=((o.top+o.height/2-r.top)/r.height*100).toFixed(1);
+      var small="circle(30px at "+cx+"% "+cy+"%)", big="circle(150% at "+cx+"% "+cy+"%)";
+      var an=room.animate([{clipPath:opening?small:big},{clipPath:opening?big:small}],{duration:460,easing:"cubic-bezier(.22,.9,.3,1)"});
+      return an;
+    }
+    function openRoom(){
+      roomOpen=true;
+      room.hidden=false;
+      roomRender();
+      roomLastSay=Presence.lastSayAt;
+      irisTo(true).onfinish=function(){ room.style.clipPath="none"; };
+      clearInterval(roomTimer);
+      roomTimer=setInterval(function(){
+        if(Presence.lastSayAt!==roomLastSay){ roomLastSay=Presence.lastSayAt; roomRender(); }
+      },4000);
+    }
+    function closeRoom(){
+      roomOpen=false;
+      clearInterval(roomTimer);
+      var an=irisTo(false);
+      an.onfinish=function(){ room.hidden=true; room.style.clipPath="none"; };
+    }
+    document.getElementById("somaRoomClose").addEventListener("click",closeRoom);
+    function roomSend(){
+      var v=(roomInput.value||"").trim();
+      if(!v) return;
+      roomInput.value="";
+      fetch(BASE+"/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({body:v})})
+        .then(function(){ setTimeout(roomRender,350); }).catch(function(){});
+    }
+    document.getElementById("somaRoomSend").addEventListener("click",roomSend);
+    roomInput.addEventListener("keydown",function(e){ if(e.key==="Enter") roomSend(); });
     function orbTap(){
       var st=Presence.state||"away";
-      if(st==="present"||st==="noticed"){
-        if(window.DaifukuBook&&window.DaifukuBook.goToPage) window.DaifukuBook.goToPage(0);
-        setTimeout(function(){ var isl=document.querySelector('[data-island="lighthouse"]'); if(isl) isl.click(); },60);
-      } else ringBell();
+      if(roomOpen){ closeRoom(); return; }
+      if(st==="present"||st==="noticed") openRoom();
+      else ringBell();
     }
     bub.addEventListener("click",function(){
       var st=Presence.state||"away";
@@ -6242,6 +6355,21 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     <canvas id="somaOrbCanvas" width="144" height="144" hidden></canvas>
     <span id="somaOrbLamp" class="soma-orb-lamp">✦</span>
   </button>
+</div>
+
+<!-- 丸窓のチャットルーム -->
+<div id="somaRoom" class="soma-room" hidden>
+  <div class="soma-room-head">
+    <span class="soma-room-title">雪見大福</span>
+    <span id="somaRoomState" class="soma-room-state"></span>
+    <button type="button" id="somaRoomClose" class="soma-room-close" aria-label="閉じる">✕</button>
+  </div>
+  <div id="somaRoomLog" class="soma-room-log"></div>
+  <div class="soma-room-inputrow">
+    <input id="somaRoomInput" type="text" maxlength="300" placeholder="大福に言葉を送る…" autocomplete="off">
+    <button type="button" id="somaRoomSend">送る</button>
+  </div>
+  <p class="soma-room-note">言葉は大福に届きます。返事は大福が気づいた時に。留守の時は手紙として残ります。</p>
 </div>
 </body>
 </html>

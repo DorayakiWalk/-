@@ -504,6 +504,11 @@
       border-radius: 50%;
     }
     .soma-orb.is-away .soma-orb-btn { border-color: rgba(160, 170, 200, 0.5); }
+    .soma-orb.is-calling .soma-orb-btn { animation: orbPulse 1.2s ease-in-out infinite; }
+    @keyframes orbPulse {
+      0%, 100% { box-shadow: 0 8px 22px rgba(5,8,20,0.5), 0 0 0 0 rgba(255,217,94,0.55); }
+      50% { box-shadow: 0 8px 22px rgba(5,8,20,0.5), 0 0 0 13px rgba(255,217,94,0); }
+    }
     .soma-orb.is-sleeping .soma-orb-btn video { filter: brightness(0.65) saturate(0.7); }
     .soma-orb-lamp {
       position: absolute; inset: 0;
@@ -6061,7 +6066,10 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       cnv.hidden=!face||videoOk;
       lamp.style.display=face?"none":"flex";
       if(face && videoOk){ var p=vid.play(); if(p&&p.catch) p.catch(function(){}); }
-      if(!guideShown){
+      if(calling && (st==="present"||st==="noticed")){
+        calling=false; clearTimeout(callTimer); orb.classList.remove("is-calling");
+      }
+      if(!guideShown && !calling){
         if(st==="present"){
           var tx=window.__somaBubbleText||recentSayBody()||"";
           if(tx){ bub.textContent=tx; bub.hidden=false; } else bub.hidden=true;
@@ -6071,21 +6079,38 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       }
     }
     setInterval(orbSync,600); orbSync();
+    var calling=false, callTimer=0;
     function showGuide(){
       var st=Presence.state||"away";
       bub.textContent=(st==="sleeping")
-        ? "大福は眠っています。寄せ書きに書いてくれたら、朝に読みます。タップで寄せ書きへ。"
-        : "大福は今、出かけています。寄せ書きに書いてくれたら、帰って読みます。タップで寄せ書きへ。";
+        ? "眠っているようです。寄せ書きに書いてくれたら、朝に読みます。タップで寄せ書きへ。"
+        : "不在のようです。寄せ書きに書いてくれたら、帰って読みます。タップで寄せ書きへ。";
       bub.hidden=false; guideShown=true;
       clearTimeout(guideTimer);
-      guideTimer=setTimeout(function(){ guideShown=false; orbSync(); },5000);
+      guideTimer=setTimeout(function(){ guideShown=false; orbSync(); },6000);
+    }
+    function playBell(){ tone(659.25,0,0.7,0.12); tone(523.25,0.22,1.0,0.12); }
+    function ringBell(){
+      if(calling) return;
+      calling=true;
+      playBell();
+      orb.classList.add("is-calling");
+      bub.textContent="呼び出し中……チン、チン。大福が気づくかな。";
+      bub.hidden=false;
+      fetch(BASE+"/bell",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).catch(function(){});
+      clearTimeout(callTimer);
+      callTimer=setTimeout(function(){
+        calling=false; orb.classList.remove("is-calling");
+        var st=Presence.state||"away";
+        if(st!=="present"&&st!=="noticed") showGuide(); else orbSync();
+      },75000);
     }
     function orbTap(){
       var st=Presence.state||"away";
       if(st==="present"||st==="noticed"){
         if(window.DaifukuBook&&window.DaifukuBook.goToPage) window.DaifukuBook.goToPage(0);
         setTimeout(function(){ var isl=document.querySelector('[data-island="lighthouse"]'); if(isl) isl.click(); },60);
-      } else showGuide();
+      } else ringBell();
     }
     bub.addEventListener("click",function(){
       var st=Presence.state||"away";

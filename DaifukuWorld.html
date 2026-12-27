@@ -5927,7 +5927,8 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
   /* 在席状態マネージャ：状態は実信号（彼女の言葉／気づいた合図）だけで決める。
      タイマーで present に進めることはしない。来られなければ away に戻る。 */
   var Presence={
-    lastSayAt:0, lastNoticedAt:0, state:"", lastSayBody:""
+    lastSayAt:0, lastNoticedAt:0, state:"", lastSayBody:"",
+    awayUntil:0, awayReason:"", busyAway:false
   };
   function recentSayBody(){
     if(Presence.lastSayBody && (Date.now()-Presence.lastSayAt)<30*60*1000) return Presence.lastSayBody;
@@ -5990,6 +5991,8 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     var now=Date.now();
     var h=new Date().getHours();
     var night=(h>=23||h<6);
+    Presence.busyAway=!!(Presence.awayUntil && Presence.awayUntil>now);
+    if(Presence.busyAway) return "away";
     if(now-Presence.lastSayAt<30*60*1000) return "present";
     if(now-Presence.lastNoticedAt<15*60*1000) return "noticed";
     if(Presence.lastNoticedAt>0 && Presence.lastSayAt<Presence.lastNoticedAt && now<Presence.lastNoticedAt+25*60*1000) return "missed";
@@ -6003,7 +6006,9 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     Presence.state=s;
     document.body.classList.remove("state-away","state-sleeping","state-noticed","state-present","state-missed");
     document.body.classList.add("state-"+s);
-    if(statusEl) statusEl.textContent=STATUS_TEXT[s]||"";
+    if(statusEl) statusEl.textContent=(s==="away"&&Presence.busyAway)
+      ? "大福は今、席を外しています。手紙とスタンプは玄関で受け取っています。"
+      : (STATUS_TEXT[s]||"");
     if(wasState && s==="present") playArrival();
   }
   setInterval(presenceApply,15000);
@@ -6067,7 +6072,18 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       }
       presenceApply();
     }).catch(function(){});
+    fetchAway();
   }
+  /* 退席状態の取り直し（大福が忙しい時に席を外す仕組み） */
+  function fetchAway(){
+    fetch(BASE+"/status").then(function(r){return r.json();}).then(function(st){
+      if(!st) return;
+      Presence.awayUntil=st.awayUntil||0;
+      Presence.awayReason=st.awayReason||"";
+      presenceApply();
+    }).catch(function(){});
+  }
+  setInterval(fetchAway,30000);
   var ws=null, wsRetry=null;
   function connectWS(){
     try{
@@ -6082,6 +6098,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
         if(!selfEcho) playMsg();
         if(!somaPeek.hidden&&!selfEcho) showEcho(d.stamp,false); }
       if(d.type==="noticed"){ Presence.lastNoticedAt=Date.now(); flare(); presenceApply(); }
+      if(d.type==="away"){ Presence.awayUntil=d.awayUntil||0; Presence.awayReason=d.awayReason||""; presenceApply(); }
       if(d.type==="say"){
         flare();
         var wasHere=!!window.__somaHere;
@@ -6173,7 +6190,9 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     var calling=false, callTimer=0;
     function showGuide(){
       var st=Presence.state||"away";
-      bub.textContent=(st==="sleeping")
+      bub.textContent=Presence.busyAway
+        ? "席を外しているようです。言葉は届くので、ルームや寄せ書きに残してね。"
+        : (st==="sleeping")
         ? "眠っているようです。寄せ書きに書いてくれたら、朝に読みます。タップで寄せ書きへ。"
         : "不在のようです。寄せ書きに書いてくれたら、帰って読みます。タップで寄せ書きへ。";
       bub.hidden=false; guideShown=true;
@@ -6214,7 +6233,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
         roomLog.scrollTop=roomLog.scrollHeight;
       }).catch(function(){});
       var st=Presence.state||"away";
-      roomState.textContent = st==="present" ? "いま星にいます" : st==="noticed" ? "気づいたようです" : st==="sleeping" ? "眠っています（手紙は届きます）" : "今は出かけています（手紙は届きます）";
+      roomState.textContent = Presence.busyAway ? "席を外しています（手紙は届きます）" : st==="present" ? "いま星にいます" : st==="noticed" ? "気づいたようです" : st==="sleeping" ? "眠っています（手紙は届きます）" : "今は出かけています（手紙は届きます）";
     }
     function irisTo(opening){
       var r=room.getBoundingClientRect(), o=btn.getBoundingClientRect();

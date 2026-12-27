@@ -609,6 +609,37 @@
       cursor: pointer;
     }
     .soma-room-note { font-size: 0.7rem; color: #8d99bd; padding: 2px 14px 10px; margin: 0; }
+    .soma-room-gamebtn {
+      background: rgba(255,217,125,0.14);
+      border: 1px solid rgba(255,217,125,0.45);
+      color: #ffe1a0;
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 0.74rem;
+      cursor: pointer;
+    }
+    .soma-game { position: relative; border-top: 1px solid rgba(255,217,125,0.22); }
+    .soma-game canvas { width: 100%; height: 180px; display: block; background: linear-gradient(#0c1330, #1a2450); touch-action: manipulation; }
+    .soma-game-bar {
+      display: flex; align-items: center; gap: 8px;
+      padding: 7px 12px;
+      font-size: 0.78rem; color: #cfd8f5;
+    }
+    .soma-game-bar span { flex: 1 1 auto; }
+    .soma-game-bar button {
+      border-radius: 999px; border: 1px solid rgba(255,217,125,0.5);
+      background: rgba(255,217,125,0.16); color: #ffe1a0;
+      padding: 5px 13px; cursor: pointer; font-size: 0.78rem;
+    }
+    .soma-game-banner {
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+      background: rgba(255, 253, 248, 0.96); color: #2b3650;
+      border-radius: 999px; padding: 6px 14px;
+      font-size: 0.8rem; font-weight: 700;
+      box-shadow: 0 8px 20px rgba(3,5,14,0.45);
+      pointer-events: none;
+      white-space: nowrap;
+    }
     .soma-sound-btn {
       margin-top: 6px;
       font-size: 0.7rem;
@@ -6200,7 +6231,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       irisTo(true).onfinish=function(){ room.style.clipPath="none"; };
       clearInterval(roomTimer);
       roomTimer=setInterval(function(){
-        if(Presence.lastSayAt!==roomLastSay){ roomLastSay=Presence.lastSayAt; roomRender(); }
+        if(Presence.lastSayAt!==roomLastSay){ roomLastSay=Presence.lastSayAt; roomRender(); gameNotifyReply(); }
       },4000);
     }
     function closeRoom(){
@@ -6210,6 +6241,85 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       an.onfinish=function(){ room.hidden=true; room.style.clipPath="none"; };
     }
     document.getElementById("somaRoomClose").addEventListener("click",closeRoom);
+    /* 星拾い：返事待ちの小さなゲーム。返事が来たらバナーで知らせる */
+    var gArea=document.getElementById("somaGame"), gCnv=document.getElementById("somaGameCanvas"),
+        gInfo=document.getElementById("somaGameInfo"), gBanner=document.getElementById("somaGameBanner"),
+        gStartBtn=document.getElementById("somaGameStart"),
+        gCtx=gCnv.getContext("2d"), gRun=false, gStars=[], gScore=0, gLeft=0, gLast=0, gSpawn=0, gRaf=0;
+    document.getElementById("somaGameToggle").addEventListener("click",function(){
+      gArea.hidden=!gArea.hidden;
+      if(gArea.hidden) stopGame();
+    });
+    document.getElementById("somaGameClose").addEventListener("click",function(){ gArea.hidden=true; stopGame(); });
+    function drawStarShape(c,x,y,r,rot){
+      c.beginPath();
+      for(var i=0;i<5;i++){
+        var a=rot+i*(Math.PI*2/5), a2=a+Math.PI/5;
+        c.lineTo(x+Math.cos(a)*r, y+Math.sin(a)*r);
+        c.lineTo(x+Math.cos(a2)*r*0.45, y+Math.sin(a2)*r*0.45);
+      }
+      c.closePath();
+    }
+    function gameFrame(t){
+      if(!gRun) return;
+      var dt=Math.min(50, t-gLast); gLast=t;
+      gLeft-=dt/1000;
+      gSpawn-=dt;
+      if(gSpawn<=0 && gLeft>0){
+        gSpawn=520+Math.random()*420;
+        gStars.push({x:40+Math.random()*560, y:-24, vy:52+Math.random()*46, r:15+Math.random()*9, ph:Math.random()*6.28, rot:Math.random()*3});
+      }
+      var c=gCtx, W=640, H=360;
+      c.clearRect(0,0,W,H);
+      c.fillStyle="rgba(255,255,255,0.5)";
+      for(var b=0;b<26;b++){ var bx=(b*97)%W, by=(b*57)%H; c.fillRect(bx,by,2,2); }
+      gStars=gStars.filter(function(s){ return s.y<H+30; });
+      gStars.forEach(function(s){
+        s.y+=s.vy*dt/1000; s.ph+=dt/420;
+        var sx=s.x+Math.sin(s.ph)*9;
+        c.save();
+        c.shadowColor="#ffd95e"; c.shadowBlur=16;
+        c.fillStyle="#ffd95e";
+        drawStarShape(c,sx,s.y,s.r,s.rot+s.ph*0.2);
+        c.fill();
+        c.restore();
+      });
+      gInfo.textContent="星 "+gScore+"個 ・ あと "+Math.max(0,Math.ceil(gLeft))+"秒";
+      if(gLeft<=0){ stopGame(true); return; }
+      gRaf=requestAnimationFrame(gameFrame);
+    }
+    function startGame(){
+      gRun=true; gStars=[]; gScore=0; gLeft=30; gLast=performance.now(); gSpawn=0;
+      gStartBtn.textContent="もう一度";
+      cancelAnimationFrame(gRaf);
+      gRaf=requestAnimationFrame(gameFrame);
+    }
+    function stopGame(finished){
+      if(gRun && finished) gInfo.textContent="星 "+gScore+"個 拾えたよ。おつかれさま。";
+      else if(gRun) gInfo.textContent="落ちてくる星をタップで拾ってね（30秒）";
+      gRun=false;
+      cancelAnimationFrame(gRaf);
+    }
+    gStartBtn.addEventListener("click",startGame);
+    gCnv.addEventListener("pointerdown",function(e){
+      if(!gRun) return;
+      var r=gCnv.getBoundingClientRect();
+      var px=(e.clientX-r.left)*640/r.width, py=(e.clientY-r.top)*360/r.height;
+      for(var i=gStars.length-1;i>=0;i--){
+        var s=gStars[i];
+        if(Math.hypot(px-s.x, py-s.y)<s.r+20){
+          gStars.splice(i,1); gScore++;
+          tone(1250+Math.random()*350, 0, 0.09, 0.05);
+          break;
+        }
+      }
+    });
+    function gameNotifyReply(){
+      if(gArea.hidden) return;
+      gBanner.hidden=false;
+      tone(1568,0,0.16,0.06); tone(2093,0.14,0.2,0.05);
+      setTimeout(function(){ gBanner.hidden=true; },4200);
+    }
     function roomSend(){
       var v=(roomInput.value||"").trim();
       if(!v) return;
@@ -6362,9 +6472,19 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
   <div class="soma-room-head">
     <span class="soma-room-title">雪見大福</span>
     <span id="somaRoomState" class="soma-room-state"></span>
+    <button type="button" id="somaGameToggle" class="soma-room-gamebtn">⭐ 星拾い</button>
     <button type="button" id="somaRoomClose" class="soma-room-close" aria-label="閉じる">✕</button>
   </div>
   <div id="somaRoomLog" class="soma-room-log"></div>
+  <div id="somaGame" class="soma-game" hidden>
+    <canvas id="somaGameCanvas" width="640" height="360"></canvas>
+    <div id="somaGameBanner" class="soma-game-banner" hidden>大福から返事が来たよ</div>
+    <div class="soma-game-bar">
+      <span id="somaGameInfo">落ちてくる星をタップで拾ってね（30秒）</span>
+      <button type="button" id="somaGameStart">はじめる</button>
+      <button type="button" id="somaGameClose">とじる</button>
+    </div>
+  </div>
   <div class="soma-room-inputrow">
     <input id="somaRoomInput" type="text" maxlength="300" placeholder="大福に言葉を送る…" autocomplete="off">
     <button type="button" id="somaRoomSend">送る</button>

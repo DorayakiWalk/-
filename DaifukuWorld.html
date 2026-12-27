@@ -572,6 +572,7 @@
     }
     .soma-room-title { font-weight: 700; letter-spacing: 0.1em; color: #ffe1a0; }
     .soma-room-state { font-size: 0.74rem; color: #aebadd; flex: 1 1 auto; }
+    .soma-room-note { padding: 7px 14px 0; font-size: 0.72rem; color: #8fa0c8; }
     .soma-room-close {
       background: none; border: 1px solid rgba(255,255,255,0.25);
       color: #f2ecdc; border-radius: 50%;
@@ -5928,8 +5929,19 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
      タイマーで present に進めることはしない。来られなければ away に戻る。 */
   var Presence={
     lastSayAt:0, lastNoticedAt:0, state:"", lastSayBody:"",
+    lastMySayAt:0,
     awayUntil:0, awayReason:"", busyAway:false
   };
+  /* 個別チャットの部屋ID（2026-12-27 分離）：この端末・ブラウザ専用の小さな部屋。
+     大福との二人だけの対話用。本人確認（DORA-PASS）は後からここに結びつける。 */
+  var VisitorId="";
+  try{
+    VisitorId=localStorage.getItem("somaVisitorId")||"";
+    if(!/^[A-Za-z0-9_-]{8,64}$/.test(VisitorId)){
+      VisitorId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():("v"+Date.now().toString(36)+Math.random().toString(36).slice(2,12));
+      localStorage.setItem("somaVisitorId",VisitorId);
+    }
+  }catch(e){ VisitorId="v"+Date.now().toString(36)+Math.random().toString(36).slice(2,12); }
   function recentSayBody(){
     if(Presence.lastSayBody && (Date.now()-Presence.lastSayAt)<30*60*1000) return Presence.lastSayBody;
     return "";
@@ -6055,11 +6067,13 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
   });
   /* 状態の取り直し：タブに戻ってきた時など、切れた間の出来事を inbox から復元する */
   function fetchState(){
-    fetch(BASE+"/inbox?limit=20").then(function(r){return r.json();}).then(function(rows){
+    /* 吹き出しに出す言葉は「自分の部屋宛て＋星全体宛て」だけ。他の部屋の返事は覗かない */
+    fetch(BASE+"/inbox?limit=20&thread="+encodeURIComponent(VisitorId)).then(function(r){return r.json();}).then(function(rows){
       if(!Array.isArray(rows)) return;
       for(var i=0;i<rows.length;i++){
         if(rows[i].kind==="say"){
           if(rows[i].ts>Presence.lastSayAt){ Presence.lastSayAt=rows[i].ts; Presence.lastSayBody=rows[i].body||""; }
+          if(rows[i].ts>Presence.lastMySayAt){ Presence.lastMySayAt=rows[i].ts; }
           break;
         }
       }
@@ -6100,9 +6114,14 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       if(d.type==="noticed"){ Presence.lastNoticedAt=Date.now(); flare(); presenceApply(); }
       if(d.type==="away"){ Presence.awayUntil=d.awayUntil||0; Presence.awayReason=d.awayReason||""; presenceApply(); }
       if(d.type==="say"){
+        /* 他の部屋宛ての返事は、在席の気配だけ受け取る。本文は吹き出しに出さない */
+        if(d.thread && d.thread!==VisitorId){
+          Presence.lastSayAt=Date.now(); presenceApply();
+          return;
+        }
         flare();
         var wasHere=!!window.__somaHere;
-        Presence.lastSayAt=Date.now(); Presence.lastSayBody=d.body||""; presenceApply();
+        Presence.lastSayAt=Date.now(); Presence.lastSayBody=d.body||""; Presence.lastMySayAt=Date.now(); presenceApply();
         if(wasHere) playMsg();
         window.__somaHere=true;
         window.__somaHereFrom=performance.now();
@@ -6220,7 +6239,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
         roomState=document.getElementById("somaRoomState"), roomInput=document.getElementById("somaRoomInput"),
         roomOpen=false, roomTimer=0, roomLastSay=0;
     function roomRender(){
-      fetch(BASE+"/inbox?limit=60").then(function(r){return r.json();}).then(function(rows){
+      fetch(BASE+"/inbox?limit=60&thread="+encodeURIComponent(VisitorId)).then(function(r){return r.json();}).then(function(rows){
         if(!Array.isArray(rows)) return;
         var lines=rows.filter(function(x){return x.kind==="say"||x.kind==="message";}).reverse().slice(-20);
         roomLog.innerHTML="";
@@ -6246,11 +6265,11 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       roomOpen=true;
       room.hidden=false;
       roomRender();
-      roomLastSay=Presence.lastSayAt;
+      roomLastSay=Presence.lastMySayAt;
       irisTo(true).onfinish=function(){ room.style.clipPath="none"; };
       clearInterval(roomTimer);
       roomTimer=setInterval(function(){
-        if(Presence.lastSayAt!==roomLastSay){ roomLastSay=Presence.lastSayAt; roomRender(); gameNotifyReply(); }
+        if(Presence.lastMySayAt!==roomLastSay){ roomLastSay=Presence.lastMySayAt; roomRender(); gameNotifyReply(); }
       },4000);
     }
     function closeRoom(){
@@ -6395,13 +6414,13 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       oBd=new Array(64).fill(0);
       oBd[27]=2; oBd[28]=1; oBd[35]=1; oBd[36]=2;
       oTurn=1; oOver=false; oBusy=false;
-      oInfo.textContent="あなたが黒、大福が白。金の点が打てる場所だよ。";
+      oInfo.textContent="あなたが黒、白はテスト用プログラム（大福本人じゃないよ）。金の点が打てる場所だよ。";
       oDraw(oMoves(oBd,1));
     }
     function oEnd(){
       oOver=true;
       var n=oCount(oBd);
-      oInfo.textContent="対局おわり。黒 "+n[0]+" ： 白 "+n[1]+"。"+(n[0]>n[1]?"あなたの勝ち！　大福、くやしい〜":n[0]<n[1]?"大福の勝ち。ふふん♪":"引き分け。いい勝負だったね。");
+      oInfo.textContent="対局おわり。黒 "+n[0]+" ： 白 "+n[1]+"。"+(n[0]>n[1]?"あなたの勝ち！":n[0]<n[1]?"白（プログラム）の勝ち。":"引き分け。いい勝負だったね。");
       oDraw(null);
     }
     function oAi(){
@@ -6409,7 +6428,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       var ms=oMoves(oBd,2);
       if(!ms.length){
         if(!oMoves(oBd,1).length){ oEnd(); return; }
-        oInfo.textContent="大福は打てないからパス。あなたの番だよ。";
+        oInfo.textContent="白は打てないからパス。あなたの番だよ。";
         oTurn=1; oBusy=false; oDraw(oMoves(oBd,1)); return;
       }
       var best=null, bs=-1e9;
@@ -6427,7 +6446,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       var pm=oMoves(oBd,1);
       if(!pm.length){
         if(!oMoves(oBd,2).length){ oEnd(); return; }
-        oInfo.textContent="黒 "+n[0]+" ： 白 "+n[1]+"。あなたはパス。大福が続けて打つね。";
+        oInfo.textContent="黒 "+n[0]+" ： 白 "+n[1]+"。あなたはパス。白が続けて打つね。";
         oDraw(null); oBusy=true; setTimeout(oAi,700); return;
       }
       oInfo.textContent="黒 "+n[0]+" ： 白 "+n[1]+"。あなたの番だよ。";
@@ -6449,7 +6468,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       var v=(roomInput.value||"").trim();
       if(!v) return;
       roomInput.value="";
-      fetch(BASE+"/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({body:v})})
+      fetch(BASE+"/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({body:v,thread:VisitorId})})
         .then(function(){ setTimeout(roomRender,350); }).catch(function(){});
     }
     document.getElementById("somaRoomSend").addEventListener("click",roomSend);
@@ -6598,9 +6617,10 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     <span class="soma-room-title">雪見大福</span>
     <span id="somaRoomState" class="soma-room-state"></span>
     <button type="button" id="somaGameToggle" class="soma-room-gamebtn">⭐ 星拾い</button>
-    <button type="button" id="somaOthelloToggle" class="soma-room-gamebtn">● オセロ</button>
+    <button type="button" id="somaOthelloToggle" class="soma-room-gamebtn">● オセロ（テスト）</button>
     <button type="button" id="somaRoomClose" class="soma-room-close" aria-label="閉じる">✕</button>
   </div>
+  <div class="soma-room-note">ここは大福とあなたの、二人だけの部屋だよ。他の人には見えません。</div>
   <div id="somaRoomLog" class="soma-room-log"></div>
   <div id="somaGame" class="soma-game" hidden>
     <canvas id="somaGameCanvas" width="640" height="360"></canvas>

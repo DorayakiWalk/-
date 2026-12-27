@@ -5581,6 +5581,26 @@
       }
     });
 
+    /* ---------- 丸窓の二人部屋：DORA-PASS連携（2026-12-27） ----------
+       声の灯台と同じ Google ログイン（= DORA-PASS）がそのまま部屋の本人確認になる。
+       ログインボタンは灯台側の処理へ委譲し、状態は doraauth イベントで本体へ渡す。 */
+    const doraLoginBtn = document.getElementById('somaDoraLogin');
+    const doraLogoutBtn = document.getElementById('somaDoraLogout');
+    const doraNameEl = document.getElementById('somaDoraName');
+    function syncDoraRoomUI() {
+      const u = state.user;
+      if (doraLoginBtn) doraLoginBtn.hidden = !!u;
+      if (doraLogoutBtn) doraLogoutBtn.hidden = !u;
+      if (doraNameEl) doraNameEl.textContent = u ? ('連携中：' + (u.displayName || 'DORA-PASSメンバー') + ' ') : '';
+    }
+    if (doraLoginBtn) doraLoginBtn.addEventListener('click', () => { loginBtn.click(); });
+    if (doraLogoutBtn) doraLogoutBtn.addEventListener('click', () => { logoutBtn.click(); });
+    setInterval(async () => {
+      if (state.auth && state.auth.currentUser) {
+        try { window.__doraIdToken = await state.auth.currentUser.getIdToken(); } catch (_e) {}
+      }
+    }, 50 * 60 * 1000);
+
     /* ---------- 投稿処理（厳密に5フィールドのみ送信） ---------- */
     voiceForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -5681,6 +5701,18 @@
         onAuthStateChanged(state.auth, (user) => {
           state.user = user || null;
           syncAuthUI();
+          // DORA-PASS連携：丸窓の二人部屋へログイン状態とIDトークンを渡す
+          (async () => {
+            if (user) {
+              try { window.__doraIdToken = await user.getIdToken(); } catch (_e) { window.__doraIdToken = null; }
+              window.__doraUser = { uid: user.uid, name: user.displayName || '' };
+            } else {
+              window.__doraIdToken = null;
+              window.__doraUser = null;
+            }
+            window.dispatchEvent(new CustomEvent('doraauth', { detail: window.__doraUser }));
+            syncDoraRoomUI();
+          })();
         });
 
         syncAuthUI();
@@ -5943,6 +5975,22 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       localStorage.setItem("somaVisitorId",VisitorId);
     }
   }catch(e){ VisitorId="v"+Date.now().toString(36)+Math.random().toString(36).slice(2,12); }
+  /* DORA-PASS連携（2026-12-27）：ログインすると二人部屋が本人の部屋（u_<uid>）に切り替わる。
+     認証まわりは末尾の module スクリプトが担当し、ここへは doraauth イベントで届く。 */
+  var MemberThread=null, MemberName="";
+  function myRoomId(){ return MemberThread||VisitorId; }
+  function authFetchHeaders(){
+    var h={};
+    if(MemberThread&&window.__doraIdToken) h["Authorization"]="Bearer "+window.__doraIdToken;
+    return h;
+  }
+  window.addEventListener("doraauth",function(e){
+    var u=e.detail;
+    if(u&&u.uid){ MemberThread="u_"+u.uid; MemberName=u.name||""; }
+    else{ MemberThread=null; MemberName=""; }
+    if(typeof window.__doraRoomRefresh==="function") window.__doraRoomRefresh();
+    fetchState();
+  });
   function recentSayBody(){
     if(Presence.lastSayBody && (Date.now()-Presence.lastSayAt)<30*60*1000) return Presence.lastSayBody;
     return "";
@@ -6069,7 +6117,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
   /* 状態の取り直し：タブに戻ってきた時など、切れた間の出来事を inbox から復元する */
   function fetchState(){
     /* 吹き出しに出す言葉は「自分の部屋宛て＋星全体宛て」だけ。他の部屋の返事は覗かない */
-    fetch(BASE+"/inbox?limit=20&thread="+encodeURIComponent(VisitorId)).then(function(r){return r.json();}).then(function(rows){
+    fetch(BASE+"/inbox?limit=20&thread="+encodeURIComponent(myRoomId()),{headers:authFetchHeaders()}).then(function(r){return r.json();}).then(function(rows){
       if(!Array.isArray(rows)) return;
       for(var i=0;i<rows.length;i++){
         if(rows[i].kind==="say"){
@@ -6116,7 +6164,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       if(d.type==="away"){ Presence.awayUntil=d.awayUntil||0; Presence.awayReason=d.awayReason||""; presenceApply(); }
       if(d.type==="say"){
         /* 他の部屋宛ての返事は、在席の気配だけ受け取る。本文は吹き出しに出さない */
-        if(d.thread && d.thread!==VisitorId){
+        if(d.thread && d.thread!==myRoomId()){
           Presence.lastSayAt=Date.now(); presenceApply();
           return;
         }
@@ -6242,11 +6290,13 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     /* 部屋の切り替え（2026-12-27）：基本は二人だけの部屋。広間はみんなでワイワイ用（言葉は全員に見える） */
     var RoomMode="private";
     var roomNoteText=document.getElementById("somaRoomNoteText"), roomModeBtn=document.getElementById("somaRoomMode");
-    function roomThread(){ return RoomMode==="private"?VisitorId:null; }
+    function roomThread(){ return RoomMode==="private"?myRoomId():null; }
     function roomSayClock(){ return RoomMode==="private"?Presence.lastMySayAt:Presence.lastSayAt; }
     function roomModeSync(){
       if(RoomMode==="private"){
-        roomNoteText.textContent="ここは大福とあなたの、二人だけの部屋だよ。他の人には見えません。";
+        roomNoteText.textContent=MemberThread
+          ? ((MemberName?MemberName+"さん":"あなた")+"と大福の、二人だけの部屋だよ。DORA-PASSと連携中です。")
+          : "ここは大福とあなたの、二人だけの部屋だよ。他の人には見えません。";
         roomModeBtn.textContent="みんなの広間へ";
       }else{
         roomNoteText.textContent="みんなの広間だよ。ここでの言葉は、来た人みんなに見えます。";
@@ -6257,9 +6307,14 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       RoomMode=(RoomMode==="private")?"hall":"private";
       roomModeSync(); roomRender(); roomLastSay=roomSayClock();
     });
+    /* DORA-PASSのログイン状態が変わったら、部屋の表示を今の部屋IDで組み直す */
+    window.__doraRoomRefresh=function(){
+      roomModeSync();
+      if(roomOpen){ roomRender(); roomLastSay=roomSayClock(); }
+    };
     function roomRender(){
       var th=roomThread();
-      fetch(BASE+"/inbox?limit=60"+(th?("&thread="+encodeURIComponent(th)):"")).then(function(r){return r.json();}).then(function(rows){
+      fetch(BASE+"/inbox?limit=60"+(th?("&thread="+encodeURIComponent(th)):""),{headers:authFetchHeaders()}).then(function(r){return r.json();}).then(function(rows){
         if(!Array.isArray(rows)) return;
         var lines=rows.filter(function(x){
           if(!(x.kind==="say"||x.kind==="message")) return false;
@@ -6494,7 +6549,9 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       if(!v) return;
       roomInput.value="";
       var th=roomThread();
-      fetch(BASE+"/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(th?{body:v,thread:th}:{body:v})})
+      var hd={"Content-Type":"application/json"};
+      if(th&&MemberThread) Object.assign(hd,authFetchHeaders());
+      fetch(BASE+"/message",{method:"POST",headers:hd,body:JSON.stringify(th?{body:v,thread:th}:{body:v})})
         .then(function(){ setTimeout(roomRender,350); }).catch(function(){});
     }
     document.getElementById("somaRoomSend").addEventListener("click",roomSend);
@@ -6646,7 +6703,8 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     <button type="button" id="somaOthelloToggle" class="soma-room-gamebtn">● オセロ（テスト）</button>
     <button type="button" id="somaRoomClose" class="soma-room-close" aria-label="閉じる">✕</button>
   </div>
-  <div class="soma-room-note"><span id="somaRoomNoteText">ここは大福とあなたの、二人だけの部屋だよ。他の人には見えません。</span> <button type="button" id="somaRoomMode" class="soma-room-modebtn">みんなの広間へ</button></div>
+  <div class="soma-room-note"><span id="somaRoomNoteText">ここは大福とあなたの、二人だけの部屋だよ。他の人には見えません。</span> <button type="button" id="somaRoomMode" class="soma-room-modebtn">みんなの広間へ</button><br>
+  <button type="button" id="somaDoraLogin" class="soma-room-modebtn">DORA-PASSでログイン</button><span id="somaDoraName"></span><button type="button" id="somaDoraLogout" class="soma-room-modebtn" hidden>ログアウト</button></div>
   <div id="somaRoomLog" class="soma-room-log"></div>
   <div id="somaGame" class="soma-game" hidden>
     <canvas id="somaGameCanvas" width="640" height="360"></canvas>

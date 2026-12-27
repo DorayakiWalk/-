@@ -6340,6 +6340,107 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       tone(1568,0,0.16,0.06); tone(2093,0.14,0.2,0.05);
       setTimeout(function(){ gBanner.hidden=true; },4200);
     }
+    /* オセロ：大福（白・簡易AI）と対局。テスト版はこの場で完結、非同期対局は次段 */
+    var oArea=document.getElementById("somaOthello"), oCnv=document.getElementById("somaOthelloCanvas"),
+        oInfo=document.getElementById("somaOthelloInfo"), oCtx=oCnv.getContext("2d"),
+        oBd=null, oTurn=1, oOver=true, oBusy=false;
+    var ODIRS=[[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]];
+    document.getElementById("somaOthelloToggle").addEventListener("click",function(){
+      oArea.hidden=!oArea.hidden; if(!oArea.hidden && !oBd) oStart();
+    });
+    document.getElementById("somaOthelloClose").addEventListener("click",function(){ oArea.hidden=true; });
+    document.getElementById("somaOthelloStart").addEventListener("click",oStart);
+    function oFlips(bd,x,y,col){
+      if(bd[y*8+x]!==0) return null;
+      var opp=3-col, out=[];
+      for(var d=0;d<8;d++){
+        var dx=ODIRS[d][0], dy=ODIRS[d][1], cx=x+dx, cy=y+dy, line=[];
+        while(cx>=0&&cx<8&&cy>=0&&cy<8&&bd[cy*8+cx]===opp){ line.push(cy*8+cx); cx+=dx; cy+=dy; }
+        if(line.length&&cx>=0&&cx<8&&cy>=0&&cy<8&&bd[cy*8+cx]===col) out=out.concat(line);
+      }
+      return out.length?out:null;
+    }
+    function oMoves(bd,col){
+      var ms=[];
+      for(var y=0;y<8;y++) for(var x=0;x<8;x++){ var f=oFlips(bd,x,y,col); if(f) ms.push({x:x,y:y,f:f}); }
+      return ms;
+    }
+    function oCount(bd){ var b=0,w=0; for(var i=0;i<64;i++){ if(bd[i]===1)b++; else if(bd[i]===2)w++; } return [b,w]; }
+    function oDraw(hints){
+      var c=oCtx, S=44;
+      c.clearRect(0,0,352,352);
+      c.fillStyle="#123a5c"; c.fillRect(0,0,352,352);
+      c.strokeStyle="rgba(255,217,94,0.35)"; c.lineWidth=1;
+      for(var i=0;i<=8;i++){ c.beginPath(); c.moveTo(i*S,0); c.lineTo(i*S,352); c.stroke(); c.beginPath(); c.moveTo(0,i*S); c.lineTo(352,i*S); c.stroke(); }
+      if(hints) hints.forEach(function(m){
+        c.fillStyle="rgba(255,217,94,0.4)";
+        c.beginPath(); c.arc(m.x*S+S/2,m.y*S+S/2,5,0,6.29); c.fill();
+      });
+      if(!oBd) return;
+      for(var y=0;y<8;y++) for(var x=0;x<8;x++){
+        var v=oBd[y*8+x]; if(!v) continue;
+        c.save();
+        c.shadowColor=v===1?"rgba(0,0,0,0.6)":"rgba(255,255,255,0.7)"; c.shadowBlur=6;
+        c.fillStyle=v===1?"#1b1b22":"#fdf6ec";
+        c.beginPath(); c.arc(x*S+S/2,y*S+S/2,18,0,6.29); c.fill();
+        c.restore();
+        if(v===2){ c.fillStyle="#f2a7bb"; c.beginPath(); c.arc(x*S+S/2,y*S+S/2+6,6,0,6.29); c.fill(); }
+      }
+    }
+    function oStart(){
+      oBd=new Array(64).fill(0);
+      oBd[27]=2; oBd[28]=1; oBd[35]=1; oBd[36]=2;
+      oTurn=1; oOver=false; oBusy=false;
+      oInfo.textContent="あなたが黒、大福が白。金の点が打てる場所だよ。";
+      oDraw(oMoves(oBd,1));
+    }
+    function oEnd(){
+      oOver=true;
+      var n=oCount(oBd);
+      oInfo.textContent="対局おわり。黒 "+n[0]+" ： 白 "+n[1]+"。"+(n[0]>n[1]?"あなたの勝ち！　大福、くやしい〜":n[0]<n[1]?"大福の勝ち。ふふん♪":"引き分け。いい勝負だったね。");
+      oDraw(null);
+    }
+    function oAi(){
+      if(oOver) return;
+      var ms=oMoves(oBd,2);
+      if(!ms.length){
+        if(!oMoves(oBd,1).length){ oEnd(); return; }
+        oInfo.textContent="大福は打てないからパス。あなたの番だよ。";
+        oTurn=1; oBusy=false; oDraw(oMoves(oBd,1)); return;
+      }
+      var best=null, bs=-1e9;
+      ms.forEach(function(m){
+        var s=m.f.length*2;
+        if((m.x===0||m.x===7)&&(m.y===0||m.y===7)) s+=40;
+        else if(m.x===0||m.x===7||m.y===0||m.y===7) s+=4;
+        if(((m.x===1||m.x===6)&&(m.y<=1||m.y>=6))||((m.y===1||m.y===6)&&(m.x<=1||m.x>=6))) s-=12;
+        s+=Math.random()*1.5;
+        if(s>bs){ bs=s; best=m; }
+      });
+      oBd[best.y*8+best.x]=2;
+      best.f.forEach(function(i){ oBd[i]=2; });
+      var n=oCount(oBd);
+      var pm=oMoves(oBd,1);
+      if(!pm.length){
+        if(!oMoves(oBd,2).length){ oEnd(); return; }
+        oInfo.textContent="黒 "+n[0]+" ： 白 "+n[1]+"。あなたはパス。大福が続けて打つね。";
+        oDraw(null); oBusy=true; setTimeout(oAi,700); return;
+      }
+      oInfo.textContent="黒 "+n[0]+" ： 白 "+n[1]+"。あなたの番だよ。";
+      oTurn=1; oBusy=false; oDraw(pm);
+    }
+    oCnv.addEventListener("pointerdown",function(e){
+      if(!oBd||oOver||oBusy||oTurn!==1) return;
+      var r=oCnv.getBoundingClientRect();
+      var x=Math.floor((e.clientX-r.left)*352/r.width/44), y=Math.floor((e.clientY-r.top)*352/r.height/44);
+      if(x<0||x>7||y<0||y>7) return;
+      var f=oFlips(oBd,x,y,1); if(!f) return;
+      oBd[y*8+x]=1; f.forEach(function(i){ oBd[i]=1; });
+      tone(880,0,0.07,0.05);
+      oTurn=2; oBusy=true; oDraw(null);
+      setTimeout(oAi,480);
+    });
+    oDraw(null);
     function roomSend(){
       var v=(roomInput.value||"").trim();
       if(!v) return;
@@ -6493,6 +6594,7 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
     <span class="soma-room-title">雪見大福</span>
     <span id="somaRoomState" class="soma-room-state"></span>
     <button type="button" id="somaGameToggle" class="soma-room-gamebtn">⭐ 星拾い</button>
+    <button type="button" id="somaOthelloToggle" class="soma-room-gamebtn">● オセロ</button>
     <button type="button" id="somaRoomClose" class="soma-room-close" aria-label="閉じる">✕</button>
   </div>
   <div id="somaRoomLog" class="soma-room-log"></div>
@@ -6503,6 +6605,14 @@ if(cover)cover.addEventListener('click',function(){tapped=true;burst=1;ripples.f
       <span id="somaGameInfo">落ちてくる星をタップで拾ってね（30秒）</span>
       <button type="button" id="somaGameStart">はじめる</button>
       <button type="button" id="somaGameClose">とじる</button>
+    </div>
+  </div>
+  <div id="somaOthello" class="soma-game" hidden>
+    <canvas id="somaOthelloCanvas" width="352" height="352"></canvas>
+    <div class="soma-game-bar">
+      <span id="somaOthelloInfo">あなたが黒、大福が白だよ。「対局開始」で始まるよ。</span>
+      <button type="button" id="somaOthelloStart">対局開始</button>
+      <button type="button" id="somaOthelloClose">とじる</button>
     </div>
   </div>
   <div class="soma-room-inputrow">

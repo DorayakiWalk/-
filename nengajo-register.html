@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>年賀状カード登録（ホスト専用）</title>
+<style>
+  body { margin:0; background:#0d1330; color:#f2ead8; font-family:sans-serif; padding:20px 16px 40px; }
+  .wrap { max-width:420px; margin:0 auto; }
+  h1 { font-size:1.05rem; margin:0 0 6px; }
+  p { font-size:0.85rem; line-height:1.6; color:#cfd6f2; }
+  .card { background:#18224e; border:1px solid rgba(255,217,125,.45); border-radius:12px; padding:14px; margin:14px 0; }
+  .card img { display:block; width:min(70vw,260px); margin:0 auto 10px; border-radius:8px; }
+  .spec { font-size:0.82rem; line-height:1.7; color:#ffe9b8; text-align:center; }
+  button { display:block; width:100%; padding:13px; border:0; border-radius:10px; font-size:0.95rem; font-weight:700; cursor:pointer; }
+  #btnLogin { background:#3b5bdb; color:#fff; }
+  #btnRegister { background:linear-gradient(180deg,#ffe1a0,#ffc96b); color:#4a3200; }
+  button[disabled] { opacity:.45; cursor:default; }
+  #status { margin-top:12px; font-size:0.85rem; line-height:1.6; color:#ffe9b8; white-space:pre-wrap; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎍 年賀状カード登録（ホスト専用）</h1>
+  <p>「雪見大福の年賀状 2027」を、あなたの大金庫にカードとして登録するためのページです。登録できたら、大金庫（CollectionBox）の配布機能からギフトリンクを作ってください。</p>
+
+  <div class="card">
+    <img src="https://dorayakiwalk.github.io/-/nengajo-2027.jpg" alt="2027年賀状カード">
+    <div class="spec">
+      名前：雪見大福の年賀状 2027<br>
+      レアリティ：SSR ／ ジョブ：年賀状<br>
+      HP 2027 ・ ATK 2027 ・ DEF 2027 ・ SPD 2027
+    </div>
+  </div>
+
+  <button id="btnLogin" type="button">Googleでログイン</button>
+  <button id="btnRegister" type="button" class="hidden" disabled>このカードを金庫に登録する</button>
+  <div id="status"></div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, setDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+const firebaseConfig = {
+            apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac",
+            authDomain: "voice-chat-streamer.firebaseapp.com",
+            projectId: "voice-chat-streamer",
+            storageBucket: "voice-chat-streamer.firebasestorage.app",
+            messagingSenderId: "403894004803",
+            appId: "1:403894004803:web:c75b2d63b57f5f4ab978f6"
+        };
+
+const HOST_UID = "LepUOo2wypYKkiLExrgxjvrqyEV2";
+const APP_ID = "streamer-card-game";
+const CARD = {
+  origImage: "https://dorayakiwalk.github.io/-/nengajo-2027.jpg",
+  stats: { name: "雪見大福の年賀状 2027", rarity: "SSR", jobClass: "年賀状", hp: 2027, atk: 2027, def: 2027, spd: 2027 }
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const statusEl = document.getElementById("status");
+const btnLogin = document.getElementById("btnLogin");
+const btnRegister = document.getElementById("btnRegister");
+function say(t){ statusEl.textContent = t; }
+
+getRedirectResult(auth).catch(()=>{});
+btnLogin.addEventListener("click", async () => {
+  const provider = new GoogleAuthProvider();
+  try { await signInWithPopup(auth, provider); }
+  catch(e) { try { await signInWithRedirect(auth, provider); } catch(_){ say("ログインに失敗しました。もう一度お試しください。"); } }
+});
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) { btnLogin.classList.remove("hidden"); btnRegister.classList.add("hidden"); return; }
+  if (user.uid !== HOST_UID) {
+    btnLogin.classList.add("hidden"); btnRegister.classList.add("hidden");
+    say("このページはホスト専用です。（ログイン中： " + (user.displayName || user.email || "") + "）");
+    return;
+  }
+  btnLogin.classList.add("hidden");
+  btnRegister.classList.remove("hidden");
+  say("ログイン中：" + (user.displayName || "") + " さん。登録できます。");
+  // 既に同じカードが金庫にあれば知らせる（二重登録防止）
+  try {
+    const q = query(collection(db, "artifacts", APP_ID, "public", "data", "accounts", user.uid, "cards"), where("stats.name", "==", CARD.stats.name));
+    const snap = await getDocs(q);
+    let dupe = false;
+    snap.forEach(d => { if (d.data().stats && d.data().stats.hp === CARD.stats.hp) dupe = true; });
+    if (dupe) { btnRegister.disabled = true; btnRegister.textContent = "登録済みです"; say("このカードは既に金庫に登録済みです。大金庫の配布機能へ進んでください。"); return; }
+  } catch(e) { /* 確認できなくても登録は試せる */ }
+  btnRegister.disabled = false;
+});
+
+btnRegister.addEventListener("click", async () => {
+  const user = auth.currentUser;
+  if (!user || user.uid !== HOST_UID) return;
+  btnRegister.disabled = true;
+  say("登録しています…");
+  try {
+    const id = Date.now() + Math.floor(Math.random()*1000);
+    const newCard = { origImage: CARD.origImage, stats: CARD.stats, id: id };
+    await setDoc(doc(db, "artifacts", APP_ID, "public", "data", "accounts", user.uid, "cards", String(id)), newCard);
+    btnRegister.textContent = "登録済みです";
+    say("✅ 金庫に登録しました。\n次は大金庫（CollectionBox）を開いて、このカードの配布リンクを作ってください。リンクができたら大福に教えてね。");
+  } catch(e) {
+    btnRegister.disabled = false;
+    say("登録に失敗しました：" + (e && e.message ? e.message : e));
+  }
+});
+</script>
+</body>
+</html>

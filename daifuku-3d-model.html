@@ -1,0 +1,3333 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3Dメッシュ再現＆資料オーバーレイ微調整スタジオ</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 方眼紙グリッド背景（資料シート風） */
+    .blueprint-grid-light {
+      background-color: #eef3f8;
+      background-image:
+        linear-gradient(to right, rgba(100, 130, 165, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(100, 130, 165, 0.14) 1px, transparent 1px),
+        linear-gradient(to right, rgba(100, 130, 165, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(100, 130, 165, 0.06) 1px, transparent 1px);
+      background-size: 80px 80px, 80px 80px, 16px 16px, 16px 16px;
+    }
+    .blueprint-grid-dark {
+      background-color: #161b24;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.12) 1px, transparent 1px),
+        linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+      background-size: 80px 80px, 80px 80px, 16px 16px, 16px 16px;
+    }
+
+    /* カスタムレンジスライダー（誤操作防止対応） */
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      outline: none;
+      cursor: default;
+      touch-action: pan-y;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #2563eb;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 5px rgba(15, 23, 42, 0.38);
+      cursor: grab;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #1d4ed8;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb:active {
+      cursor: grabbing;
+    }
+
+    /* スクロールバー美化（操作部と明確に分離・掴みやすい幅を確保） */
+    .thin-scroll {
+      scrollbar-gutter: stable;
+    }
+    .thin-scroll::-webkit-scrollbar {
+      width: 11px;
+      height: 11px;
+    }
+    .thin-scroll::-webkit-scrollbar-track {
+      background: rgba(226, 232, 240, 0.65);
+      border-left: 1px solid rgba(203, 213, 225, 0.85);
+    }
+    .thin-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.55);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(71, 85, 105, 0.82);
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+
+    /* ドラッグ＆ドロップ強調 */
+    .drop-active {
+      outline: 3px dashed #2563eb;
+      outline-offset: -8px;
+      background-color: rgba(37, 99, 235, 0.08) !important;
+    }
+
+    /* キャンバス全面フィット */
+    #viewport-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* 資料オーバーレイ画像 */
+    #ref-image-layer {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    #ref-image-el {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      max-width: none;
+      transform-origin: center center;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 flex flex-col h-screen w-screen overflow-hidden">
+
+  <!-- ==================== トップツールバー ==================== -->
+  <header class="h-14 bg-white/95 backdrop-blur border-b border-slate-200 px-3 flex items-center justify-between gap-2 z-30 shrink-0 shadow-sm">
+    <!-- 左：タイトル＆モバイルパネル開閉 -->
+    <div class="flex items-center gap-2 min-w-0">
+      <button id="btn-toggle-left" title="資料オーバーレイパネル" class="p-2 rounded-lg border border-slate-200 hover:bg-slate-100 active:bg-slate-200 text-slate-700 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+      </button>
+      <div class="leading-tight truncate">
+        <h1 class="text-xs sm:text-sm font-bold text-slate-900 tracking-tight truncate">3Dメッシュ再現＆資料調整スタジオ</h1>
+        <p class="text-[10px] text-slate-500 hidden sm:block">All-Quad Topology / 3面図オーバーレイ検証対応</p>
+      </div>
+    </div>
+
+    <!-- 中央：カメラ＆ビュー切替 -->
+    <div class="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto max-w-full">
+      <button data-view="SHEET" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap">3面図同期</button>
+      <button data-view="FRONT" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap">正面</button>
+      <button data-view="SIDE" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap">側面</button>
+      <button data-view="BACK" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap">背面</button>
+      <button data-view="PERSP" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap">3D自由</button>
+    </div>
+
+    <!-- 右：エクスポート＆右パネル開閉 -->
+    <div class="flex items-center gap-1.5">
+      <button id="btn-export-obj" title="オールクワッドOBJ書き出し" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold shadow-sm transition flex items-center gap-1">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+        <span class="hidden md:inline">OBJ出力</span>
+      </button>
+      <button id="btn-export-gltf" title="GLTF 2.0 3Dデータ書き出し" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shadow-sm transition hidden sm:flex items-center gap-1">
+        <span>GLTF</span>
+      </button>
+      <button id="btn-toggle-right" title="形状微調整パネル" class="p-2 rounded-lg border border-slate-200 hover:bg-slate-100 active:bg-slate-200 text-slate-700 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== メインワークスペース ==================== -->
+  <div class="flex-1 flex relative overflow-hidden">
+
+    <!-- 左サイドバー：資料オーバーレイ＆ガイド設定 -->
+    <aside id="left-panel" class="w-72 sm:w-80 bg-white/95 backdrop-blur border-r border-slate-200 flex flex-col z-20 shrink-0 absolute sm:relative inset-y-0 left-0 shadow-xl sm:shadow-none transition-transform duration-200">
+      <div class="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+          <h2 class="text-xs font-bold text-slate-800">資料オーバーレイ（重ね合わせ）</h2>
+        </div>
+        <button id="btn-close-left" class="sm:hidden p-1 text-slate-400 hover:text-slate-700 rounded">✕</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto thin-scroll py-3.5 pl-3.5 pr-7 space-y-4">
+        <!-- 資料画像アップロード（label紐付けで確実にダイアログ起動＆クリップボード貼付対応） -->
+        <input id="ref-file-input" type="file" accept="image/*" class="hidden" />
+        <label id="ref-dropzone" for="ref-file-input" class="block border-2 border-dashed border-slate-300 rounded-xl p-3 text-center hover:border-blue-400 hover:bg-blue-50/40 transition cursor-pointer">
+          <div class="flex flex-col items-center gap-1">
+            <svg class="w-6 h-6 text-blue-500" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+            <p class="text-xs font-semibold text-slate-700">資料画像を読み込み / D&amp;D / 貼付</p>
+            <p id="ref-file-status" class="text-[11px] text-slate-500">クリック・D&amp;D・Ctrl+Vで資料を重ねられます</p>
+          </div>
+        </label>
+
+        <!-- 資料表示＆配置モード -->
+        <div class="space-y-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-700">資料オーバーレイ表示</span>
+            <label class="inline-flex items-center cursor-pointer">
+              <input id="chk-ref-visible" type="checkbox" checked class="sr-only peer" />
+              <div class="w-9 h-5 bg-slate-300 peer-checked:bg-blue-600 rounded-full relative transition after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:w-4 after:h-4 after:rounded-full after:transition peer-checked:after:translate-x-4"></div>
+            </label>
+          </div>
+
+          <!-- ブレンド＆前後位置 -->
+          <div>
+            <label class="block text-[11px] font-medium text-slate-600 mb-1">重ね方（白背景の資料は「乗算」推奨）</label>
+            <select id="sel-ref-mode" class="w-full text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="front-multiply">前面・乗算（資料の線だけ透過重ね）</option>
+              <option value="front-normal">前面・通常（半透明オーバーレイ）</option>
+              <option value="back-normal">背面トレース（3Dモデルを透かす）</option>
+            </select>
+          </div>
+
+          <!-- 直接ドラッグ配置モード -->
+          <button id="btn-ref-drag-mode" class="w-full py-2 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 transition">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
+            <span id="lbl-ref-drag-mode">資料の直接ドラッグ移動：OFF</span>
+          </button>
+          <p class="text-[10px] text-slate-500 leading-relaxed">
+            ※ONにすると画面ドラッグで資料位置、ホイールで資料サイズを直感調整できます（ビューごとに個別記憶）。
+          </p>
+        </div>
+
+        <!-- 現在のビュー用 資料アライメント微調整 -->
+        <div class="space-y-3 bg-white p-3 rounded-xl border border-slate-200">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-800">資料位置合わせ <span id="lbl-active-view-tag" class="ml-1 px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 text-[10px]">3面図同期</span></span>
+            <button id="btn-reset-ref-align" class="text-[11px] text-blue-600 hover:underline font-medium">初期位置</button>
+          </div>
+
+          <div class="space-y-2">
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">資料の不透明度</span><span id="val-ref-opacity" class="font-mono text-slate-700">65%</span></div>
+              <input id="rng-ref-opacity" type="range" min="0" max="100" step="1" value="65" class="studio-slider" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">資料スケール</span><span id="val-ref-scale" class="font-mono text-slate-700">100%</span></div>
+              <input id="rng-ref-scale" type="range" min="20" max="350" step="1" value="100" class="studio-slider" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">資料 Xオフセット</span><span id="val-ref-x" class="font-mono text-slate-700">0px</span></div>
+              <input id="rng-ref-x" type="range" min="-800" max="800" step="1" value="0" class="studio-slider" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">資料 Yオフセット</span><span id="val-ref-y" class="font-mono text-slate-700">0px</span></div>
+              <input id="rng-ref-y" type="range" min="-600" max="600" step="1" value="0" class="studio-slider" />
+            </div>
+          </div>
+
+          <!-- 正投影ビュー用：3Dモデル位置合わせ（資料に合わせる） -->
+          <div id="sheet-sync-controls" class="pt-2.5 mt-2.5 border-t border-slate-200 space-y-2">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-bold text-slate-700">3Dモデル位置合わせ</p>
+              <button id="btn-reset-ortho-align" class="text-[11px] text-blue-600 hover:underline font-medium">初期位置</button>
+            </div>
+            <p class="text-[10px] text-slate-500 leading-snug">※通常時はキャンバスをドラッグして3Dモデルを直接移動、ホイールで拡大縮小できます。</p>
+            <div id="sheet-gap-wrap">
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">正面/側面/背面 間隔</span><span id="val-sheet-gap" class="font-mono text-slate-700">1.00</span></div>
+              <input id="rng-sheet-gap" type="range" min="0.55" max="1.60" step="0.01" value="1.00" class="studio-slider" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">3Dモデル全体ズーム</span><span id="val-ortho-zoom" class="font-mono text-slate-700">1.00x</span></div>
+              <input id="rng-ortho-zoom" type="range" min="0.45" max="2.40" step="0.01" value="1.00" class="studio-slider" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">3Dモデル左右位置 (X)</span><span id="val-ortho-x" class="font-mono text-slate-700">0.00</span></div>
+              <input id="rng-ortho-x" type="range" min="-2.00" max="2.00" step="0.01" value="0.00" class="studio-slider" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">3Dモデル上下位置 (Y)</span><span id="val-ortho-y" class="font-mono text-slate-700">0.00</span></div>
+              <input id="rng-ortho-y" type="range" min="-1.50" max="1.50" step="0.01" value="0.00" class="studio-slider" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 計測ガイド＆プロジェクト保存 -->
+        <div class="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+          <p class="text-xs font-bold text-slate-700">ガイドライン＆設定ファイル</p>
+          <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+            <span>0%〜100% 比率ガイド線</span>
+            <input id="chk-height-guides" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
+          </label>
+          <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+            <span>方眼紙背景グリッド</span>
+            <input id="chk-bg-grid" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
+          </label>
+          <div class="grid grid-cols-2 gap-1.5 pt-2">
+            <button id="btn-save-json" class="py-1.5 px-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition">設定JSON保存</button>
+            <button id="btn-load-json" class="py-1.5 px-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition">設定JSON読込</button>
+            <input id="json-file-input" type="file" accept=".json" class="hidden" />
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中央：3Dビューポート＆オーバーレイキャンバス -->
+    <main id="viewport-container" class="flex-1 relative overflow-hidden blueprint-grid-light flex items-center justify-center">
+      <!-- 資料レイヤー（JSでz-indexとmix-blendを切替） -->
+      <div id="ref-image-layer" class="z-10">
+        <img id="ref-image-el" alt="" class="hidden" />
+      </div>
+
+      <!-- Three.js メインキャンバス -->
+      <canvas id="viewport-canvas" class="relative z-[5]"></canvas>
+
+      <!-- 0%〜100% 比率ガイド線オーバーレイ（正投影ビュー用） -->
+      <div id="height-guides-overlay" class="absolute inset-0 pointer-events-none z-15"></div>
+
+      <!-- 3面図ラベル（3面図同期モード時表示） -->
+      <div id="sheet-labels" class="absolute top-3 inset-x-0 flex justify-around pointer-events-none z-20 px-6">
+        <span class="px-2.5 py-0.5 rounded-full bg-white/85 backdrop-blur border border-slate-200 text-[11px] font-bold text-slate-700 shadow-sm">正面図 (FRONT)</span>
+        <span class="px-2.5 py-0.5 rounded-full bg-white/85 backdrop-blur border border-slate-200 text-[11px] font-bold text-slate-700 shadow-sm">側面図 (SIDE)</span>
+        <span class="px-2.5 py-0.5 rounded-full bg-white/85 backdrop-blur border border-slate-200 text-[11px] font-bold text-slate-700 shadow-sm">背面図 (BACK)</span>
+      </div>
+
+      <!-- 左下：メッシュ統計HUD -->
+      <div class="absolute bottom-3 left-3 z-20 bg-white/90 backdrop-blur border border-slate-200 rounded-xl px-3 py-2 shadow-sm text-[11px] text-slate-700 pointer-events-none">
+        <div class="flex items-center gap-2 font-bold text-slate-900">
+          <span class="inline-block w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span>100% All-Quad Mesh</span>
+        </div>
+        <div class="grid grid-cols-3 gap-x-3 mt-1 font-mono text-[10px] text-slate-600">
+          <div>Quads: <span id="stat-quads" class="font-bold text-slate-900">0</span></div>
+          <div>Tris: <span id="stat-tris" class="font-bold text-slate-900">0</span></div>
+          <div>Verts: <span id="stat-verts" class="font-bold text-slate-900">0</span></div>
+        </div>
+        <div id="hud-drag-hint" class="mt-1 pt-1 border-t border-slate-200/80 text-[10px] text-blue-700 font-medium">ドラッグ：3Dモデル移動 / ホイール：ズーム</div>
+      </div>
+
+      <!-- 右下：クイック表示切替バー -->
+      <div class="absolute bottom-3 right-3 z-20 flex items-center gap-1 bg-white/90 backdrop-blur border border-slate-200 rounded-xl p-1 shadow-sm">
+        <button id="qbtn-xray" title="X線透過表示（背面資料トレース用）" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition">X線透過</button>
+        <button id="qbtn-wire" title="クワッドワイヤー表示" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-blue-50 text-blue-700 transition">クワッド線</button>
+        <button id="qbtn-loops" title="青色トポロジーループ表示" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-blue-50 text-blue-700 transition">青ループ</button>
+        <button id="qbtn-theme" title="背景明暗切替" class="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition">明/暗</button>
+      </div>
+
+      <!-- 資料ドラッグモード中バナー -->
+      <div id="drag-mode-banner" class="hidden absolute top-12 left-1/2 -translate-x-1/2 z-30 bg-blue-600 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-semibold flex items-center gap-2">
+        <span>資料位置合わせモード中：ドラッグで移動 / ホイールで拡大縮小</span>
+        <button id="btn-exit-drag-mode" class="bg-white/20 hover:bg-white/30 px-2 py-0.5 rounded-full text-[11px]">完了</button>
+      </div>
+    </main>
+
+    <!-- 右サイドバー：形状＆トポロジー微調整パネル -->
+    <aside id="right-panel" class="w-72 sm:w-80 bg-white/95 backdrop-blur border-l border-slate-200 flex flex-col z-20 shrink-0 absolute sm:relative inset-y-0 right-0 shadow-xl sm:shadow-none transition-transform duration-200">
+      <div class="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-indigo-600"></span>
+          <h2 class="text-xs font-bold text-slate-800">3D形状・メッシュ微調整</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-reset-params" class="text-[11px] text-rose-600 hover:underline font-medium">初期形状に戻す</button>
+          <button id="btn-close-right" class="sm:hidden p-1 text-slate-400 hover:text-slate-700 rounded">✕</button>
+        </div>
+      </div>
+
+      <!-- タブメニュー -->
+      <div class="grid grid-cols-4 border-b border-slate-200 bg-slate-50 text-[11px] font-semibold">
+        <button data-tab="body" class="param-tab py-2 border-b-2 border-blue-600 text-blue-700 bg-white">体格</button>
+        <button data-tab="face" class="param-tab py-2 border-b-2 border-transparent text-slate-500 hover:text-slate-800">顔・目</button>
+        <button data-tab="limbs" class="param-tab py-2 border-b-2 border-transparent text-slate-500 hover:text-slate-800">腕・脚</button>
+        <button data-tab="topo" class="param-tab py-2 border-b-2 border-transparent text-slate-500 hover:text-slate-800">メッシュ</button>
+      </div>
+
+      <!-- 誤操作防止ガイドバー -->
+      <div class="px-3 py-1.5 bg-blue-50/70 border-b border-blue-100 text-[10px] text-blue-800 flex items-center justify-between shrink-0">
+        <span>青いツマミのドラッグ または −/＋ で調整（誤操作防止ON）</span>
+      </div>
+
+      <!-- パラメーターコンテナ（スクロールバーとの間に広い余白 pr-7 を確保） -->
+      <div id="params-scroll" class="flex-1 overflow-y-auto thin-scroll py-3.5 pl-3.5 pr-7 space-y-4">
+        <div id="tab-body" class="tab-content space-y-3.5"></div>
+        <div id="tab-face" class="tab-content space-y-3.5 hidden"></div>
+        <div id="tab-limbs" class="tab-content space-y-3.5 hidden"></div>
+        <div id="tab-topo" class="tab-content space-y-3.5 hidden">
+          <!-- トポロジー＆表示専用コントロール -->
+          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2.5">
+            <p class="text-xs font-bold text-slate-800">サブディビジョン＆密度</p>
+            <div>
+              <label class="block text-[11px] text-slate-600 mb-1">メッシュ分割レベル</label>
+              <select id="sel-subd-level" class="w-full text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700">
+                <option value="0">Base（資料トポロジー準拠・編集用）</option>
+                <option value="1">Catmull-Clark SubD x1（高精細スムーズ）</option>
+              </select>
+            </div>
+            <p class="text-[10px] text-slate-500 leading-relaxed">
+              Base状態で資料のマス目と1対1比較し、書き出し時や最終確認でSubD x1の滑らかな曲面を検証できます。
+            </p>
+          </div>
+
+          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2.5">
+            <p class="text-xs font-bold text-slate-800">シェーディング＆線表示</p>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">モデル不透明度（X線度）</span><span id="val-mesh-opacity" class="font-mono text-slate-700">100%</span></div>
+              <input id="rng-mesh-opacity" type="range" min="10" max="100" step="1" value="100" class="studio-slider" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">クワッドワイヤー濃さ</span><span id="val-wire-opacity" class="font-mono text-slate-700">60%</span></div>
+              <input id="rng-wire-opacity" type="range" min="0" max="100" step="1" value="60" class="studio-slider" />
+            </div>
+            <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer pt-1">
+              <span>青色ループ強調（関節・顔シーム）</span>
+              <input id="chk-blue-loops" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
+            </label>
+            <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+              <span>背面UVシーム中央ライン</span>
+              <input id="chk-center-seam" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
+            </label>
+          </div>
+
+          <div class="bg-blue-50/70 p-3 rounded-xl border border-blue-200 space-y-1.5 text-[11px] text-slate-700">
+            <p class="font-bold text-blue-900">資料準拠トポロジー仕様</p>
+            <ul class="list-disc pl-4 space-y-0.5 text-[10.5px]">
+              <li>完全オールクワッド（四角形ポリゴン100%）</li>
+              <li>X軸完全対称（Symmetry）</li>
+              <li>体より内側へ奥まった窓状顔インセット＋目ソケット</li>
+              <li>肘・手首・膝・足首の3ループ関節補強</li>
+              <li>OBJ出力は純粋QuadのままBlender等で編集可能</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右パネル下部：Gemini基準値補正コピー固定フッター -->
+      <div class="p-3 border-t border-slate-200 bg-slate-50/95 shrink-0 space-y-1.5">
+        <button id="btn-open-gemini-copy" class="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white text-xs font-bold shadow-sm transition flex items-center justify-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
+          <span>Gemini基準値補正用に数値をコピー</span>
+        </button>
+        <p class="text-[10px] text-slate-500 text-center">微調整した値をそのままチャットへ貼り付けて反映依頼できます</p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Gemini基準値補正用コピペモーダル -->
+  <div id="gemini-copy-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg flex flex-col max-h-[85vh] overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">Gemini 基準値補正プロンプト</h3>
+          <p id="gemini-diff-summary" class="text-[11px] text-slate-500">変更された項目を自動抽出しています</p>
+        </div>
+        <button id="btn-close-gemini-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">✕</button>
+      </div>
+      <div class="p-4 flex-1 overflow-y-auto space-y-3">
+        <div class="flex items-center gap-2 text-xs">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer bg-slate-100 px-2.5 py-1.5 rounded-lg font-medium text-slate-700">
+            <input id="chk-gemini-include-all" type="checkbox" checked class="accent-indigo-600 rounded" />
+            <span>全パラメーターJSONも併記する（推奨）</span>
+          </label>
+        </div>
+        <textarea id="gemini-copy-textarea" readonly class="w-full h-64 p-3 rounded-xl border border-slate-300 bg-slate-50 font-mono text-[11px] leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 select-all" style="user-select: text; -webkit-user-select: text;"></textarea>
+      </div>
+      <div class="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+        <button id="btn-close-gemini-modal-2" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition">閉じる</button>
+        <button id="btn-exec-gemini-copy" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition">クリップボードにコピー</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知コンテナ -->
+  <div id="toast-container" class="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==================== メインJavaScript ==================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      /* =========================================================================
+       * 1. デフォルト形状パラメーター（資料重ね合わせ微調整済みの基準値）
+       *    モデル高さ：Y = 0.0 (0% 地面) 〜 Y = 2.0 (100% 頭頂)
+       * ========================================================================= */
+      const DEFAULT_PARAMS = {
+        // --- 体格・プロポーション ---
+        headWidth: 0.5,         // 頭部横幅
+        headDepth: 0.46,         // 頭部前後厚
+        headRoundness: 1.4,      // 頭頂部の丸み
+        torsoWidth: 0.54,       // 胴体最大横幅
+        torsoDepth: 0.51,       // 胴体最大前後厚
+        bellyBulge: 0.03,       // お腹の前方ふくらみ
+        backCurve: 0.035,        // 背面の丸みカーブ
+        waistTaper: 1.005,       // 胴体上部のすぼまり具合
+        pelvisHeight: 0.09,     // 股間最下端の高さ比率(0..1)
+
+        // --- 高さ帯別 微調整プロファイル（資料合わせ用）---
+        prof90Width: 0.965,      // 90%（おでこ）幅倍率
+        prof75Width: 1.0,      // 75%（目ライン）幅倍率
+        prof50Width: 0.965,       // 50%（胸・肩）幅倍率
+        prof25Width: 1.02,        // 25%（下腹・腰）幅倍率
+        prof50Depth: 0.95,      // 50%（胸）厚み倍率
+        prof25Depth: 1.0,        // 25%（腰・お尻）厚み倍率
+
+        // --- 顔・インセット・目・口 ---
+        faceCenterY: 0.773,      // 顔中心高さ比率
+        faceWidth: 0.375,         // 顔開口部の横幅
+        faceHeight: 0.269,       // 顔開口部の縦幅
+        faceSquareness: 3.8,     // 角丸楕円指数（2=楕円, 3+=角丸四角）
+        faceInsetDepth: 0.031,   // 顔窓の奥まり深さ（体表面から内側へ凹む量）
+        faceDomeBulge: 0.01,     // 顔面の緩やかな丸み（体表面より奥に収まる）
+        eyeY: 0.745,             // 目の高さ比率
+        eyeSpacing: 0.095,       // 目の左右間隔（片側X）
+        eyeSize: 0.034,          // 目の半径
+        eyeAspect: 1.08,         // 目の縦長比
+        mouthY: 0.71,           // 口の高さ比率
+        mouthWidth: 0.042,       // 口の半幅
+        mouthSmile: 0.011,       // 口のU字カーブ量
+
+        // --- 腕（Aポーズ）---
+        shoulderY: 0.548,        // 肩付け根の高さ比率
+        shoulderX: 0.224,          // 肩付け根のX位置
+        shoulderZ: -0.005,       // 肩付け根のZ前後位置
+        armAngleDeg: 23.5,       // Aポーズ開き角度（度）
+        armLength: 0.39,        // 腕の全長（高さ比率換算）
+        armThickness: 0.058,     // 腕の基本半径
+        elbowBendDeg: 5.0,       // 肘の前方曲げ角度（度）
+        wristPinch: 1.05,        // 手首のくびれ比率
+        handScale: 0.87,         // ミトン手のサイズ倍率
+        thumbSize: 0.018,          // 親指の出っ張り量
+
+        // --- 脚・足（接地0%）---
+        legSpacing: 0.125,       // 脚の左右間隔（片側X）
+        legThickness: 0.105,     // 脚の太さ半径
+        legSplayDeg: -2.0,       // 脚の外開き角度（度）
+        anklePinch: 0.93,        // 足首のくびれ比率
+        footLength: 0.224,       // 足の前後長さ
+        footForward: 0.01,      // つま先の前方シフト量
+        footWidth: 0.176,        // 足の横幅
+        footHeight: 0.069        // 足甲の高さ
+      };
+
+      /* =========================================================================
+       * 2. UIパラメーター定義（タブ別・拡張済み可動域）
+       * ========================================================================= */
+      const PARAM_SCHEMA = {
+        body: [
+          {
+            title: '基本シルエット（2頭身バランス）',
+            items: [
+              { key: 'headWidth',     label: '頭部 横幅',          min: 0.36, max: 0.72, step: 0.005 },
+              { key: 'headDepth',     label: '頭部 奥行き',        min: 0.32, max: 0.66, step: 0.005 },
+              { key: 'headRoundness', label: '頭頂部の丸み指数',   min: 0.60, max: 1.80, step: 0.02  },
+              { key: 'torsoWidth',    label: '胴体 最大横幅',      min: 0.42, max: 0.86, step: 0.005 },
+              { key: 'torsoDepth',    label: '胴体 最大奥行き',    min: 0.36, max: 0.76, step: 0.005 },
+              { key: 'bellyBulge',    label: 'お腹の丸み（前面）', min: -0.02, max: 0.12, step: 0.002 },
+              { key: 'backCurve',     label: '背面の丸み（後面）', min: -0.02, max: 0.12, step: 0.002 },
+              { key: 'waistTaper',    label: '胸〜首のくびれ',     min: 0.75, max: 1.15, step: 0.005 },
+              { key: 'pelvisHeight',  label: '股間ライン高さ',     min: 0.07, max: 0.22, step: 0.002 }
+            ]
+          },
+          {
+            title: '高さ帯別プロファイル微調整',
+            items: [
+              { key: 'prof90Width', label: '90%（おでこ）横幅倍率', min: 0.75, max: 1.25, step: 0.005 },
+              { key: 'prof75Width', label: '75%（目高さ）横幅倍率', min: 0.75, max: 1.25, step: 0.005 },
+              { key: 'prof50Width', label: '50%（胸・肩）横幅倍率', min: 0.70, max: 1.25, step: 0.005 },
+              { key: 'prof25Width', label: '25%（下腹）横幅倍率',   min: 0.75, max: 1.25, step: 0.005 },
+              { key: 'prof50Depth', label: '50%（胸）厚み倍率',     min: 0.75, max: 1.25, step: 0.005 },
+              { key: 'prof25Depth', label: '25%（腰・尻）厚み倍率', min: 0.75, max: 1.25, step: 0.005 }
+            ]
+          }
+        ],
+        face: [
+          {
+            title: '顔窓インセット（体より内側へ奥まる形状）',
+            items: [
+              { key: 'faceCenterY',    label: '顔の中心高さ',       min: 0.65, max: 0.86, step: 0.002 },
+              { key: 'faceWidth',      label: '顔窓の横幅',         min: 0.22, max: 0.54, step: 0.005 },
+              { key: 'faceHeight',     label: '顔窓の縦幅',         min: 0.16, max: 0.36, step: 0.002 },
+              { key: 'faceSquareness', label: '顔窓の角丸四角度',   min: 1.8,  max: 5.0,  step: 0.05  },
+              { key: 'faceInsetDepth', label: '顔窓の奥まり深さ',   min: 0.008, max: 0.075, step: 0.001 },
+              { key: 'faceDomeBulge',  label: '顔面の緩やかな丸み', min: 0.0,  max: 0.035, step: 0.001 }
+            ]
+          },
+          {
+            title: '目・口パーツ',
+            items: [
+              { key: 'eyeY',       label: '目の高さ',           min: 0.66, max: 0.86, step: 0.002 },
+              { key: 'eyeSpacing', label: '目の左右間隔',       min: 0.04, max: 0.16, step: 0.002 },
+              { key: 'eyeSize',    label: '目の大きさ',         min: 0.010, max: 0.045, step: 0.001 },
+              { key: 'eyeAspect',  label: '目の縦長比',         min: 0.75, max: 1.45, step: 0.01  },
+              { key: 'mouthY',     label: '口の高さ',           min: 0.62, max: 0.82, step: 0.002 },
+              { key: 'mouthWidth', label: '口の横幅',           min: 0.012, max: 0.075, step: 0.001 },
+              { key: 'mouthSmile', label: '口角カーブ（笑顔度）', min: -0.015, max: 0.035, step: 0.001 }
+            ]
+          }
+        ],
+        limbs: [
+          {
+            title: '腕・肩・手（Aポーズ）',
+            items: [
+              { key: 'shoulderY',    label: '肩の高さ',         min: 0.44, max: 0.64, step: 0.002 },
+              { key: 'shoulderX',    label: '肩の横オフセット', min: 0.14, max: 0.36, step: 0.002 },
+              { key: 'shoulderZ',    label: '肩の前後位置',     min: -0.08, max: 0.08, step: 0.002 },
+              { key: 'armAngleDeg',  label: '腕の開き角度(°)',  min: 5,    max: 50,   step: 0.5   },
+              { key: 'armLength',    label: '腕の長さ',         min: 0.20, max: 0.52, step: 0.005 },
+              { key: 'armThickness', label: '腕の太さ',         min: 0.040, max: 0.115, step: 0.001 },
+              { key: 'elbowBendDeg', label: '肘の前曲げ角(°)',  min: -15,  max: 35,   step: 0.5   },
+              { key: 'wristPinch',   label: '手首の細さ倍率',   min: 0.55, max: 1.25, step: 0.01  },
+              { key: 'handScale',    label: '手の大きさ倍率',   min: 0.65, max: 1.45, step: 0.01  },
+              { key: 'thumbSize',    label: '親指の出っ張り',   min: 0.0,  max: 0.045, step: 0.001 }
+            ]
+          },
+          {
+            title: '脚・股関節・足（0%接地）',
+            items: [
+              { key: 'legSpacing',   label: '脚の左右間隔',     min: 0.08, max: 0.24, step: 0.002 },
+              { key: 'legThickness', label: '脚の太さ',         min: 0.055, max: 0.140, step: 0.001 },
+              { key: 'legSplayDeg',  label: '脚の開き角度(°)',  min: -12,  max: 16,   step: 0.5   },
+              { key: 'anklePinch',   label: '足首の細さ倍率',   min: 0.60, max: 1.20, step: 0.01  },
+              { key: 'footLength',   label: '足の前後長さ',     min: 0.12, max: 0.34, step: 0.002 },
+              { key: 'footForward',  label: 'つま先前出し量',   min: -0.02, max: 0.08, step: 0.002 },
+              { key: 'footWidth',    label: '足の横幅',         min: 0.10, max: 0.26, step: 0.002 },
+              { key: 'footHeight',   label: '足甲の高さ',       min: 0.030, max: 0.105, step: 0.001 }
+            ]
+          }
+        ]
+      };
+
+      /* =========================================================================
+       * 3. アプリケーション状態管理＆通知ヘルパー
+       * ========================================================================= */
+      const state = {
+        params: { ...DEFAULT_PARAMS },
+        viewMode: 'SHEET',       // 'SHEET' | 'FRONT' | 'SIDE' | 'BACK' | 'PERSP'
+        subdLevel: 0,            // 0: Base, 1: Catmull-Clark SubD x1
+        meshOpacity: 1.0,
+        wireOpacity: 0.60,
+        showWire: true,
+        showBlueLoops: true,
+        showCenterSeam: true,
+        showHeightGuides: true,
+        showBgGrid: true,
+        darkBg: false,
+        sheetGap: 1.00,
+        orthoAlign: {
+          SHEET: { x: 0.0, y: 0.0, zoom: 1.0 },
+          FRONT: { x: 0.0, y: 0.0, zoom: 1.0 },
+          SIDE:  { x: 0.0, y: 0.0, zoom: 1.0 },
+          BACK:  { x: 0.0, y: 0.0, zoom: 1.0 }
+        },
+        refHasImage: false,
+        refVisible: true,
+        refMode: 'front-multiply',
+        refDragMode: false,
+        refAlign: {
+          SHEET: { x: 0, y: 0, scale: 100, opacity: 65 },
+          FRONT: { x: 0, y: 0, scale: 100, opacity: 65 },
+          SIDE:  { x: 0, y: 0, scale: 100, opacity: 65 },
+          BACK:  { x: 0, y: 0, scale: 100, opacity: 65 },
+          PERSP: { x: 0, y: 0, scale: 100, opacity: 65 }
+        }
+      };
+
+      /**
+       * トースト通知表示（alert()不使用）
+       */
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const el = document.createElement('div');
+        const colors = {
+          success: 'bg-emerald-600 text-white',
+          error: 'bg-rose-600 text-white',
+          info: 'bg-slate-800 text-white'
+        };
+        el.className = `${colors[type] || colors.info} px-4 py-2 rounded-full shadow-lg text-xs font-semibold tracking-wide transition-all duration-300 opacity-0 translate-y-2`;
+        el.textContent = message;
+        container.appendChild(el);
+        requestAnimationFrame(() => {
+          el.classList.remove('opacity-0', 'translate-y-2');
+        });
+        setTimeout(() => {
+          el.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => {
+            if (el.parentNode) el.parentNode.removeChild(el);
+          }, 300);
+        }, 2800);
+      }
+
+      /* =========================================================================
+       * 4. オールクワッド（100%四角形ポリゴン）メッシュビルダー
+       * ========================================================================= */
+      class QuadMesh {
+        constructor() {
+          this.verts = [];
+          this.quads = [];
+          this.quadGroups = [];
+          this.blueEdges = new Set();
+          this.seamEdges = new Set();
+        }
+
+        addVert(x, y, z) {
+          this.verts.push({ x, y, z });
+          return this.verts.length - 1;
+        }
+
+        addQuad(a, b, c, d, group = 'body') {
+          this.quads.push([a, b, c, d]);
+          this.quadGroups.push(group);
+        }
+
+        edgeKey(a, b) {
+          return a < b ? `${a}_${b}` : `${b}_${a}`;
+        }
+
+        markBlueEdge(a, b) {
+          this.blueEdges.add(this.edgeKey(a, b));
+        }
+
+        markSeamEdge(a, b) {
+          this.seamEdges.add(this.edgeKey(a, b));
+        }
+
+        markLoopBlue(loop) {
+          const n = loop.length;
+          for (let i = 0; i < n; i++) {
+            this.markBlueEdge(loop[i], loop[(i + 1) % n]);
+          }
+        }
+      }
+
+      /* ---------- 補助数学関数 ---------- */
+      function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+      }
+
+      function smoothstep(e0, e1, x) {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function gauss(x, mu, sigma) {
+        const d = (x - mu) / sigma;
+        return Math.exp(-0.5 * d * d);
+      }
+
+      function v3Sub(a, b) {
+        return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+      }
+
+      function v3Cross(a, b) {
+        return {
+          x: a.y * b.z - a.z * b.y,
+          y: a.z * b.x - a.x * b.z,
+          z: a.x * b.y - a.y * b.x
+        };
+      }
+
+      function v3Dot(a, b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+      }
+
+      function v3Norm(a) {
+        const l = Math.hypot(a.x, a.y, a.z) || 1;
+        return { x: a.x / l, y: a.y / l, z: a.z / l };
+      }
+
+      /**
+       * 正方形グリッド座標 (u, v) ∈ [-1, 1]^2 を滑らかな円盤座標 { x, z } へ写像
+       */
+      function mapSquareToDisk(u, v) {
+        return {
+          x: u * Math.sqrt(Math.max(0, 1 - v * v * 0.5)),
+          z: v * Math.sqrt(Math.max(0, 1 - u * u * 0.5))
+        };
+      }
+
+      /**
+       * 正方形境界 (u, v) ∈ [-1, 1]^2 を超楕円（角丸四角〜楕円）へ滑らかに写像
+       */
+      function mapSquareToSuperellipse(u, v, expN) {
+        const d = mapSquareToDisk(u, v);
+        const r = Math.hypot(d.x, d.z);
+        if (r < 1e-6) return { x: 0, y: 0 };
+        const ux = d.x / r;
+        const uy = d.z / r;
+        const p = Math.max(1.5, expN);
+        const denom = Math.pow(Math.pow(Math.abs(ux), p) + Math.pow(Math.abs(uy), p), 1 / p);
+        return {
+          x: (ux / denom) * r,
+          y: (uy / denom) * r
+        };
+      }
+
+      /**
+       * 高さ比率 yNorm ∈ [0..1] に対するボディ断面プロファイル（横半径・前後半径・Z中心）
+       */
+      function evaluateBodyProfile(yNorm, p) {
+        const y = clamp(yNorm, 0.0, 1.0);
+        const pelv = p.pelvisHeight;
+
+        // 1. 頭部と胴体の基本幅・厚みブレンド
+        const tHead = smoothstep(0.54, 0.72, y);
+        let rx = (p.torsoWidth * 0.5) * (1 - tHead) + (p.headWidth * 0.5) * tHead;
+        let rzBase = (p.torsoDepth * 0.5) * (1 - tHead) + (p.headDepth * 0.5) * tHead;
+
+        // 2. 胴体中央のふっくら感と首〜胸の穏やかなすぼまり
+        const waistFactor = 1.0 - (1.0 - p.waistTaper) * gauss(y, 0.58, 0.11);
+        rx *= waistFactor;
+        rzBase *= (0.5 + 0.5 * waistFactor);
+
+        // 3. 頭頂ドームカーブ（78%〜100%で滑らかに丸く閉じる）
+        const crownStart = 0.78;
+        if (y > crownStart) {
+          const u = clamp((y - crownStart) / (1.0 - crownStart), 0, 1);
+          const dome = Math.pow(Math.max(0.0, 1.0 - Math.pow(u, 2.0 * p.headRoundness)), 0.52);
+          rx *= dome;
+          rzBase *= dome;
+        }
+
+        // 4. 股間・腰底面の丸み絞り（pelv 〜 0.34）
+        const hipEnd = 0.34;
+        if (y < hipEnd) {
+          const u = clamp((hipEnd - y) / Math.max(0.04, hipEnd - pelv), 0, 1);
+          const under = Math.pow(Math.max(0.02, 1.0 - Math.pow(u, 2.15)), 0.50);
+          rx *= under;
+          rzBase *= under;
+        }
+
+        // 5. 高さ帯別プロファイル微調整倍率（90% / 75% / 50% / 25%）
+        const wMul = 1.0
+          + (p.prof90Width - 1.0) * gauss(y, 0.90, 0.085)
+          + (p.prof75Width - 1.0) * gauss(y, 0.75, 0.095)
+          + (p.prof50Width - 1.0) * gauss(y, 0.50, 0.115)
+          + (p.prof25Width - 1.0) * gauss(y, 0.25, 0.115);
+
+        const dMul = 1.0
+          + (p.prof50Depth - 1.0) * gauss(y, 0.50, 0.125)
+          + (p.prof25Depth - 1.0) * gauss(y, 0.25, 0.125);
+
+        rx *= Math.max(0.15, wMul);
+        rzBase *= Math.max(0.15, dMul);
+
+        // 6. お腹の前方ふくらみ＆背面の丸みカーブ
+        const belly = p.bellyBulge * gauss(y, 0.33, 0.13);
+        const back = p.backCurve * gauss(y, 0.42, 0.17);
+        const rzFront = Math.max(0.01, rzBase + belly);
+        const rzBack = Math.max(0.01, rzBase + back);
+        const zCenter = (belly - back) * 0.18;
+
+        return { rx: Math.max(0.01, rx), rzFront, rzBack, zCenter };
+      }
+
+      /**
+       * 指定した実座標 (x, y) におけるボディ前面表面の Z 座標を計算
+       * （顔窓インセットを体表面から正確に内側へ凹ませるための基準曲面）
+       */
+      function evaluateBodyFrontZ(x, y, p) {
+        const prof = evaluateBodyProfile(y * 0.5, p);
+        const rx = Math.max(0.02, prof.rx * 2.0);
+        const rzF = Math.max(0.02, prof.rzFront * 2.0);
+        const zc = prof.zCenter * 2.0;
+        const nx = clamp(x / rx, -0.985, 0.985);
+        return zc + rzF * Math.sqrt(Math.max(0.01, 1.0 - nx * nx));
+      }
+
+      /**
+       * メイン3Dキャラクター（完全オールクワッド構造）の生成
+       * 周方向40分割（前面12・右側面8・背面12・左側面8）× 高さ23リング
+       */
+      function buildCharacterMesh(p) {
+        const mesh = new QuadMesh();
+
+        const NX = 12; // 前面・背面の横分割数（中央対称）
+        const NZ = 8;  // 左右側面の前後分割数
+        const N_RING = 2 * NX + 2 * NZ; // 1周40頂点
+
+        // 1. 高さリング分布（r = 0..22、計23本）
+        //    r=0: 底面キャップ境界, r=7..11: 腕パッチ(4段), r=12..20: 顔パッチ(8段), r=22: 頭頂キャップ境界
+        const pelv = p.pelvisHeight;
+        const botStart = clamp(pelv + 0.112, 0.19, 0.25);
+        const armBot = clamp(p.shoulderY - 0.072, botStart + 0.16, 0.50);
+        const armTop = clamp(p.shoulderY + 0.072, armBot + 0.10, 0.625);
+        const faceBot = clamp(p.faceCenterY - p.faceHeight * 0.5, armTop + 0.015, 0.72);
+        const faceTop = clamp(p.faceCenterY + p.faceHeight * 0.5, faceBot + 0.12, 0.935);
+        const topEnd = clamp(Math.max(faceTop + 0.030, 0.945), 0.92, 0.972);
+
+        const yLevels = new Array(23);
+        // r = 0..7（股下〜肩下端：7区間）
+        for (let r = 0; r <= 7; r++) {
+          const t = r / 7;
+          yLevels[r] = botStart + (armBot - botStart) * t;
+        }
+        // r = 7..11（肩パッチ：4区間）
+        for (let r = 8; r <= 11; r++) {
+          const t = (r - 7) / 4;
+          yLevels[r] = armBot + (armTop - armBot) * t;
+        }
+        // r = 12..20（顔窓パッチ：8区間）
+        for (let r = 12; r <= 20; r++) {
+          const t = (r - 12) / 8;
+          yLevels[r] = faceBot + (faceTop - faceBot) * t;
+        }
+        // r = 21..22（額上部〜頭頂キャップ境界）
+        yLevels[21] = faceTop + (topEnd - faceTop) * 0.52;
+        yLevels[22] = topEnd;
+
+        // 2. 周方向プロファイル角度テーブル（40頂点：前面12→右側面8→背面12→左側面8）
+        const ringDirs = [];
+        for (let k = 0; k < N_RING; k++) {
+          let u = 0, v = 0;
+          if (k < NX) {
+            // 前面 (+Z): 左(-1) → 右(+1)
+            u = -1 + (2 * k) / NX;
+            v = 1;
+          } else if (k < NX + NZ) {
+            // 右側面 (+X): 前(+1) → 後(-1)
+            u = 1;
+            v = 1 - (2 * (k - NX)) / NZ;
+          } else if (k < 2 * NX + NZ) {
+            // 背面 (-Z): 右(+1) → 左(-1)
+            u = 1 - (2 * (k - NX - NZ)) / NX;
+            v = -1;
+          } else {
+            // 左側面 (-X): 後(-1) → 前(+1)
+            u = -1;
+            v = -1 + (2 * (k - 2 * NX - NZ)) / NZ;
+          }
+          const d = mapSquareToDisk(u, v);
+          const len = Math.hypot(d.x, d.z) || 1;
+          ringDirs.push({ dx: d.x / len, dz: d.z / len });
+        }
+
+        // 3. 胴体・頭部メインリング頂点群の生成
+        const rings = [];
+        for (let r = 0; r < yLevels.length; r++) {
+          const yN = yLevels[r];
+          const prof = evaluateBodyProfile(yN, p);
+          const rx = prof.rx * 2.0;
+          const rzF = prof.rzFront * 2.0;
+          const rzB = prof.rzBack * 2.0;
+          const zc = prof.zCenter * 2.0;
+          const py = yN * 2.0;
+
+          const row = [];
+          for (let k = 0; k < N_RING; k++) {
+            const d = ringDirs[k];
+            const px = d.dx * rx;
+            const pz = zc + d.dz * (d.dz >= 0 ? rzF : rzB);
+            row.push(mesh.addVert(px, py, pz));
+          }
+          rings.push(row);
+        }
+
+        // 胴体メインクワッド張り（顔窓穴・左右腕穴は空けて後からシームレス接続）
+        const faceK0 = 2, faceK1 = 10, faceR0 = 12, faceR1 = 20;
+        const armRK0 = NX + 2, armRK1 = NX + 6;           // 右側面 k=14..18
+        const armLK0 = 2 * NX + NZ + 2, armLK1 = 2 * NX + NZ + 6; // 左側面 k=34..38
+        const armR0 = 7, armR1 = 11;
+
+        for (let r = 0; r < yLevels.length - 1; r++) {
+          for (let k = 0; k < N_RING; k++) {
+            const inFaceHole = (r >= faceR0 && r < faceR1 && k >= faceK0 && k < faceK1);
+            const inRightArmHole = (r >= armR0 && r < armR1 && k >= armRK0 && k < armRK1);
+            const inLeftArmHole = (r >= armR0 && r < armR1 && k >= armLK0 && k < armLK1);
+            if (inFaceHole || inRightArmHole || inLeftArmHole) continue;
+
+            const kNext = (k + 1) % N_RING;
+            mesh.addQuad(
+              rings[r][k],
+              rings[r][kNext],
+              rings[r + 1][kNext],
+              rings[r + 1][k],
+              'body'
+            );
+          }
+        }
+
+        // 青い胴体ガイドリング強調（資料の胴体ループ構造：腰25%付近・胸下33%付近）
+        mesh.markLoopBlue(rings[1]);
+        mesh.markLoopBlue(rings[3]);
+
+        // 背面UVシーム中央ライン（背面中央 k = NX + NZ + NX/2 = 26）
+        const backCenterK = NX + NZ + NX / 2;
+        for (let r = 0; r < yLevels.length - 1; r++) {
+          mesh.markSeamEdge(rings[r][backCenterK], rings[r + 1][backCenterK]);
+        }
+
+        // 4. 頭頂グリッドキャップ（12x8 オールクワッド）
+        const topGrid = [];
+        const topRing = rings[yLevels.length - 1];
+        const topEdgeProf = evaluateBodyProfile(topEnd, p);
+        const topRx = Math.max(0.04, topEdgeProf.rx * 2.0);
+        const topRzF = Math.max(0.04, topEdgeProf.rzFront * 2.0);
+        const topRzB = Math.max(0.04, topEdgeProf.rzBack * 2.0);
+        const topZc = topEdgeProf.zCenter * 2.0;
+
+        for (let iz = 0; iz <= NZ; iz++) {
+          const row = [];
+          for (let ix = 0; ix <= NX; ix++) {
+            let ringK = -1;
+            if (iz === NZ) ringK = ix;
+            else if (ix === NX) ringK = NX + (NZ - iz);
+            else if (iz === 0) ringK = NX + NZ + (NX - ix);
+            else if (ix === 0) ringK = (2 * NX + NZ + iz) % N_RING;
+
+            if (ringK >= 0) {
+              row.push(topRing[ringK]);
+            } else {
+              const u = -1 + (2 * ix) / NX;
+              const v = -1 + (2 * iz) / NZ;
+              const d = mapSquareToDisk(u, v);
+              const rad = Math.min(1, Math.hypot(d.x, d.z));
+              const yN = topEnd + (1.0 - topEnd) * Math.pow(Math.max(0, 1 - rad * rad), 0.52);
+              const px = d.x * topRx;
+              const pz = topZc + d.z * (d.z >= 0 ? topRzF : topRzB);
+              row.push(mesh.addVert(px, yN * 2.0, pz));
+            }
+          }
+          topGrid.push(row);
+        }
+
+        for (let iz = 0; iz < NZ; iz++) {
+          for (let ix = 0; ix < NX; ix++) {
+            // 外向き +Y
+            mesh.addQuad(
+              topGrid[iz][ix],
+              topGrid[iz + 1][ix],
+              topGrid[iz + 1][ix + 1],
+              topGrid[iz][ix + 1],
+              'body'
+            );
+          }
+        }
+        // 頭頂キャップ背面シーム接続（ix = NX/2, iz = 0..NZ/2）
+        for (let iz = 0; iz < NZ / 2; iz++) {
+          mesh.markSeamEdge(topGrid[iz][NX / 2], topGrid[iz + 1][NX / 2]);
+        }
+
+        // 5. 底面（股間・骨盤）グリッドキャップ（12x8 オールクワッド）
+        const botGrid = [];
+        const botRing = rings[0];
+        const botEdgeProf = evaluateBodyProfile(yLevels[0], p);
+        const botBowlInfo = {
+          rx: Math.max(0.08, botEdgeProf.rx * 2.0),
+          rzF: Math.max(0.08, botEdgeProf.rzFront * 2.0),
+          rzB: Math.max(0.08, botEdgeProf.rzBack * 2.0),
+          zc: botEdgeProf.zCenter * 2.0,
+          yTopN: yLevels[0],
+          pelv
+        };
+        function evalBotBowlY(x, z) {
+          const dz = z - botBowlInfo.zc;
+          const rz = dz >= 0 ? botBowlInfo.rzF : botBowlInfo.rzB;
+          const rad = Math.min(1, Math.hypot(x / botBowlInfo.rx, dz / rz));
+          const yN = botBowlInfo.yTopN - (botBowlInfo.yTopN - botBowlInfo.pelv) * Math.pow(Math.max(0, 1 - rad * rad), 0.58);
+          return { y: yN * 2.0, yN };
+        }
+
+        for (let iz = 0; iz <= NZ; iz++) {
+          const row = [];
+          for (let ix = 0; ix <= NX; ix++) {
+            let ringK = -1;
+            if (iz === NZ) ringK = ix;
+            else if (ix === NX) ringK = NX + (NZ - iz);
+            else if (iz === 0) ringK = NX + NZ + (NX - ix);
+            else if (ix === 0) ringK = (2 * NX + NZ + iz) % N_RING;
+
+            if (ringK >= 0) {
+              row.push(botRing[ringK]);
+            } else {
+              const u = -1 + (2 * ix) / NX;
+              const v = -1 + (2 * iz) / NZ;
+              const d = mapSquareToDisk(u, v);
+              const rz = d.z >= 0 ? botBowlInfo.rzF : botBowlInfo.rzB;
+              const px = d.x * botBowlInfo.rx;
+              const pz = botBowlInfo.zc + d.z * rz;
+              const py = evalBotBowlY(px, pz).y;
+              row.push(mesh.addVert(px, py, pz));
+            }
+          }
+          botGrid.push(row);
+        }
+
+        // 左右脚の 4x4 クワッド穴（X軸完全対称: 左 ix=1..5, 右 ix=7..11, 前後 iz=2..6）
+        const legLX0 = 1, legLX1 = 5;
+        const legRX0 = 7, legRX1 = 11;
+        const legZ0 = 2, legZ1 = 6;
+
+        for (let iz = 0; iz < NZ; iz++) {
+          for (let ix = 0; ix < NX; ix++) {
+            const inLegL = (ix >= legLX0 && ix < legLX1 && iz >= legZ0 && iz < legZ1);
+            const inLegR = (ix >= legRX0 && ix < legRX1 && iz >= legZ0 && iz < legZ1);
+            if (inLegL || inLegR) continue;
+            // 外向き -Y
+            mesh.addQuad(
+              botGrid[iz][ix],
+              botGrid[iz][ix + 1],
+              botGrid[iz + 1][ix + 1],
+              botGrid[iz + 1][ix],
+              'body'
+            );
+          }
+        }
+        // 底面背面シーム接続（ix = NX/2, iz = 0..NZ/2）
+        for (let iz = 0; iz < NZ / 2; iz++) {
+          mesh.markSeamEdge(botGrid[iz][NX / 2], botGrid[iz + 1][NX / 2]);
+        }
+
+        // 6. 顔の窓状インセット＆目ソケット・眼球・口
+        buildFaceInset(mesh, rings, faceK0, faceK1, faceR0, faceR1, p);
+
+        // 7. 左右腕のシームレス押し出し（ねじれゼロ・Aポーズ・肘/手首3ループ補強）
+        buildArm(mesh, rings, armLK0, armLK1, armR0, armR1, -1, p);
+        buildArm(mesh, rings, armRK0, armRK1, armR0, armR1, +1, p);
+
+        // 8. 左右脚のシームレス押し出し（股関節ボウル整合・膝/足首3ループ補強・0%接地）
+        buildLeg(mesh, botGrid, legLX0, legLX1, legZ0, legZ1, -1, p, botBowlInfo, evalBotBowlY);
+        buildLeg(mesh, botGrid, legRX0, legRX1, legZ0, legZ1, +1, p, botBowlInfo, evalBotBowlY);
+
+        // 9. 股関節周囲の底面バッファ頂点（前後行・股間中央列）を平滑化して引きつれを除去
+        const freeBotCells = [];
+        for (let iz = 1; iz < NZ; iz++) {
+          for (let ix = 1; ix < NX; ix++) {
+            const onLegL = (ix >= legLX0 && ix <= legLX1 && iz >= legZ0 && iz <= legZ1);
+            const onLegR = (ix >= legRX0 && ix <= legRX1 && iz >= legZ0 && iz <= legZ1);
+            if (!onLegL && !onLegR) {
+              freeBotCells.push({ ix, iz });
+            }
+          }
+        }
+        for (let iter = 0; iter < 6; iter++) {
+          const nextPos = freeBotCells.map(({ ix, iz }) => {
+            const vN = mesh.verts[botGrid[iz + 1][ix]];
+            const vS = mesh.verts[botGrid[iz - 1][ix]];
+            const vE = mesh.verts[botGrid[iz][ix + 1]];
+            const vW = mesh.verts[botGrid[iz][ix - 1]];
+            let nx = (vN.x + vS.x + vE.x + vW.x) * 0.25;
+            const nz = (vN.z + vS.z + vE.z + vW.z) * 0.25;
+            if (ix === NX / 2) nx = 0; // X軸完全対称を維持
+            return { ix, iz, x: nx, z: nz };
+          });
+          for (const np of nextPos) {
+            const v = mesh.verts[botGrid[np.iz][np.ix]];
+            v.x = np.x;
+            v.z = np.z;
+            v.y = evalBotBowlY(np.x, np.z).y;
+          }
+        }
+
+        return mesh;
+      }
+
+      /**
+       * 顔の窓状インセット構造（体表面より平均的に内側へ奥まった窓＋目ソケット＋眼球＋口）
+       */
+      function buildFaceInset(mesh, bodyRings, k0, k1, r0, r1, p) {
+        const W = k1 - k0; // 8
+        const H = r1 - r0; // 8
+
+        // 顔開口の外周32頂点（正面 +Z から見て CCW）
+        const outerLoop = [];
+        const uvLoop = [];
+        for (let i = 0; i < W; i++) {
+          outerLoop.push(bodyRings[r0][k0 + i]);
+          uvLoop.push({ u: -1 + (2 * i) / W, v: -1 });
+        }
+        for (let i = 0; i < H; i++) {
+          outerLoop.push(bodyRings[r0 + i][k1]);
+          uvLoop.push({ u: 1, v: -1 + (2 * i) / H });
+        }
+        for (let i = 0; i < W; i++) {
+          outerLoop.push(bodyRings[r1][k1 - i]);
+          uvLoop.push({ u: 1 - (2 * i) / W, v: 1 });
+        }
+        for (let i = 0; i < H; i++) {
+          outerLoop.push(bodyRings[r1 - i][k0]);
+          uvLoop.push({ u: -1, v: 1 - (2 * i) / H });
+        }
+
+        const fCy = p.faceCenterY * 2.0;
+        const fRx = p.faceWidth * 0.5 * 2.0;
+        const fRy = p.faceHeight * 0.5 * 2.0;
+        const sqExp = p.faceSquareness;
+        const insetD = p.faceInsetDepth * 2.0;
+        const domeB = p.faceDomeBulge * 2.0;
+
+        // 外周ループを体表面に面一（飛び出しゼロ）の角丸四角窓アウトラインへ整列
+        for (let i = 0; i < outerLoop.length; i++) {
+          const se = mapSquareToSuperellipse(uvLoop[i].u, uvLoop[i].v, sqExp);
+          const px = se.x * fRx;
+          const py = fCy + se.y * fRy;
+          const pz = evaluateBodyFrontZ(px, py, p);
+          const v = mesh.verts[outerLoop[i]];
+          v.x = px;
+          v.y = py;
+          v.z = pz;
+        }
+        mesh.markLoopBlue(outerLoop);
+
+        // インセット段差ループ（体表面から内側へ滑らかに奥まる窓枠）
+        const insetRingsSpec = [
+          { scale: 0.965, depthRatio: 0.35, blue: false, group: 'face' }, // 窓縁ベベル
+          { scale: 0.925, depthRatio: 1.00, blue: true,  group: 'face' }, // インセット境界シーム（青）
+          { scale: 0.870, depthRatio: 1.00, blue: false, group: 'face' }  // 顔面外周サポートループ
+        ];
+
+        let prevLoop = outerLoop;
+        for (const spec of insetRingsSpec) {
+          const currLoop = [];
+          for (let i = 0; i < outerLoop.length; i++) {
+            const se = mapSquareToSuperellipse(uvLoop[i].u, uvLoop[i].v, sqExp);
+            const px = se.x * fRx * spec.scale;
+            const py = fCy + se.y * fRy * spec.scale;
+            const bodyZ = evaluateBodyFrontZ(px, py, p);
+            const pz = bodyZ - insetD * spec.depthRatio;
+            currLoop.push(mesh.addVert(px, py, pz));
+          }
+          for (let i = 0; i < outerLoop.length; i++) {
+            const j = (i + 1) % outerLoop.length;
+            mesh.addQuad(prevLoop[i], prevLoop[j], currLoop[j], currLoop[i], spec.group);
+          }
+          if (spec.blue) {
+            mesh.markLoopBlue(currLoop);
+          }
+          prevLoop = currLoop;
+        }
+
+        // 顔内部の曲面Z計算（全体が体表面より内側へ平均的に凹み、中央にごく緩やかな丸みのみ残す）
+        const innerScale = 0.870;
+        function evalFaceSurfaceZ(x, y) {
+          const bodyZ = evaluateBodyFrontZ(x, y, p);
+          const nx = x / Math.max(0.05, fRx * innerScale);
+          const ny = (y - fCy) / Math.max(0.05, fRy * innerScale);
+          const r2 = clamp(nx * nx + ny * ny, 0, 1);
+          // どんなに domeB を上げても体表面より飛び出さないよう厳格にクランプ
+          const gentleDome = Math.min(domeB * (1 - r2) * 0.65, insetD * 0.62);
+          return bodyZ - insetD + gentleDome;
+        }
+
+        // 顔内部 8x8 クワッドグリッド構築（境界は prevLoop と完全共有）
+        const faceGrid = [];
+        for (let iy = 0; iy <= H; iy++) {
+          const row = [];
+          for (let ix = 0; ix <= W; ix++) {
+            let loopIdx = -1;
+            if (iy === 0) loopIdx = ix;
+            else if (ix === W) loopIdx = W + iy;
+            else if (iy === H) loopIdx = W + H + (W - ix);
+            else if (ix === 0) loopIdx = (2 * W + H + (H - iy)) % (2 * W + 2 * H);
+
+            if (loopIdx >= 0) {
+              row.push(prevLoop[loopIdx]);
+            } else {
+              const u = -1 + (2 * ix) / W;
+              const v = -1 + (2 * iy) / H;
+              const se = mapSquareToSuperellipse(u, v, sqExp);
+              const px = se.x * fRx * innerScale;
+              const py = fCy + se.y * fRy * innerScale;
+              const pz = evalFaceSurfaceZ(px, py);
+              row.push(mesh.addVert(px, py, pz));
+            }
+          }
+          faceGrid.push(row);
+        }
+
+        // 左右目ソケットの 2x2 クワッド穴（左 ix=1..3, 右 ix=5..7, iy=3..5）
+        const eyeLX0 = 1, eyeLX1 = 3;
+        const eyeRX0 = 5, eyeRX1 = 7;
+        const eyeY0 = 3, eyeY1 = 5;
+
+        for (let iy = 0; iy < H; iy++) {
+          for (let ix = 0; ix < W; ix++) {
+            const inEyeL = (ix >= eyeLX0 && ix < eyeLX1 && iy >= eyeY0 && iy < eyeY1);
+            const inEyeR = (ix >= eyeRX0 && ix < eyeRX1 && iy >= eyeY0 && iy < eyeY1);
+            if (inEyeL || inEyeR) continue;
+            mesh.addQuad(
+              faceGrid[iy][ix],
+              faceGrid[iy][ix + 1],
+              faceGrid[iy + 1][ix + 1],
+              faceGrid[iy + 1][ix],
+              'face'
+            );
+          }
+        }
+
+        // 左右目ソケット（同心円オールクワッドループ＋眼球クワッドスフィア）
+        buildEyeSocketAndBall(mesh, faceGrid, eyeLX0, eyeLX1, eyeY0, eyeY1, -1, p, evalFaceSurfaceZ);
+        buildEyeSocketAndBall(mesh, faceGrid, eyeRX0, eyeRX1, eyeY0, eyeY1, +1, p, evalFaceSurfaceZ);
+
+        // 口（U字スマイルのオールクワッド立体ライン）
+        buildMouthQuad(mesh, p, evalFaceSurfaceZ);
+      }
+
+      /**
+       * 目ソケット（同心円クワッドループ）＆眼球（クワッド化キューブスフィア）
+       */
+      function buildEyeSocketAndBall(mesh, faceGrid, x0, x1, y0, y1, side, p, evalFaceSurfaceZ) {
+        // 2x2穴の境界8頂点（正面 +Z から CCW）
+        const rimLoop = [
+          faceGrid[y0][x0],
+          faceGrid[y0][x0 + 1],
+          faceGrid[y0][x1],
+          faceGrid[y0 + 1][x1],
+          faceGrid[y1][x1],
+          faceGrid[y1][x0 + 1],
+          faceGrid[y1][x0],
+          faceGrid[y0 + 1][x0]
+        ];
+
+        const cx = side * p.eyeSpacing * 2.0;
+        const cy = p.eyeY * 2.0;
+        const erX = p.eyeSize * 2.0;
+        const erY = erX * p.eyeAspect;
+
+        // 8方向の角度（左下 -135° から CCW に45°刻み）
+        const dirs = [];
+        for (let i = 0; i < 8; i++) {
+          const ang = (-3 * Math.PI) / 4 + (i * Math.PI) / 4;
+          dirs.push({ dx: Math.cos(ang), dy: Math.sin(ang) });
+        }
+
+        // 目ソケット周囲の8頂点を目中心の同心円へ寄せて綺麗なループを形成
+        const outerRScale = 1.62;
+        for (let i = 0; i < 8; i++) {
+          const v = mesh.verts[rimLoop[i]];
+          const tx = cx + dirs[i].dx * erX * outerRScale;
+          const ty = cy + dirs[i].dy * erY * outerRScale;
+          v.x = v.x * 0.25 + tx * 0.75;
+          v.y = v.y * 0.25 + ty * 0.75;
+          v.z = evalFaceSurfaceZ(v.x, v.y);
+        }
+
+        // 同心円ソケットリング2段（まぶた縁→眼球収まり奥底）
+        const socketRings = [
+          { rScale: 1.06, zOff: -0.004 },
+          { rScale: 0.72, zOff: -0.022 }
+        ];
+        let prev = rimLoop;
+        for (const sr of socketRings) {
+          const curr = [];
+          for (let i = 0; i < 8; i++) {
+            const px = cx + dirs[i].dx * erX * sr.rScale;
+            const py = cy + dirs[i].dy * erY * sr.rScale;
+            const pz = evalFaceSurfaceZ(px, py) + sr.zOff;
+            curr.push(mesh.addVert(px, py, pz));
+          }
+          for (let i = 0; i < 8; i++) {
+            const j = (i + 1) % 8;
+            mesh.addQuad(prev[i], prev[j], curr[j], curr[i], 'face');
+          }
+          prev = curr;
+        }
+        // ソケット底を2枚のクワッド（計4頂点×2、対角線分割なし）で完全クワッド閉じ
+        // 8頂点ループ [0..7] を 2x2 グリッド（中心1頂点）で4枚のクワッドへ閉じる
+        const centerZ = evalFaceSurfaceZ(cx, cy) - 0.024;
+        const cIdx = mesh.addVert(cx, cy, centerZ);
+        mesh.addQuad(prev[0], prev[1], cIdx, prev[7], 'face');
+        mesh.addQuad(prev[1], prev[2], prev[3], cIdx, 'face');
+        mesh.addQuad(cIdx, prev[3], prev[4], prev[5], 'face');
+        mesh.addQuad(prev[7], cIdx, prev[5], prev[6], 'face');
+
+        // 眼球本体（クワッド化キューブスフィア 3x3x6面 = 54クワッド）
+        const eyeBaseZ = evalFaceSurfaceZ(cx, cy) - erX * 0.12;
+        addQuadEllipsoid(mesh, cx, cy, eyeBaseZ, erX * 0.96, erY * 0.96, erX * 0.72, 3, 'eye');
+      }
+
+      /**
+       * クワッド化キューブスフィア（100%オールクワッド楕円体）を追加
+       */
+      function addQuadEllipsoid(mesh, cx, cy, cz, rx, ry, rz, segs, group) {
+        const faces = [
+          { n: [ 1, 0, 0], u: [0, 0, -1], v: [0, 1, 0] },
+          { n: [-1, 0, 0], u: [0, 0,  1], v: [0, 1, 0] },
+          { n: [ 0, 1, 0], u: [1, 0,  0], v: [0, 0, -1] },
+          { n: [ 0,-1, 0], u: [1, 0,  0], v: [0, 0,  1] },
+          { n: [ 0, 0, 1], u: [1, 0,  0], v: [0, 1, 0] },
+          { n: [ 0, 0,-1], u: [-1,0,  0], v: [0, 1, 0] }
+        ];
+        const vertMap = new Map();
+        function getVert(px, py, pz) {
+          const len = Math.hypot(px, py, pz) || 1;
+          const sx = px / len, sy = py / len, sz = pz / len;
+          const key = `${Math.round(sx * 1000)}_${Math.round(sy * 1000)}_${Math.round(sz * 1000)}`;
+          if (vertMap.has(key)) return vertMap.get(key);
+          const idx = mesh.addVert(cx + sx * rx, cy + sy * ry, cz + sz * rz);
+          vertMap.set(key, idx);
+          return idx;
+        }
+        for (const f of faces) {
+          const grid = [];
+          for (let j = 0; j <= segs; j++) {
+            const row = [];
+            const tv = -1 + (2 * j) / segs;
+            for (let i = 0; i <= segs; i++) {
+              const tu = -1 + (2 * i) / segs;
+              const px = f.n[0] + tu * f.u[0] + tv * f.v[0];
+              const py = f.n[1] + tu * f.u[1] + tv * f.v[1];
+              const pz = f.n[2] + tu * f.u[2] + tv * f.v[2];
+              row.push(getVert(px, py, pz));
+            }
+            grid.push(row);
+          }
+          for (let j = 0; j < segs; j++) {
+            for (let i = 0; i < segs; i++) {
+              mesh.addQuad(grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i], group);
+            }
+          }
+        }
+      }
+
+      /**
+       * 口（U字スマイル・100%オールクワッドチューブ）
+       */
+      function buildMouthQuad(mesh, p, evalFaceSurfaceZ) {
+        const segs = 10;
+        const hw = p.mouthWidth * 2.0;
+        const my = p.mouthY * 2.0;
+        const smile = p.mouthSmile * 2.0;
+        const tubeR = Math.max(0.0045, hw * 0.12);
+
+        const rings = [];
+        for (let i = 0; i <= segs; i++) {
+          const t = -1 + (2 * i) / segs;
+          const x = t * hw;
+          const y = my + smile * (t * t - 0.5);
+          const z = evalFaceSurfaceZ(x, y) + tubeR * 0.45;
+          const taper = Math.sin(((i + 0.5) / (segs + 1)) * Math.PI);
+          const r = tubeR * (0.45 + 0.55 * taper);
+
+          // 4角断面のチューブリング
+          const vTop = mesh.addVert(x, y + r, z + r * 0.4);
+          const vFwd = mesh.addVert(x, y,     z + r * 1.1);
+          const vBot = mesh.addVert(x, y - r, z + r * 0.4);
+          const vBak = mesh.addVert(x, y,     z - r * 0.6);
+          rings.push([vTop, vFwd, vBot, vBak]);
+        }
+
+        for (let i = 0; i < segs; i++) {
+          const rA = rings[i];
+          const rB = rings[i + 1];
+          for (let k = 0; k < 4; k++) {
+            const kn = (k + 1) % 4;
+            mesh.addQuad(rA[k], rB[k], rB[kn], rA[kn], 'mouth');
+          }
+        }
+        // 両端キャップ（クワッド）
+        const r0 = rings[0];
+        mesh.addQuad(r0[0], r0[3], r0[2], r0[1], 'mouth');
+        const rE = rings[segs];
+        mesh.addQuad(rE[0], rE[1], rE[2], rE[3], 'mouth');
+      }
+
+      /**
+       * 腕＆ミトン手のシームレス押し出し（Bishop平行移動フレームによるねじれゼロ構造）
+       * 肩ループ→上腕→肘3ループ→前腕→手首3ループ→ミトン手（＋親指）→4x4キャップ
+       */
+      function buildArm(mesh, bodyRings, k0, k1, r0, r1, side, p) {
+        const W = k1 - k0; // 4
+        const H = r1 - r0; // 4
+
+        // 胴体側面穴の外周16頂点（外側から見て CCW）
+        const rootLoop = [];
+        const uvLoop = [];
+        for (let i = 0; i < W; i++) {
+          rootLoop.push(bodyRings[r0][k0 + i]);
+          uvLoop.push({ u: -1 + (2 * i) / W, v: -1 });
+        }
+        for (let i = 0; i < H; i++) {
+          rootLoop.push(bodyRings[r0 + i][k1]);
+          uvLoop.push({ u: 1, v: -1 + (2 * i) / H });
+        }
+        for (let i = 0; i < W; i++) {
+          rootLoop.push(bodyRings[r1][k1 - i]);
+          uvLoop.push({ u: 1 - (2 * i) / W, v: 1 });
+        }
+        for (let i = 0; i < H; i++) {
+          rootLoop.push(bodyRings[r1 - i][k0]);
+          uvLoop.push({ u: -1, v: 1 - (2 * i) / H });
+        }
+
+        const dir2D = uvLoop.map(({ u, v }) => {
+          const d = mapSquareToDisk(u, v);
+          const len = Math.hypot(d.x, d.z) || 1;
+          return { du: d.x / len, dv: d.z / len };
+        });
+
+        // 肩付け根の中心位置（胴体側面プロファイルに沿わせつつ shoulderX/Y/Z を反映）
+        const shProf = evaluateBodyProfile(p.shoulderY, p);
+        const bodySideX = shProf.rx * 2.0;
+        const shX = side * Math.max(bodySideX * 0.78, Math.min(bodySideX * 1.02, p.shoulderX * 2.0));
+        const shY = p.shoulderY * 2.0;
+        const shZ = shProf.zCenter * 2.0 + p.shoulderZ * 2.0;
+
+        const armR = p.armThickness * 2.0;
+        const armLen = p.armLength * 2.0;
+        const angRad = (p.armAngleDeg * Math.PI) / 180;
+        const elbowRad = (p.elbowBendDeg * Math.PI) / 180;
+
+        // 肩ループを胴体側面上の滑らかな円形ループに整形（ねじれ・段差ゼロ）
+        const rootU = { x: 0, y: 1, z: 0 };       // +v = 上(+Y)
+        const rootF = { x: 0, y: 0, z: -side };   // +u = 側面k増加方向（右腕:-Z, 左腕:+Z）
+        const rootPts = [];
+
+        for (let i = 0; i < 16; i++) {
+          const d = dir2D[i];
+          const py = shY + d.dv * armR * 1.12;
+          const pz = shZ + d.du * rootF.z * armR * 1.02;
+          const prof = evaluateBodyProfile(py * 0.5, p);
+          const rx = Math.max(0.05, prof.rx * 2.0);
+          const rz = (pz - prof.zCenter * 2.0) >= 0 ? Math.max(0.05, prof.rzFront * 2.0) : Math.max(0.05, prof.rzBack * 2.0);
+          const zn = clamp((pz - prof.zCenter * 2.0) / rz, -0.92, 0.92);
+          const surfX = side * rx * Math.sqrt(Math.max(0.05, 1 - zn * zn));
+          const px = surfX * 0.72 + shX * 0.28;
+          const v = mesh.verts[rootLoop[i]];
+          v.x = px;
+          v.y = py;
+          v.z = pz;
+          rootPts.push({ x: px, y: py, z: pz });
+        }
+        mesh.markLoopBlue(rootLoop);
+
+        // 腕の中心軌跡（肩の水平出発→滑らかなAポーズ上腕→肘曲げ前腕→ミトン手先）
+        const p0 = { x: shX, y: shY, z: shZ };
+        const dirUpper = {
+          x: side * Math.sin(angRad),
+          y: -Math.cos(angRad),
+          z: 0.02
+        };
+        const dirFore = v3Norm({
+          x: side * Math.sin(angRad * 0.88),
+          y: -Math.cos(angRad * 0.88) * Math.cos(elbowRad),
+          z: Math.sin(elbowRad) + 0.04
+        });
+
+        // 各断面仕様（計14断面：上腕→肘3ループ→前腕→手首3ループ→ミトン手）
+        const sections = [
+          { t: 0.08, rx: 1.05, ry: 1.02, blue: false, hand: 0 }, // 肩丸み
+          { t: 0.22, rx: 1.00, ry: 0.98, blue: false, hand: 0 }, // 上腕中
+          { t: 0.36, rx: 0.96, ry: 0.95, blue: false, hand: 0 }, // 肘ループ1
+          { t: 0.44, rx: 0.95, ry: 0.94, blue: true,  hand: 0 }, // 肘ループ2（中央青）
+          { t: 0.52, rx: 0.94, ry: 0.93, blue: false, hand: 0 }, // 肘ループ3
+          { t: 0.65, rx: 0.90, ry: 0.89, blue: false, hand: 0 }, // 前腕中
+          { t: 0.74, rx: p.wristPinch * 0.95, ry: p.wristPinch * 0.94, blue: false, hand: 0 }, // 手首1
+          { t: 0.79, rx: p.wristPinch * 0.90, ry: p.wristPinch * 0.89, blue: true,  hand: 0 }, // 手首2（中央青）
+          { t: 0.83, rx: p.wristPinch * 0.94, ry: p.wristPinch * 0.92, blue: false, hand: 0 }, // 手首3
+          { t: 0.89, rx: 0.96 * p.handScale,  ry: 0.88 * p.handScale,  blue: false, hand: 1 }, // 手のひら根元（親指付根）
+          { t: 0.94, rx: 0.98 * p.handScale,  ry: 0.86 * p.handScale,  blue: false, hand: 2 }, // 手のひら中央
+          { t: 0.98, rx: 0.78 * p.handScale,  ry: 0.70 * p.handScale,  blue: false, hand: 0 }, // 指先丸み
+          { t: 1.00, rx: 0.46 * p.handScale,  ry: 0.42 * p.handScale,  blue: false, hand: 0 }  // 指先キャップ境界
+        ];
+
+        // 中心線上の滑らかな座標評価（肩は外向き水平から自然にAポーズへ曲がる）
+        function evalArmCenter(t) {
+          const shoulderCurve = smoothstep(0.0, 0.22, t);
+          const elbowBlend = smoothstep(0.36, 0.56, t);
+          const s = t * armLen;
+          // 上腕成分と前腕成分を滑らかに統合
+          const shoulderOut = side * armR * 0.55 * (1 - Math.exp(-t * 9.0));
+          const vx = dirUpper.x * (1 - elbowBlend) + dirFore.x * elbowBlend;
+          const vy = dirUpper.y * (1 - elbowBlend) + dirFore.y * elbowBlend;
+          const vz = dirUpper.z * (1 - elbowBlend) + dirFore.z * elbowBlend;
+          const yDrop = vy * s * (0.35 + 0.65 * shoulderCurve);
+          return {
+            x: p0.x + shoulderOut + vx * s * shoulderCurve,
+            y: p0.y + yDrop,
+            z: p0.z + vz * s
+          };
+        }
+
+        // Bishop平行移動フレーム初期化（root時点での T, U, F）
+        let curF = { ...rootF };
+        let prevLoop = rootLoop;
+        let lastFrame = null;
+
+        for (let si = 0; si < sections.length; si++) {
+          const sec = sections[si];
+          const c = evalArmCenter(sec.t);
+          const cPrev = evalArmCenter(Math.max(0, sec.t - 0.02));
+          const cNext = evalArmCenter(Math.min(1.02, sec.t + 0.02));
+          const T = v3Norm(v3Sub(cNext, cPrev));
+
+          // curF を新しい接線 T に対して直交化（ねじれゼロを数学的に保証）
+          const dotFT = v3Dot(curF, T);
+          const F = v3Norm({
+            x: curF.x - T.x * dotFT,
+            y: curF.y - T.y * dotFT,
+            z: curF.z - T.z * dotFT
+          });
+          // U = T × F （t=0のとき (side,0,0) × (0,0,-side) = (0,+1,0) で完全一致！）
+          const U = v3Norm(v3Cross(T, F));
+          curF = F;
+          lastFrame = { c, T, U, F, rU: armR * sec.ry, rF: armR * sec.rx };
+
+          const currLoop = [];
+          for (let i = 0; i < 16; i++) {
+            const d = dir2D[i];
+            let rF = armR * sec.rx;
+            let rU = armR * sec.ry;
+
+            // 親指の出っ張り（前方向 +Z かつ内側 -U 寄りに滑らかに膨らませる）
+            let thumbPush = 0;
+            if (sec.hand > 0 && p.thumbSize > 0.0005) {
+              // F は (0, 0, -side) なので、前方(+Z)は d.du * (-side) > 0
+              const fwdDir = d.du * (-side);
+              const inDir = -d.dv;
+              if (fwdDir > 0.2) {
+                const w = Math.pow(Math.max(0, fwdDir), 1.8) * Math.max(0, 0.55 + 0.45 * inDir);
+                thumbPush = p.thumbSize * 2.0 * w * (sec.hand === 1 ? 1.0 : 0.72);
+              }
+            }
+
+            const px = c.x + F.x * (d.du * rF) + U.x * (d.dv * rU) + (thumbPush * 0.25 * -side);
+            const py = c.y + F.y * (d.du * rF) + U.y * (d.dv * rU);
+            const pz = c.z + F.z * (d.du * rF) + U.z * (d.dv * rU) + thumbPush;
+            currLoop.push(mesh.addVert(px, py, pz));
+          }
+
+          for (let i = 0; i < 16; i++) {
+            const j = (i + 1) % 16;
+            mesh.addQuad(prevLoop[i], prevLoop[j], currLoop[j], currLoop[i], 'arm');
+          }
+          if (sec.blue) {
+            mesh.markLoopBlue(currLoop);
+          }
+          prevLoop = currLoop;
+        }
+
+        // ミトン手先端を 4x4 オールクワッドグリッドキャップで丸く閉じる
+        const capGrid = [];
+        for (let iv = 0; iv <= 4; iv++) {
+          const row = [];
+          for (let iu = 0; iu <= 4; iu++) {
+            let loopIdx = -1;
+            if (iv === 0) loopIdx = iu;
+            else if (iu === 4) loopIdx = 4 + iv;
+            else if (iv === 4) loopIdx = 8 + (4 - iu);
+            else if (iu === 0) loopIdx = (12 + (4 - iv)) % 16;
+
+            if (loopIdx >= 0) {
+              row.push(prevLoop[loopIdx]);
+            } else {
+              const u = -1 + (2 * iu) / 4;
+              const v = -1 + (2 * iv) / 4;
+              const d = mapSquareToDisk(u, v);
+              const rad = Math.min(1, Math.hypot(d.x, d.z));
+              const bulge = Math.sqrt(Math.max(0, 1 - rad * rad)) * armR * 0.42 * p.handScale;
+              const px = lastFrame.c.x + lastFrame.F.x * (d.x * lastFrame.rF) + lastFrame.U.x * (d.z * lastFrame.rU) + lastFrame.T.x * bulge;
+              const py = lastFrame.c.y + lastFrame.F.y * (d.x * lastFrame.rF) + lastFrame.U.y * (d.z * lastFrame.rU) + lastFrame.T.y * bulge;
+              const pz = lastFrame.c.z + lastFrame.F.z * (d.x * lastFrame.rF) + lastFrame.U.z * (d.z * lastFrame.rU) + lastFrame.T.z * bulge;
+              row.push(mesh.addVert(px, py, pz));
+            }
+          }
+          capGrid.push(row);
+        }
+
+        for (let iv = 0; iv < 4; iv++) {
+          for (let iu = 0; iu < 4; iu++) {
+            // 外向き +T（F × U = -T なので U × F = +T → (iu,iv)->(iu,iv+1)->(iu+1,iv+1)->(iu+1,iv) を確認）
+            // 境界 iv=0 で prevLoop は iu: 0->4 を進むので、capGrid は iv=0 で iu: 4->0 を進めると一致
+            // つまり (iu, iv), (iu, iv+1), (iu+1, iv+1), (iu+1, iv) が境界と完全逆向きの整合した法線！
+            mesh.addQuad(
+              capGrid[iv][iu],
+              capGrid[iv + 1][iu],
+              capGrid[iv + 1][iu + 1],
+              capGrid[iv][iu + 1],
+              'arm'
+            );
+          }
+        }
+      }
+
+      /**
+       * 脚＆足のシームレス押し出し（股関節ボウル整合→太もも→膝3ループ→すね→足首3ループ→平底足→4x4キャップ）
+       */
+      function buildLeg(mesh, botGrid, x0, x1, z0, z1, side, p, botBowlInfo, evalBotBowlY) {
+        const W = x1 - x0; // 4
+        const D = z1 - z0; // 4
+
+        // 底面キャップ (外向き -Y) から見たときのパッチ境界16頂点（CCW順序）
+        const rootLoop = [];
+        const uvLoop = [];
+        for (let i = 0; i < W; i++) {
+          rootLoop.push(botGrid[z0][x0 + i]);
+          uvLoop.push({ u: -1 + (2 * i) / W, v: -1 });
+        }
+        for (let i = 0; i < D; i++) {
+          rootLoop.push(botGrid[z0 + i][x1]);
+          uvLoop.push({ u: 1, v: -1 + (2 * i) / D });
+        }
+        for (let i = 0; i < W; i++) {
+          rootLoop.push(botGrid[z1][x1 - i]);
+          uvLoop.push({ u: 1 - (2 * i) / W, v: 1 });
+        }
+        for (let i = 0; i < D; i++) {
+          rootLoop.push(botGrid[z1 - i][x0]);
+          uvLoop.push({ u: -1, v: 1 - (2 * i) / D });
+        }
+
+        // 各点の水平方向単位ベクトル (dx: +X右, dz: +Z前)
+        const ringDirs = uvLoop.map(({ u, v }) => {
+          const d = mapSquareToDisk(u, v);
+          const len = Math.hypot(d.x, d.z) || 1;
+          return { dx: d.x / len, dz: d.z / len, u, v };
+        });
+
+        const hipX = side * p.legSpacing * 2.0;
+        const radXBase = p.legThickness * 2.0;
+        const radZBase = p.legThickness * 2.0 * 1.04;
+        const splayRad = (p.legSplayDeg * Math.PI) / 180;
+
+        // 股関節付け根ループを骨盤ボウル曲面上に収まるよう配置（外周越え・裏返り・ねじれを完全防止）
+        const minInnerGap = 0.022;
+        const rootRx = Math.min(radXBase * 0.96, Math.max(0.045, Math.abs(hipX) - minInnerGap));
+        const rootRz = radZBase * 0.96;
+        const rootPts = [];
+        let minRootYN = Infinity;
+        let sumRootYN = 0;
+
+        for (let i = 0; i < 16; i++) {
+          const v = mesh.verts[rootLoop[i]];
+          const d = ringDirs[i];
+          let tx = hipX + d.dx * rootRx;
+          let tz = botBowlInfo.zc + d.dz * rootRz;
+
+          // 胴体底面リム(eRad=1.0)の内側 88% 以内へ滑らかに収め、外周クワッドの折り返しを防止
+          const dz = tz - botBowlInfo.zc;
+          const rzLim = dz >= 0 ? botBowlInfo.rzF : botBowlInfo.rzB;
+          const eRad = Math.hypot(tx / botBowlInfo.rx, dz / rzLim);
+          if (eRad > 0.88) {
+            const s = 0.88 / eRad;
+            tx *= s;
+            tz = botBowlInfo.zc + dz * s;
+          }
+          // 股間中央線(x=0)を越えないよう安全ガード
+          if (tx * side < minInnerGap) {
+            tx = side * minInnerGap;
+          }
+
+          const bowl = evalBotBowlY(tx, tz);
+          v.x = tx;
+          v.y = bowl.y;
+          v.z = tz;
+          rootPts.push({ x: tx, y: bowl.y, z: tz, yN: bowl.yN });
+          if (bowl.yN < minRootYN) minRootYN = bowl.yN;
+          sumRootYN += bowl.yN;
+        }
+        const avgRootY = (sumRootYN / 16) * 2.0;
+        mesh.markLoopBlue(rootLoop);
+
+        // 脚〜足の高さリング仕様（yNorm = 0.00 が地面 0%）
+        const fh = p.footHeight;
+        const footRx = p.footWidth * 0.5 * 2.0;
+        const footRz = p.footLength * 0.5 * 2.0;
+        const footFwd = p.footForward * 2.0;
+
+        const maxAnkleTop = Math.max(fh * 0.78, minRootYN - 0.018);
+        const ankleTopN = Math.min(fh + 0.012, maxAnkleTop);
+        const ankleMidN = Math.min(fh + 0.005, ankleTopN - 0.005);
+        const ankleBotN = Math.min(Math.max(fh * 0.72, fh - 0.003), ankleMidN - 0.005);
+
+        const upperSections = [
+          { f: 0.22, rx: radXBase * 1.00, rz: radZBase * 1.00, zOff: 0.000, blue: false }, // 太もも
+          { f: 0.42, rx: radXBase * 0.97, rz: radZBase * 0.97, zOff: 0.002, blue: false }, // 膝ループ1
+          { f: 0.56, rx: radXBase * 0.95, rz: radZBase * 0.95, zOff: 0.004, blue: true  }, // 膝ループ2（中央青）
+          { f: 0.70, rx: radXBase * 0.93, rz: radZBase * 0.93, zOff: 0.005, blue: false }, // 膝ループ3
+          { f: 0.85, rx: radXBase * 0.90, rz: radZBase * 0.90, zOff: 0.007, blue: false }, // すね
+          { f: 1.00, rx: radXBase * p.anklePinch * 1.04, rz: radZBase * p.anklePinch * 1.04, zOff: 0.009, blue: false } // 足首1（ここから完全水平）
+        ];
+
+        const lowerSections = [
+          { yN: ankleMidN, rx: radXBase * p.anklePinch,        rz: radZBase * p.anklePinch,        zOff: 0.012, blue: true  }, // 足首2（中央青）
+          { yN: ankleBotN, rx: radXBase * p.anklePinch * 1.05, rz: radZBase * p.anklePinch * 1.08, zOff: 0.018, blue: false }, // 足首3
+          { yN: fh * 0.62, rx: footRx * 0.96, rz: footRz * 0.94, zOff: footFwd * 0.78, blue: false, isFoot: true }, // 足甲
+          { yN: fh * 0.24, rx: footRx * 1.01, rz: footRz * 1.01, zOff: footFwd * 1.00, blue: false, isFoot: true }, // 足側面
+          { yN: 0.003,     rx: footRx * 0.95, rz: footRz * 0.95, zOff: footFwd * 0.98, blue: false, isFoot: true }, // 足底面縁
+          { yN: 0.000,     rx: footRx * 0.78, rz: footRz * 0.78, zOff: footFwd * 0.95, blue: false, isFoot: true }  // 接地底面キャップ境界
+        ];
+
+        let prevLoop = rootLoop;
+        let lastSec = null;
+
+        // 上部（股関節〜足首1）：ボウル曲面の付け根から滑らかに水平断面へ移行
+        for (const sec of upperSections) {
+          const blendXZ = smoothstep(0.0, 0.50, sec.f);
+          const currLoop = [];
+          for (let i = 0; i < 16; i++) {
+            const d = ringDirs[i];
+            const rp = rootPts[i];
+            const cy = (rp.yN * (1 - sec.f) + ankleTopN * sec.f) * 2.0;
+            const drop = Math.max(0, avgRootY - cy);
+            const cx = hipX + side * Math.sin(splayRad) * drop;
+            const targetX = cx + d.dx * sec.rx;
+            const targetZ = sec.zOff + d.dz * sec.rz;
+            const px = rp.x * (1 - blendXZ) + targetX * blendXZ;
+            const pz = rp.z * (1 - blendXZ) + targetZ * blendXZ;
+            currLoop.push(mesh.addVert(px, cy, pz));
+          }
+
+          for (let i = 0; i < 16; i++) {
+            const j = (i + 1) % 16;
+            mesh.addQuad(prevLoop[i], prevLoop[j], currLoop[j], currLoop[i], 'leg');
+          }
+          if (sec.blue) {
+            mesh.markLoopBlue(currLoop);
+          }
+          prevLoop = currLoop;
+        }
+
+        // 下部（足首2〜接地底面）
+        for (const sec of lowerSections) {
+          const cy = sec.yN * 2.0;
+          const drop = Math.max(0, avgRootY - cy);
+          const cx = hipX + side * Math.sin(splayRad) * drop;
+          const cz = sec.zOff;
+          lastSec = { cx, cy, cz, rx: sec.rx, rz: sec.rz };
+
+          const currLoop = [];
+          for (let i = 0; i < 16; i++) {
+            const d = ringDirs[i];
+            const toeBoost = (sec.isFoot && d.dz > 0) ? (1.0 + 0.08 * d.dz) : 1.0;
+            const px = cx + d.dx * sec.rx;
+            const pz = cz + d.dz * sec.rz * toeBoost;
+            currLoop.push(mesh.addVert(px, cy, pz));
+          }
+
+          for (let i = 0; i < 16; i++) {
+            const j = (i + 1) % 16;
+            mesh.addQuad(prevLoop[i], prevLoop[j], currLoop[j], currLoop[i], 'leg');
+          }
+          if (sec.blue) {
+            mesh.markLoopBlue(currLoop);
+          }
+          prevLoop = currLoop;
+        }
+
+        // 足底（Y = 0.0 完全フラット）を 4x4 オールクワッドグリッドキャップで閉じる
+        const soleGrid = [];
+        for (let iv = 0; iv <= 4; iv++) {
+          const row = [];
+          for (let iu = 0; iu <= 4; iu++) {
+            let loopIdx = -1;
+            if (iv === 0) loopIdx = iu;
+            else if (iu === 4) loopIdx = 4 + iv;
+            else if (iv === 4) loopIdx = 8 + (4 - iu);
+            else if (iu === 0) loopIdx = (12 + (4 - iv)) % 16;
+
+            if (loopIdx >= 0) {
+              row.push(prevLoop[loopIdx]);
+            } else {
+              const u = -1 + (2 * iu) / 4;
+              const v = -1 + (2 * iv) / 4;
+              const d = mapSquareToDisk(u, v);
+              const px = lastSec.cx + d.x * lastSec.rx;
+              const pz = lastSec.cz + d.z * lastSec.rz;
+              row.push(mesh.addVert(px, 0.0, pz));
+            }
+          }
+          soleGrid.push(row);
+        }
+
+        for (let iv = 0; iv < 4; iv++) {
+          for (let iu = 0; iu < 4; iu++) {
+            // 外向き -Y（足底）
+            mesh.addQuad(
+              soleGrid[iv][iu],
+              soleGrid[iv][iu + 1],
+              soleGrid[iv + 1][iu + 1],
+              soleGrid[iv + 1][iu],
+              'leg'
+            );
+          }
+        }
+      }
+
+      /* =========================================================================
+       * 5. Catmull-Clark サブディビジョン（100%オールクワッド保持）
+       * ========================================================================= */
+      function subdivideCatmullClark(src) {
+        const out = new QuadMesh();
+        const V = src.verts.length;
+        const F = src.quads.length;
+
+        // 1. 面点（Face Points）
+        const facePts = new Array(F);
+        for (let f = 0; f < F; f++) {
+          const [a, b, c, d] = src.quads[f];
+          const va = src.verts[a], vb = src.verts[b], vc = src.verts[c], vd = src.verts[d];
+          facePts[f] = {
+            x: (va.x + vb.x + vc.x + vd.x) * 0.25,
+            y: (va.y + vb.y + vc.y + vd.y) * 0.25,
+            z: (va.z + vb.z + vc.z + vd.z) * 0.25
+          };
+        }
+
+        // 2. エッジ辞書＆頂点隣接情報
+        const edgeMap = new Map();
+        const vertFaces = Array.from({ length: V }, () => []);
+        const vertEdges = Array.from({ length: V }, () => []);
+
+        for (let f = 0; f < F; f++) {
+          const q = src.quads[f];
+          for (let i = 0; i < 4; i++) {
+            const v0 = q[i];
+            const v1 = q[(i + 1) % 4];
+            vertFaces[v0].push(f);
+            const key = src.edgeKey(v0, v1);
+            let e = edgeMap.get(key);
+            if (!e) {
+              e = { a: Math.min(v0, v1), b: Math.max(v0, v1), faces: [], key };
+              edgeMap.set(key, e);
+              vertEdges[e.a].push(e);
+              vertEdges[e.b].push(e);
+            }
+            e.faces.push(f);
+          }
+        }
+
+        // 3. 新頂点位置（元の頂点）
+        const newVertIndices = new Array(V);
+        for (let vi = 0; vi < V; vi++) {
+          const P = src.verts[vi];
+          const fs = vertFaces[vi];
+          const es = vertEdges[vi];
+          const n = fs.length;
+          if (n < 2) {
+            newVertIndices[vi] = out.addVert(P.x, P.y, P.z);
+            continue;
+          }
+          // 接地フラット保護（y = 0 は底面を維持）
+          let fx = 0, fy = 0, fz = 0;
+          for (const fi of fs) {
+            fx += facePts[fi].x;
+            fy += facePts[fi].y;
+            fz += facePts[fi].z;
+          }
+          fx /= n; fy /= n; fz /= n;
+
+          let rx = 0, ry = 0, rz = 0;
+          const ne = es.length || 1;
+          for (const e of es) {
+            const va = src.verts[e.a], vb = src.verts[e.b];
+            rx += (va.x + vb.x) * 0.5;
+            ry += (va.y + vb.y) * 0.5;
+            rz += (va.z + vb.z) * 0.5;
+          }
+          rx /= ne; ry /= ne; rz /= ne;
+
+          const nx = (fx + 2 * rx + (n - 3) * P.x) / n;
+          let ny = (fy + 2 * ry + (n - 3) * P.y) / n;
+          const nz = (fz + 2 * rz + (n - 3) * P.z) / n;
+          if (P.y <= 0.0005) ny = 0.0;
+          newVertIndices[vi] = out.addVert(nx, ny, nz);
+        }
+
+        // 4. 面点インデックス登録
+        const faceVertIndices = new Array(F);
+        for (let f = 0; f < F; f++) {
+          const fp = facePts[f];
+          faceVertIndices[f] = out.addVert(fp.x, fp.y <= 0.0005 ? 0.0 : fp.y, fp.z);
+        }
+
+        // 5. エッジ点インデックス登録＆青/シームエッジ継承
+        const edgeVertIndex = new Map();
+        for (const [key, e] of edgeMap.entries()) {
+          const va = src.verts[e.a], vb = src.verts[e.b];
+          let ex = (va.x + vb.x) * 0.5;
+          let ey = (va.y + vb.y) * 0.5;
+          let ez = (va.z + vb.z) * 0.5;
+          if (e.faces.length === 2) {
+            const f0 = facePts[e.faces[0]], f1 = facePts[e.faces[1]];
+            ex = (va.x + vb.x + f0.x + f1.x) * 0.25;
+            ey = (va.y + vb.y + f0.y + f1.y) * 0.25;
+            ez = (va.z + vb.z + f0.z + f1.z) * 0.25;
+          }
+          if (va.y <= 0.0005 && vb.y <= 0.0005) ey = 0.0;
+          const eIdx = out.addVert(ex, ey, ez);
+          edgeVertIndex.set(key, eIdx);
+
+          if (src.blueEdges.has(key)) {
+            out.markBlueEdge(newVertIndices[e.a], eIdx);
+            out.markBlueEdge(eIdx, newVertIndices[e.b]);
+          }
+          if (src.seamEdges.has(key)) {
+            out.markSeamEdge(newVertIndices[e.a], eIdx);
+            out.markSeamEdge(eIdx, newVertIndices[e.b]);
+          }
+        }
+
+        // 6. 各クワッドを4枚のクワッドへ分割
+        for (let f = 0; f < F; f++) {
+          const [a, b, c, d] = src.quads[f];
+          const grp = src.quadGroups[f];
+          const va = newVertIndices[a];
+          const vb = newVertIndices[b];
+          const vc = newVertIndices[c];
+          const vd = newVertIndices[d];
+          const eab = edgeVertIndex.get(src.edgeKey(a, b));
+          const ebc = edgeVertIndex.get(src.edgeKey(b, c));
+          const ecd = edgeVertIndex.get(src.edgeKey(c, d));
+          const eda = edgeVertIndex.get(src.edgeKey(d, a));
+          const vf = faceVertIndices[f];
+
+          out.addQuad(va, eab, vf, eda, grp);
+          out.addQuad(eab, vb, ebc, vf, grp);
+          out.addQuad(vf, ebc, vc, ecd, grp);
+          out.addQuad(eda, vf, ecd, vd, grp);
+        }
+
+        return out;
+      }
+
+      /* =========================================================================
+       * 6. Three.js レンダリング＆カメラ（3面図同期・各正投影・3D自由オービット）
+       * ========================================================================= */
+      let renderer, scene, perspCamera, orthoCamera;
+      let modelRootGroup;       // 3面図同期時は3体（正面・側面・背面）、単体ビュー時は1体を格納
+      let currentQuadMesh = null;
+      let renderObjects = { bodyMats: [], wireMats: [], blueMats: [], seamMats: [] };
+
+      // 3D自由カメラ オービット状態
+      const orbit = {
+        theta: 0.42,
+        phi: 1.38,
+        radius: 3.6,
+        targetY: 1.0,
+        dragging: false,
+        lastX: 0,
+        lastY: 0
+      };
+
+      // 資料ドラッグ移動状態
+      const refDrag = {
+        active: false,
+        lastX: 0,
+        lastY: 0
+      };
+
+      // 正投影3Dモデル位置合わせドラッグ状態
+      const orthoPan = {
+        active: false,
+        lastX: 0,
+        lastY: 0
+      };
+
+      function getActiveOrthoAlign() {
+        if (!state.orthoAlign[state.viewMode]) {
+          state.orthoAlign[state.viewMode] = { x: 0.0, y: 0.0, zoom: 1.0 };
+        }
+        return state.orthoAlign[state.viewMode];
+      }
+
+      function initThree() {
+        const canvas = document.getElementById('viewport-canvas');
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.outputEncoding = THREE.sRGBEncoding;
+
+        scene = new THREE.Scene();
+
+        perspCamera = new THREE.PerspectiveCamera(34, 1, 0.05, 100);
+        orthoCamera = new THREE.OrthographicCamera(-2, 2, 2, -2, -20, 40);
+
+        // クレイモデリング風 3点スタジオライティング
+        const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 0.72);
+        hemi.position.set(0, 6, 0);
+        scene.add(hemi);
+
+        const keyLight = new THREE.DirectionalLight(0xffffff, 0.72);
+        keyLight.position.set(3.5, 5.5, 5.0);
+        scene.add(keyLight);
+
+        const fillLight = new THREE.DirectionalLight(0xe2e8f0, 0.38);
+        fillLight.position.set(-4.5, 2.5, 3.0);
+        scene.add(fillLight);
+
+        const rimLight = new THREE.DirectionalLight(0xbfdbfe, 0.30);
+        rimLight.position.set(0.0, 4.0, -5.0);
+        scene.add(rimLight);
+
+        modelRootGroup = new THREE.Group();
+        scene.add(modelRootGroup);
+
+        handleResize();
+      }
+
+      /**
+       * QuadMesh から Three.js Group（ソリッド＋クワッドワイヤー＋青ループ＋シーム線）を構築
+       */
+      function createThreeMeshGroup(qmesh) {
+        const group = new THREE.Group();
+
+        // マテリアル群（部位別クレイシェーディング）
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: 0xe6e9ee,
+          roughness: 0.78,
+          metalness: 0.04,
+          transparent: state.meshOpacity < 0.99,
+          opacity: state.meshOpacity,
+          polygonOffset: true,
+          polygonOffsetFactor: 1.2,
+          polygonOffsetUnits: 1.2,
+          side: THREE.DoubleSide
+        });
+        const faceMat = new THREE.MeshStandardMaterial({
+          color: 0xdfe4eb,
+          roughness: 0.74,
+          metalness: 0.03,
+          transparent: state.meshOpacity < 0.99,
+          opacity: state.meshOpacity,
+          polygonOffset: true,
+          polygonOffsetFactor: 1.2,
+          polygonOffsetUnits: 1.2,
+          side: THREE.DoubleSide
+        });
+        const darkMat = new THREE.MeshStandardMaterial({
+          color: 0x262d38,
+          roughness: 0.35,
+          metalness: 0.08,
+          transparent: state.meshOpacity < 0.99,
+          opacity: state.meshOpacity
+        });
+
+        const wireMat = new THREE.LineBasicMaterial({
+          color: 0x475569,
+          transparent: true,
+          opacity: state.wireOpacity,
+          visible: state.showWire
+        });
+        const blueMat = new THREE.LineBasicMaterial({
+          color: 0x2563eb,
+          transparent: true,
+          opacity: 0.95,
+          visible: state.showBlueLoops
+        });
+        const seamMat = new THREE.LineBasicMaterial({
+          color: 0x1d4ed8,
+          transparent: true,
+          opacity: 0.92,
+          visible: state.showCenterSeam
+        });
+
+        renderObjects.bodyMats.push(bodyMat, faceMat, darkMat);
+        renderObjects.wireMats.push(wireMat);
+        renderObjects.blueMats.push(blueMat);
+        renderObjects.seamMats.push(seamMat);
+
+        // 部位別三角形バッファ構築（表示用のみ三角形化、実データ＆ワイヤーは100%オールクワッド）
+        const buckets = { body: [], face: [], dark: [] };
+        for (let f = 0; f < qmesh.quads.length; f++) {
+          const [a, b, c, d] = qmesh.quads[f];
+          const grp = qmesh.quadGroups[f];
+          const dst = (grp === 'eye' || grp === 'mouth') ? buckets.dark : (grp === 'face' ? buckets.face : buckets.body);
+          dst.push(a, b, c, a, c, d);
+        }
+
+        const posArray = new Float32Array(qmesh.verts.length * 3);
+        for (let i = 0; i < qmesh.verts.length; i++) {
+          posArray[i * 3] = qmesh.verts[i].x;
+          posArray[i * 3 + 1] = qmesh.verts[i].y;
+          posArray[i * 3 + 2] = qmesh.verts[i].z;
+        }
+
+        function addSurface(indices, mat) {
+          if (indices.length === 0) return;
+          const geom = new THREE.BufferGeometry();
+          geom.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+          geom.setIndex(indices);
+          geom.computeVertexNormals();
+          group.add(new THREE.Mesh(geom, mat));
+        }
+        addSurface(buckets.body, bodyMat);
+        addSurface(buckets.face, faceMat);
+        addSurface(buckets.dark, darkMat);
+
+        // 純粋クワッドエッジのみを抽出（対角線は一切描画しない！）
+        const normalLines = [];
+        const blueLines = [];
+        const seamLines = [];
+        const seenEdges = new Set();
+
+        for (let f = 0; f < qmesh.quads.length; f++) {
+          const q = qmesh.quads[f];
+          for (let i = 0; i < 4; i++) {
+            const a = q[i];
+            const b = q[(i + 1) % 4];
+            const key = qmesh.edgeKey(a, b);
+            if (seenEdges.has(key)) continue;
+            seenEdges.add(key);
+
+            const va = qmesh.verts[a];
+            const vb = qmesh.verts[b];
+            if (qmesh.seamEdges.has(key)) {
+              seamLines.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+            } else if (qmesh.blueEdges.has(key)) {
+              blueLines.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+            } else {
+              normalLines.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+            }
+          }
+        }
+
+        function addLines(arr, mat, renderOrder = 1) {
+          if (arr.length === 0) return;
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+          const seg = new THREE.LineSegments(g, mat);
+          seg.renderOrder = renderOrder;
+          group.add(seg);
+        }
+        addLines(normalLines, wireMat, 1);
+        addLines(blueLines, blueMat, 2);
+        addLines(seamLines, seamMat, 3);
+
+        return group;
+      }
+
+      /**
+       * メッシュ再構築＆シーン配置（3面図同期 vs 単体ビュー）
+       */
+      function rebuildSceneMesh() {
+        try {
+          // 既存オブジェクトを破棄
+          while (modelRootGroup.children.length > 0) {
+            const child = modelRootGroup.children[0];
+            child.traverse((obj) => {
+              if (obj.geometry) obj.geometry.dispose();
+              if (obj.material) obj.material.dispose();
+            });
+            modelRootGroup.remove(child);
+          }
+          renderObjects = { bodyMats: [], wireMats: [], blueMats: [], seamMats: [] };
+
+          // 1. ベースオールクワッドメッシュ構築
+          let mesh = buildCharacterMesh(state.params);
+          if (state.subdLevel >= 1) {
+            mesh = subdivideCatmullClark(mesh);
+          }
+          currentQuadMesh = mesh;
+
+          // 統計更新
+          const quadCount = mesh.quads.length;
+          document.getElementById('stat-quads').textContent = quadCount.toLocaleString();
+          document.getElementById('stat-tris').textContent = (quadCount * 2).toLocaleString();
+          document.getElementById('stat-verts').textContent = mesh.verts.length.toLocaleString();
+
+          // 2. ビューモードに応じた配置
+          if (state.viewMode === 'SHEET') {
+            const gap = 1.65 * state.sheetGap;
+            const frontG = createThreeMeshGroup(mesh);
+            frontG.position.set(-gap, 0, 0);
+            frontG.rotation.y = 0;
+
+            const sideG = createThreeMeshGroup(mesh);
+            sideG.position.set(0, 0, 0);
+            sideG.rotation.y = -Math.PI * 0.5; // 資料側面図（左向き顔）に一致
+
+            const backG = createThreeMeshGroup(mesh);
+            backG.position.set(gap, 0, 0);
+            backG.rotation.y = Math.PI;
+
+            modelRootGroup.add(frontG, sideG, backG);
+          } else {
+            const singleG = createThreeMeshGroup(mesh);
+            if (state.viewMode === 'SIDE') singleG.rotation.y = -Math.PI * 0.5;
+            else if (state.viewMode === 'BACK') singleG.rotation.y = Math.PI;
+            else singleG.rotation.y = 0;
+            modelRootGroup.add(singleG);
+          }
+
+          updateCameraAndGuides();
+        } catch (err) {
+          console.error('Mesh rebuild error:', err);
+          showToast('メッシュ生成中にエラーが発生しました', 'error');
+        }
+      }
+
+      /**
+       * マテリアル透過・ワイヤー・青ループのみ高速反映
+       */
+      function syncVisualMaterials() {
+        const isTrans = state.meshOpacity < 0.99;
+        for (const m of renderObjects.bodyMats) {
+          m.opacity = state.meshOpacity;
+          m.transparent = isTrans;
+          m.depthWrite = state.meshOpacity > 0.35;
+          m.needsUpdate = true;
+        }
+        for (const m of renderObjects.wireMats) {
+          m.opacity = state.wireOpacity;
+          m.visible = state.showWire;
+        }
+        for (const m of renderObjects.blueMats) {
+          m.visible = state.showBlueLoops;
+        }
+        for (const m of renderObjects.seamMats) {
+          m.visible = state.showCenterSeam;
+        }
+      }
+
+      /**
+       * カメラ・3面図配置・0%〜100%比率ガイド線を同期更新
+       */
+      function updateCameraAndGuides() {
+        const container = document.getElementById('viewport-container');
+        if (!container || !renderer) return;
+        const w = Math.max(1, container.clientWidth);
+        const h = Math.max(1, container.clientHeight);
+        const aspect = w / h;
+
+        if (state.viewMode === 'PERSP') {
+          perspCamera.aspect = aspect;
+          perspCamera.updateProjectionMatrix();
+          const sinP = Math.sin(orbit.phi);
+          const cosP = Math.cos(orbit.phi);
+          perspCamera.position.set(
+            orbit.radius * sinP * Math.sin(orbit.theta),
+            orbit.targetY + orbit.radius * cosP,
+            orbit.radius * sinP * Math.cos(orbit.theta)
+          );
+          perspCamera.lookAt(0, orbit.targetY, 0);
+        } else {
+          // 正投影ビュー（3面図同期 or 正面/側面/背面）
+          const oa = getActiveOrthoAlign();
+          const baseHalfH = state.viewMode === 'SHEET' ? 1.55 : 1.28;
+          const halfH = baseHalfH / oa.zoom;
+          const halfW = halfH * aspect;
+          orthoCamera.left = -halfW;
+          orthoCamera.right = halfW;
+          orthoCamera.top = halfH;
+          orthoCamera.bottom = -halfH;
+          orthoCamera.position.set(-oa.x, 1.0 - oa.y, 10);
+          orthoCamera.lookAt(-oa.x, 1.0 - oa.y, 0);
+          orthoCamera.updateProjectionMatrix();
+        }
+
+        // 3面図同期の横間隔を即座反映
+        if (state.viewMode === 'SHEET' && modelRootGroup.children.length === 3) {
+          const gap = 1.65 * state.sheetGap;
+          modelRootGroup.children[0].position.x = -gap;
+          modelRootGroup.children[1].position.x = 0;
+          modelRootGroup.children[2].position.x = gap;
+        }
+
+        renderHeightGuides();
+      }
+
+      /**
+       * 0% / 25% / 50% / 75% / 100% 比率ガイド線の描画（正投影ビューのみ）
+       */
+      function renderHeightGuides() {
+        const overlay = document.getElementById('height-guides-overlay');
+        if (!overlay) return;
+        overlay.innerHTML = '';
+        if (!state.showHeightGuides || state.viewMode === 'PERSP') return;
+
+        const container = document.getElementById('viewport-container');
+        const h = container.clientHeight;
+        const marks = [
+          { pct: 100, y: 2.0, label: '100% 頭頂' },
+          { pct: 75,  y: 1.5, label: '75% 目ライン' },
+          { pct: 50,  y: 1.0, label: '50% 胸・肩' },
+          { pct: 25,  y: 0.5, label: '25% 腰・手先' },
+          { pct: 0,   y: 0.0, label: '0% 接地' }
+        ];
+
+        for (const m of marks) {
+          const v = new THREE.Vector3(0, m.y, 0).project(orthoCamera);
+          const py = (1 - v.y) * 0.5 * h;
+          if (py < -20 || py > h + 20) continue;
+
+          const line = document.createElement('div');
+          line.style.position = 'absolute';
+          line.style.left = '0';
+          line.style.right = '0';
+          line.style.top = `${py}px`;
+          line.style.borderTop = m.pct === 0 || m.pct === 100
+            ? '1px solid rgba(37, 99, 235, 0.45)'
+            : '1px dashed rgba(59, 130, 246, 0.35)';
+
+          const tag = document.createElement('span');
+          tag.textContent = m.label;
+          tag.className = 'text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white/80 text-blue-700 border border-blue-200/80 shadow-xs';
+          tag.style.position = 'absolute';
+          tag.style.left = '8px';
+          tag.style.top = '-10px';
+
+          line.appendChild(tag);
+          overlay.appendChild(line);
+        }
+      }
+
+      function handleResize() {
+        const container = document.getElementById('viewport-container');
+        if (!container || !renderer) return;
+        const w = Math.max(1, container.clientWidth);
+        const h = Math.max(1, container.clientHeight);
+        renderer.setSize(w, h, false);
+        updateCameraAndGuides();
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        if (!renderer || !scene) return;
+        const cam = state.viewMode === 'PERSP' ? perspCamera : orthoCamera;
+        renderer.render(scene, cam);
+      }
+
+      /* =========================================================================
+       * 7. 資料オーバーレイ制御（画像読込・乗算/背面トレース・ビュー別位置記憶）
+       * ========================================================================= */
+      function loadReferenceImageFile(file) {
+        if (!file) return;
+        const looksImage = (file.type && file.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(file.name || '');
+        if (!looksImage) {
+          showToast('画像ファイル（PNG / JPG / WebP）を選択してください', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => {
+          showToast('画像の読み込みに失敗しました', 'error');
+        };
+        reader.onload = (ev) => {
+          const img = document.getElementById('ref-image-el');
+          img.onload = () => {
+            state.refHasImage = true;
+            state.refVisible = true;
+            document.getElementById('chk-ref-visible').checked = true;
+            document.getElementById('ref-file-status').textContent = `読込済: ${file.name || '貼り付け画像'}`;
+            img.classList.remove('hidden');
+            // 画面にフィットする初期スケールを計算
+            const cont = document.getElementById('viewport-container');
+            const fitScale = Math.round(Math.min((cont.clientWidth * 0.92) / img.naturalWidth, (cont.clientHeight * 0.92) / img.naturalHeight) * 100);
+            const clamped = clamp(fitScale, 25, 250);
+            Object.keys(state.refAlign).forEach((k) => {
+              state.refAlign[k].scale = clamped;
+              state.refAlign[k].x = 0;
+              state.refAlign[k].y = 0;
+            });
+            syncRefAlignControls();
+            applyReferenceOverlayStyle();
+            showToast('資料画像を読み込みました。位置合わせして比較できます', 'success');
+          };
+          img.onerror = () => {
+            showToast('画像データの表示に失敗しました', 'error');
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function applyReferenceOverlayStyle() {
+        const layer = document.getElementById('ref-image-layer');
+        const img = document.getElementById('ref-image-el');
+        const align = state.refAlign[state.viewMode];
+
+        if (!state.refHasImage || !state.refVisible) {
+          img.classList.add('hidden');
+          return;
+        }
+        img.classList.remove('hidden');
+        img.style.opacity = String(align.opacity / 100);
+        img.style.transform = `translate(calc(-50% + ${align.x}px), calc(-50% + ${align.y}px)) scale(${align.scale / 100})`;
+
+        if (state.refMode === 'front-multiply') {
+          layer.style.zIndex = '12';
+          layer.style.mixBlendMode = 'multiply';
+        } else if (state.refMode === 'front-normal') {
+          layer.style.zIndex = '12';
+          layer.style.mixBlendMode = 'normal';
+        } else {
+          // 背面トレース
+          layer.style.zIndex = '2';
+          layer.style.mixBlendMode = 'normal';
+        }
+      }
+
+      function syncRefAlignControls() {
+        const align = state.refAlign[state.viewMode];
+        const map = [
+          ['rng-ref-opacity', 'val-ref-opacity', align.opacity, '%'],
+          ['rng-ref-scale',   'val-ref-scale',   align.scale,   '%'],
+          ['rng-ref-x',       'val-ref-x',       align.x,       'px'],
+          ['rng-ref-y',       'val-ref-y',       align.y,       'px']
+        ];
+        for (const [rngId, valId, val, unit] of map) {
+          const rng = document.getElementById(rngId);
+          const lbl = document.getElementById(valId);
+          if (rng) rng.value = val;
+          if (lbl) lbl.textContent = `${val}${unit}`;
+        }
+        const labels = { SHEET: '3面図同期', FRONT: '正面', SIDE: '側面', BACK: '背面', PERSP: '3D自由' };
+        const tag = document.getElementById('lbl-active-view-tag');
+        if (tag) tag.textContent = labels[state.viewMode] || state.viewMode;
+      }
+
+      function syncOrthoAlignControls() {
+        const oa = getActiveOrthoAlign();
+        const setPair = (rngId, valId, val, text) => {
+          const rng = document.getElementById(rngId);
+          const lbl = document.getElementById(valId);
+          if (rng) rng.value = val;
+          if (lbl) lbl.textContent = text;
+        };
+        setPair('rng-sheet-gap',  'val-sheet-gap',  state.sheetGap, state.sheetGap.toFixed(2));
+        setPair('rng-ortho-zoom', 'val-ortho-zoom', oa.zoom,        `${oa.zoom.toFixed(2)}x`);
+        setPair('rng-ortho-x',    'val-ortho-x',    oa.x,           oa.x.toFixed(2));
+        setPair('rng-ortho-y',    'val-ortho-y',    oa.y,           oa.y.toFixed(2));
+      }
+
+      function updateHudDragHint() {
+        const hint = document.getElementById('hud-drag-hint');
+        const canvas = document.getElementById('viewport-canvas');
+        if (!hint || !canvas) return;
+        if (state.refDragMode) {
+          hint.textContent = 'ドラッグ：資料画像移動 / ホイール：資料拡大縮小';
+          canvas.style.cursor = 'move';
+        } else if (state.viewMode === 'PERSP') {
+          hint.textContent = 'ドラッグ：3D回転 / ホイール：ズーム';
+          canvas.style.cursor = 'grab';
+        } else {
+          hint.textContent = 'ドラッグ：3Dモデル移動 / ホイール：モデル拡大縮小';
+          canvas.style.cursor = 'grab';
+        }
+      }
+
+      /* =========================================================================
+       * 8. スライダー誤操作防止ガード（青いツマミ付近を掴んだ時のみ反応）
+       * ========================================================================= */
+      function attachThumbOnlyGuard(sliderEl) {
+        if (!sliderEl || sliderEl.dataset.thumbGuarded === '1') return;
+        sliderEl.dataset.thumbGuarded = '1';
+
+        sliderEl.addEventListener('pointerdown', (e) => {
+          const rect = sliderEl.getBoundingClientRect();
+          const min = parseFloat(sliderEl.min) || 0;
+          const max = parseFloat(sliderEl.max) || 100;
+          const val = parseFloat(sliderEl.value) || 0;
+          const ratio = max > min ? (val - min) / (max - min) : 0;
+          const thumbHalf = 9;
+          const thumbCenterX = rect.left + thumbHalf + ratio * Math.max(1, rect.width - thumbHalf * 2);
+
+          // ツマミ中心から ±22px 以上離れたトラック誤タップ・スクロール接触をブロック
+          if (Math.abs(e.clientX - thumbCenterX) > 22) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        });
+
+        // スクロール時のマウスホイール誤変更も防止
+        sliderEl.addEventListener('wheel', (e) => {
+          if (document.activeElement === sliderEl) {
+            sliderEl.blur();
+          }
+        }, { passive: true });
+      }
+
+      /* =========================================================================
+       * 9. 右パネル パラメーターUI動的構築（−/＋微調整ボタン＋ツマミガード付）
+       * ========================================================================= */
+      const paramControlMap = new Map();
+
+      function buildParameterPanels() {
+        Object.entries(PARAM_SCHEMA).forEach(([tabKey, groups]) => {
+          const container = document.getElementById(`tab-${tabKey}`);
+          if (!container) return;
+          container.innerHTML = '';
+
+          for (const grp of groups) {
+            const card = document.createElement('div');
+            card.className = 'bg-slate-50/90 p-3 rounded-xl border border-slate-200 space-y-2.5';
+
+            const heading = document.createElement('p');
+            heading.className = 'text-xs font-bold text-slate-800 pb-1 border-b border-slate-200/80';
+            heading.textContent = grp.title;
+            card.appendChild(heading);
+
+            for (const item of grp.items) {
+              const wrap = document.createElement('div');
+              wrap.className = 'space-y-1';
+
+              const topRow = document.createElement('div');
+              topRow.className = 'flex items-center justify-between gap-1 text-[11px]';
+
+              const lbl = document.createElement('span');
+              lbl.className = 'text-slate-600 font-medium truncate';
+              lbl.textContent = item.label;
+
+              const rightBox = document.createElement('div');
+              rightBox.className = 'flex items-center gap-1 shrink-0';
+
+              const btnMinus = document.createElement('button');
+              btnMinus.type = 'button';
+              btnMinus.textContent = '−';
+              btnMinus.title = '1ステップ減らす';
+              btnMinus.className = 'w-5 h-5 rounded bg-white border border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-700 font-bold leading-none flex items-center justify-center';
+
+              const valSpan = document.createElement('span');
+              valSpan.className = 'font-mono text-[11px] text-slate-800 w-12 text-center font-semibold';
+
+              const btnPlus = document.createElement('button');
+              btnPlus.type = 'button';
+              btnPlus.textContent = '＋';
+              btnPlus.title = '1ステップ増やす';
+              btnPlus.className = 'w-5 h-5 rounded bg-white border border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-700 font-bold leading-none flex items-center justify-center';
+
+              rightBox.append(btnMinus, valSpan, btnPlus);
+              topRow.append(lbl, rightBox);
+
+              const input = document.createElement('input');
+              input.type = 'range';
+              input.min = item.min;
+              input.max = item.max;
+              input.step = item.step;
+              input.value = state.params[item.key];
+              input.className = 'studio-slider';
+              attachThumbOnlyGuard(input);
+
+              const decimals = item.step < 0.01 ? 3 : (item.step < 0.1 ? 2 : 1);
+              const updateVal = (nextVal) => {
+                const clamped = clamp(Number(nextVal), item.min, item.max);
+                const rounded = Number(clamped.toFixed(decimals));
+                state.params[item.key] = rounded;
+                input.value = rounded;
+                valSpan.textContent = rounded.toFixed(decimals);
+                const isChanged = Math.abs(rounded - DEFAULT_PARAMS[item.key]) > 1e-6;
+                valSpan.classList.toggle('text-indigo-600', isChanged);
+                scheduleMeshRebuild();
+              };
+
+              valSpan.textContent = Number(state.params[item.key]).toFixed(decimals);
+
+              input.addEventListener('input', () => updateVal(input.value));
+              btnMinus.addEventListener('click', () => updateVal(state.params[item.key] - item.step));
+              btnPlus.addEventListener('click', () => updateVal(state.params[item.key] + item.step));
+
+              wrap.append(topRow, input);
+              card.appendChild(wrap);
+              paramControlMap.set(item.key, { input, valSpan, decimals });
+            }
+
+            container.appendChild(card);
+          }
+        });
+      }
+
+      function syncAllParamControls() {
+        paramControlMap.forEach(({ input, valSpan, decimals }, key) => {
+          const v = state.params[key];
+          input.value = v;
+          valSpan.textContent = Number(v).toFixed(decimals);
+          const isChanged = Math.abs(v - DEFAULT_PARAMS[key]) > 1e-6;
+          valSpan.classList.toggle('text-indigo-600', isChanged);
+        });
+      }
+
+      let rebuildRaf = null;
+      function scheduleMeshRebuild() {
+        if (rebuildRaf) return;
+        rebuildRaf = requestAnimationFrame(() => {
+          rebuildRaf = null;
+          rebuildSceneMesh();
+        });
+      }
+
+      /* =========================================================================
+       * 10. Gemini 基準値補正プロンプト生成＆クリップボードコピー
+       * ========================================================================= */
+      function buildGeminiCorrectionText(includeAll) {
+        const diffLines = [];
+        for (const key of Object.keys(DEFAULT_PARAMS)) {
+          const cur = Number(state.params[key]);
+          const def = Number(DEFAULT_PARAMS[key]);
+          if (Math.abs(cur - def) > 1e-6) {
+            diffLines.push(`  "${key}": ${cur}  // 基準値: ${def}`);
+          }
+        }
+
+        const header = `【3Dメッシュ 基準値（DEFAULT_PARAMS）補正依頼】\n資料と重ねて微調整した以下のパラメーターを、新しいデフォルト基準値として3Dモデルに反映してください。\n`;
+        const diffBlock = diffLines.length > 0
+          ? `\n■ 変更した項目（${diffLines.length}件）:\n{\n${diffLines.join(',\n')}\n}\n`
+          : `\n■ 変更した項目（0件）: 現在はすべて基準値のままです。\n`;
+
+        const fullBlock = includeAll
+          ? `\n■ 現在の全パラメーター（DEFAULT_PARAMS 完全版 JSON）:\n\`\`\`json\n${JSON.stringify(state.params, null, 2)}\n\`\`\``
+          : '';
+
+        return { text: header + diffBlock + fullBlock, diffCount: diffLines.length };
+      }
+
+      function copyTextToClipboard(text) {
+        const ta = document.getElementById('gemini-copy-textarea');
+        if (ta) {
+          ta.value = text;
+          ta.focus();
+          ta.select();
+          try {
+            const ok = document.execCommand('copy');
+            if (ok) {
+              showToast('クリップボードにコピーしました！そのままチャットへ貼り付けられます', 'success');
+              return;
+            }
+          } catch (e) {
+            // fallback
+          }
+        }
+        const hidden = document.createElement('textarea');
+        hidden.value = text;
+        hidden.style.position = 'fixed';
+        hidden.style.opacity = '0';
+        document.body.appendChild(hidden);
+        hidden.focus();
+        hidden.select();
+        try {
+          document.execCommand('copy');
+          showToast('クリップボードにコピーしました！', 'success');
+        } catch (err) {
+          showToast('テキスト欄を選択してコピーしてください', 'info');
+        } finally {
+          document.body.removeChild(hidden);
+        }
+      }
+
+      /* =========================================================================
+       * 11. 3Dデータ書き出し（純粋オールクワッドOBJ / GLTF 2.0 / 設定JSON）
+       * ========================================================================= */
+      function downloadFile(content, filename, mimeType) {
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }, 120);
+      }
+
+      function exportOBJ() {
+        if (!currentQuadMesh) return;
+        const m = currentQuadMesh;
+        const lines = [
+          '# 3D Character All-Quad Base Mesh',
+          `# Vertices: ${m.verts.length}, Quads: ${m.quads.length}`,
+          'o Character_AllQuad'
+        ];
+        for (const v of m.verts) {
+          lines.push(`v ${v.x.toFixed(6)} ${v.y.toFixed(6)} ${v.z.toFixed(6)}`);
+        }
+        let currentGrp = '';
+        for (let i = 0; i < m.quads.length; i++) {
+          const grp = m.quadGroups[i] || 'body';
+          if (grp !== currentGrp) {
+            lines.push(`g ${grp}`);
+            currentGrp = grp;
+          }
+          const [a, b, c, d] = m.quads[i];
+          lines.push(`f ${a + 1} ${b + 1} ${c + 1} ${d + 1}`);
+        }
+        downloadFile(lines.join('\n'), 'character_all_quad.obj', 'text/plain;charset=utf-8');
+        showToast(`純粋オールクワッドOBJを出力しました（${m.quads.length} Quads）`, 'success');
+      }
+
+      function exportGLTF() {
+        if (!currentQuadMesh) return;
+        const m = currentQuadMesh;
+        const positions = new Float32Array(m.verts.length * 3);
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (let i = 0; i < m.verts.length; i++) {
+          const v = m.verts[i];
+          positions[i * 3] = v.x;
+          positions[i * 3 + 1] = v.y;
+          positions[i * 3 + 2] = v.z;
+          if (v.x < minX) minX = v.x; if (v.x > maxX) maxX = v.x;
+          if (v.y < minY) minY = v.y; if (v.y > maxY) maxY = v.y;
+          if (v.z < minZ) minZ = v.z; if (v.z > maxZ) maxZ = v.z;
+        }
+        const indices = new Uint32Array(m.quads.length * 6);
+        for (let i = 0; i < m.quads.length; i++) {
+          const [a, b, c, d] = m.quads[i];
+          indices[i * 6] = a; indices[i * 6 + 1] = b; indices[i * 6 + 2] = c;
+          indices[i * 6 + 3] = a; indices[i * 6 + 4] = c; indices[i * 6 + 5] = d;
+        }
+
+        const posBytes = new Uint8Array(positions.buffer);
+        const idxBytes = new Uint8Array(indices.buffer);
+        const totalLen = posBytes.byteLength + idxBytes.byteLength;
+        const combined = new Uint8Array(totalLen);
+        combined.set(posBytes, 0);
+        combined.set(idxBytes, posBytes.byteLength);
+
+        let binStr = '';
+        for (let i = 0; i < combined.length; i++) binStr += String.fromCharCode(combined[i]);
+        const base64 = btoa(binStr);
+
+        const gltf = {
+          asset: { version: '2.0', generator: '3D Character Mesh Studio' },
+          scene: 0,
+          scenes: [{ nodes: [0] }],
+          nodes: [{ mesh: 0, name: 'Character' }],
+          meshes: [{
+            name: 'CharacterMesh',
+            primitives: [{
+              attributes: { POSITION: 0 },
+              indices: 1,
+              material: 0
+            }]
+          }],
+          materials: [{
+            name: 'ClayMaterial',
+            pbrMetallicRoughness: { baseColorFactor: [0.9, 0.91, 0.93, 1.0], metallicFactor: 0.05, roughnessFactor: 0.78 }
+          }],
+          buffers: [{
+            uri: `data:application/octet-stream;base64,${base64}`,
+            byteLength: totalLen
+          }],
+          bufferViews: [
+            { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength, target: 34962 },
+            { buffer: 0, byteOffset: posBytes.byteLength, byteLength: idxBytes.byteLength, target: 34963 }
+          ],
+          accessors: [
+            { bufferView: 0, componentType: 5126, count: m.verts.length, type: 'VEC3', min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+            { bufferView: 1, componentType: 5125, count: indices.length, type: 'SCALAR' }
+          ]
+        };
+        downloadFile(JSON.stringify(gltf, null, 2), 'character_mesh.gltf', 'model/gltf+json');
+        showToast('GLTF 2.0 データを出力しました', 'success');
+      }
+
+      /* =========================================================================
+       * 12. イベントバインディング＆ビュー切替
+       * ========================================================================= */
+      function setViewMode(mode) {
+        state.viewMode = mode;
+        document.querySelectorAll('.view-btn').forEach((btn) => {
+          const active = btn.dataset.view === mode;
+          btn.classList.toggle('bg-white', active);
+          btn.classList.toggle('text-blue-700', active);
+          btn.classList.toggle('shadow-sm', active);
+          btn.classList.toggle('text-slate-600', !active);
+        });
+        document.getElementById('sheet-labels').classList.toggle('hidden', mode !== 'SHEET');
+        document.getElementById('sheet-sync-controls').classList.toggle('hidden', mode === 'PERSP');
+        document.getElementById('sheet-gap-wrap').classList.toggle('hidden', mode !== 'SHEET');
+        syncRefAlignControls();
+        syncOrthoAlignControls();
+        updateHudDragHint();
+        applyReferenceOverlayStyle();
+        rebuildSceneMesh();
+      }
+
+      function setRefDragMode(enabled) {
+        state.refDragMode = enabled;
+        const btn = document.getElementById('btn-ref-drag-mode');
+        const lbl = document.getElementById('lbl-ref-drag-mode');
+        const banner = document.getElementById('drag-mode-banner');
+        lbl.textContent = `資料の直接ドラッグ移動：${enabled ? 'ON' : 'OFF'}`;
+        btn.classList.toggle('bg-blue-600', enabled);
+        btn.classList.toggle('text-white', enabled);
+        btn.classList.toggle('border-blue-600', enabled);
+        btn.classList.toggle('bg-white', !enabled);
+        btn.classList.toggle('text-slate-700', !enabled);
+        banner.classList.toggle('hidden', !enabled);
+        updateHudDragHint();
+      }
+
+      function bindEvents() {
+        // 既存の全レンジスライダーへ誤操作防止ガードを適用
+        document.querySelectorAll('input[type="range"].studio-slider').forEach(attachThumbOnlyGuard);
+
+        // ビュー切替ボタン
+        document.querySelectorAll('.view-btn').forEach((btn) => {
+          btn.addEventListener('click', () => setViewMode(btn.dataset.view));
+        });
+
+        // 左右パネル開閉（モバイル＆デスクトップ）
+        const leftPanel = document.getElementById('left-panel');
+        const rightPanel = document.getElementById('right-panel');
+        document.getElementById('btn-toggle-left').addEventListener('click', () => {
+          leftPanel.classList.toggle('hidden');
+          setTimeout(handleResize, 220);
+        });
+        document.getElementById('btn-close-left').addEventListener('click', () => {
+          leftPanel.classList.add('hidden');
+          setTimeout(handleResize, 220);
+        });
+        document.getElementById('btn-toggle-right').addEventListener('click', () => {
+          rightPanel.classList.toggle('hidden');
+          setTimeout(handleResize, 220);
+        });
+        document.getElementById('btn-close-right').addEventListener('click', () => {
+          rightPanel.classList.add('hidden');
+          setTimeout(handleResize, 220);
+        });
+
+        // 右パネルのタブ切替（体格 / 顔・目 / 腕・脚 / メッシュ）
+        document.querySelectorAll('.param-tab').forEach((tabBtn) => {
+          tabBtn.addEventListener('click', () => {
+            const target = tabBtn.dataset.tab;
+            document.querySelectorAll('.param-tab').forEach((b) => {
+              const active = b.dataset.tab === target;
+              b.classList.toggle('border-blue-600', active);
+              b.classList.toggle('text-blue-700', active);
+              b.classList.toggle('bg-white', active);
+              b.classList.toggle('border-transparent', !active);
+              b.classList.toggle('text-slate-500', !active);
+            });
+            document.querySelectorAll('.tab-content').forEach((panel) => {
+              panel.classList.toggle('hidden', panel.id !== `tab-${target}`);
+            });
+            const scrollEl = document.getElementById('params-scroll');
+            if (scrollEl) scrollEl.scrollTop = 0;
+          });
+        });
+
+        // 資料アップロード＆ドラッグ＆ドロップ＆クリップボード貼り付け
+        const dropzone = document.getElementById('ref-dropzone');
+        const fileInput = document.getElementById('ref-file-input');
+        const viewport = document.getElementById('viewport-container');
+
+        fileInput.addEventListener('change', (e) => {
+          if (e.target.files && e.target.files[0]) {
+            loadReferenceImageFile(e.target.files[0]);
+            e.target.value = '';
+          }
+        });
+
+        [dropzone, viewport].forEach((zone) => {
+          zone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            zone.classList.add('drop-active');
+          });
+          zone.addEventListener('dragleave', () => zone.classList.remove('drop-active'));
+          zone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            zone.classList.remove('drop-active');
+            if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+              loadReferenceImageFile(e.dataTransfer.files[0]);
+            }
+          });
+        });
+
+        // 画面外への誤ドロップでブラウザ遷移するのを防止
+        window.addEventListener('dragover', (e) => e.preventDefault());
+        window.addEventListener('drop', (e) => e.preventDefault());
+
+        // Ctrl+V / Cmd+V でクリップボード画像をそのまま資料読込
+        window.addEventListener('paste', (e) => {
+          const items = e.clipboardData && e.clipboardData.items;
+          if (!items) return;
+          for (const item of items) {
+            if (item.type && item.type.startsWith('image/')) {
+              const blob = item.getAsFile();
+              if (blob) {
+                loadReferenceImageFile(blob);
+                break;
+              }
+            }
+          }
+        });
+
+        // 資料オーバーレイ各種コントロール
+        document.getElementById('chk-ref-visible').addEventListener('change', (e) => {
+          state.refVisible = e.target.checked;
+          applyReferenceOverlayStyle();
+        });
+        document.getElementById('sel-ref-mode').addEventListener('change', (e) => {
+          state.refMode = e.target.value;
+          if (state.refMode === 'back-normal' && state.meshOpacity > 0.75) {
+            state.meshOpacity = 0.52;
+            document.getElementById('rng-mesh-opacity').value = 52;
+            document.getElementById('val-mesh-opacity').textContent = '52%';
+            syncVisualMaterials();
+          }
+          applyReferenceOverlayStyle();
+        });
+        document.getElementById('btn-ref-drag-mode').addEventListener('click', () => setRefDragMode(!state.refDragMode));
+        document.getElementById('btn-exit-drag-mode').addEventListener('click', () => setRefDragMode(false));
+
+        document.getElementById('btn-reset-ref-align').addEventListener('click', () => {
+          state.refAlign[state.viewMode] = { x: 0, y: 0, scale: 100, opacity: 65 };
+          syncRefAlignControls();
+          applyReferenceOverlayStyle();
+        });
+
+        document.getElementById('rng-ref-opacity').addEventListener('input', (e) => {
+          state.refAlign[state.viewMode].opacity = Number(e.target.value);
+          document.getElementById('val-ref-opacity').textContent = `${e.target.value}%`;
+          applyReferenceOverlayStyle();
+        });
+        document.getElementById('rng-ref-scale').addEventListener('input', (e) => {
+          state.refAlign[state.viewMode].scale = Number(e.target.value);
+          document.getElementById('val-ref-scale').textContent = `${e.target.value}%`;
+          applyReferenceOverlayStyle();
+        });
+        document.getElementById('rng-ref-x').addEventListener('input', (e) => {
+          state.refAlign[state.viewMode].x = Number(e.target.value);
+          document.getElementById('val-ref-x').textContent = `${e.target.value}px`;
+          applyReferenceOverlayStyle();
+        });
+        document.getElementById('rng-ref-y').addEventListener('input', (e) => {
+          state.refAlign[state.viewMode].y = Number(e.target.value);
+          document.getElementById('val-ref-y').textContent = `${e.target.value}px`;
+          applyReferenceOverlayStyle();
+        });
+
+        // 3Dモデル位置合わせスライダー（ビューごとに個別記憶）
+        document.getElementById('btn-reset-ortho-align').addEventListener('click', () => {
+          state.orthoAlign[state.viewMode] = { x: 0.0, y: 0.0, zoom: 1.0 };
+          if (state.viewMode === 'SHEET') state.sheetGap = 1.00;
+          syncOrthoAlignControls();
+          updateCameraAndGuides();
+        });
+        document.getElementById('rng-sheet-gap').addEventListener('input', (e) => {
+          state.sheetGap = Number(e.target.value);
+          document.getElementById('val-sheet-gap').textContent = state.sheetGap.toFixed(2);
+          updateCameraAndGuides();
+        });
+        document.getElementById('rng-ortho-zoom').addEventListener('input', (e) => {
+          const oa = getActiveOrthoAlign();
+          oa.zoom = Number(e.target.value);
+          document.getElementById('val-ortho-zoom').textContent = `${oa.zoom.toFixed(2)}x`;
+          updateCameraAndGuides();
+        });
+        document.getElementById('rng-ortho-x').addEventListener('input', (e) => {
+          const oa = getActiveOrthoAlign();
+          oa.x = Number(e.target.value);
+          document.getElementById('val-ortho-x').textContent = oa.x.toFixed(2);
+          updateCameraAndGuides();
+        });
+        document.getElementById('rng-ortho-y').addEventListener('input', (e) => {
+          const oa = getActiveOrthoAlign();
+          oa.y = Number(e.target.value);
+          document.getElementById('val-ortho-y').textContent = oa.y.toFixed(2);
+          updateCameraAndGuides();
+        });
+
+        // ガイド＆背景切替
+        document.getElementById('chk-height-guides').addEventListener('change', (e) => {
+          state.showHeightGuides = e.target.checked;
+          renderHeightGuides();
+        });
+        document.getElementById('chk-bg-grid').addEventListener('change', (e) => {
+          state.showBgGrid = e.target.checked;
+          applyBgTheme();
+        });
+
+        // メッシュ表示設定（トポロジータブ＆右下クイックバー）
+        document.getElementById('sel-subd-level').addEventListener('change', (e) => {
+          state.subdLevel = Number(e.target.value);
+          rebuildSceneMesh();
+        });
+        document.getElementById('rng-mesh-opacity').addEventListener('input', (e) => {
+          state.meshOpacity = Number(e.target.value) / 100;
+          document.getElementById('val-mesh-opacity').textContent = `${e.target.value}%`;
+          syncVisualMaterials();
+        });
+        document.getElementById('rng-wire-opacity').addEventListener('input', (e) => {
+          state.wireOpacity = Number(e.target.value) / 100;
+          document.getElementById('val-wire-opacity').textContent = `${e.target.value}%`;
+          syncVisualMaterials();
+        });
+        document.getElementById('chk-blue-loops').addEventListener('change', (e) => {
+          state.showBlueLoops = e.target.checked;
+          document.getElementById('qbtn-loops').classList.toggle('bg-blue-50', state.showBlueLoops);
+          document.getElementById('qbtn-loops').classList.toggle('text-blue-700', state.showBlueLoops);
+          syncVisualMaterials();
+        });
+        document.getElementById('chk-center-seam').addEventListener('change', (e) => {
+          state.showCenterSeam = e.target.checked;
+          syncVisualMaterials();
+        });
+
+        // 右下クイックバー
+        document.getElementById('qbtn-xray').addEventListener('click', (e) => {
+          const isXray = state.meshOpacity < 0.75;
+          state.meshOpacity = isXray ? 1.0 : 0.42;
+          document.getElementById('rng-mesh-opacity').value = Math.round(state.meshOpacity * 100);
+          document.getElementById('val-mesh-opacity').textContent = `${Math.round(state.meshOpacity * 100)}%`;
+          e.currentTarget.classList.toggle('bg-blue-50', !isXray);
+          e.currentTarget.classList.toggle('text-blue-700', !isXray);
+          syncVisualMaterials();
+        });
+        document.getElementById('qbtn-wire').addEventListener('click', (e) => {
+          state.showWire = !state.showWire;
+          e.currentTarget.classList.toggle('bg-blue-50', state.showWire);
+          e.currentTarget.classList.toggle('text-blue-700', state.showWire);
+          syncVisualMaterials();
+        });
+        document.getElementById('qbtn-loops').addEventListener('click', (e) => {
+          state.showBlueLoops = !state.showBlueLoops;
+          document.getElementById('chk-blue-loops').checked = state.showBlueLoops;
+          e.currentTarget.classList.toggle('bg-blue-50', state.showBlueLoops);
+          e.currentTarget.classList.toggle('text-blue-700', state.showBlueLoops);
+          syncVisualMaterials();
+        });
+        document.getElementById('qbtn-theme').addEventListener('click', () => {
+          state.darkBg = !state.darkBg;
+          applyBgTheme();
+        });
+
+        // 初期形状リセット
+        document.getElementById('btn-reset-params').addEventListener('click', () => {
+          state.params = { ...DEFAULT_PARAMS };
+          syncAllParamControls();
+          rebuildSceneMesh();
+          showToast('基準値（デフォルト形状）に戻しました', 'info');
+        });
+
+        // 書き出し・設定JSON保存/読込
+        document.getElementById('btn-export-obj').addEventListener('click', exportOBJ);
+        document.getElementById('btn-export-gltf').addEventListener('click', exportGLTF);
+
+        document.getElementById('btn-save-json').addEventListener('click', () => {
+          const payload = {
+            version: 2,
+            params: state.params,
+            sheetGap: state.sheetGap,
+            orthoAlign: state.orthoAlign,
+            refAlign: state.refAlign
+          };
+          downloadFile(JSON.stringify(payload, null, 2), 'character_mesh_settings.json', 'application/json');
+          showToast('調整設定をJSON保存しました', 'success');
+        });
+        const jsonInput = document.getElementById('json-file-input');
+        document.getElementById('btn-load-json').addEventListener('click', () => jsonInput.click());
+        jsonInput.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            try {
+              const data = JSON.parse(ev.target.result);
+              const incoming = data.params || data;
+              Object.keys(DEFAULT_PARAMS).forEach((k) => {
+                if (typeof incoming[k] === 'number' && !Number.isNaN(incoming[k])) {
+                  state.params[k] = incoming[k];
+                }
+              });
+              if (typeof data.sheetGap === 'number') state.sheetGap = data.sheetGap;
+              if (data.orthoAlign && typeof data.orthoAlign === 'object') {
+                Object.keys(state.orthoAlign).forEach((vk) => {
+                  if (data.orthoAlign[vk]) {
+                    state.orthoAlign[vk] = { ...state.orthoAlign[vk], ...data.orthoAlign[vk] };
+                  }
+                });
+              } else if (typeof data.orthoZoom === 'number' || typeof data.orthoOffsetY === 'number') {
+                Object.keys(state.orthoAlign).forEach((vk) => {
+                  if (typeof data.orthoZoom === 'number') state.orthoAlign[vk].zoom = data.orthoZoom;
+                  if (typeof data.orthoOffsetY === 'number') state.orthoAlign[vk].y = data.orthoOffsetY;
+                });
+              }
+              if (data.refAlign && typeof data.refAlign === 'object') {
+                Object.keys(state.refAlign).forEach((vk) => {
+                  if (data.refAlign[vk]) {
+                    state.refAlign[vk] = { ...state.refAlign[vk], ...data.refAlign[vk] };
+                  }
+                });
+              }
+              syncAllParamControls();
+              syncRefAlignControls();
+              syncOrthoAlignControls();
+              applyReferenceOverlayStyle();
+              rebuildSceneMesh();
+              showToast('設定JSONを読み込みました', 'success');
+            } catch (err) {
+              showToast('JSONファイルの形式が正しくありません', 'error');
+            }
+          };
+          reader.readAsText(file);
+          e.target.value = '';
+        });
+
+        // Gemini基準値補正モーダル
+        const modal = document.getElementById('gemini-copy-modal');
+        const chkAll = document.getElementById('chk-gemini-include-all');
+        const ta = document.getElementById('gemini-copy-textarea');
+        const summary = document.getElementById('gemini-diff-summary');
+
+        function refreshGeminiModal() {
+          const { text, diffCount } = buildGeminiCorrectionText(chkAll.checked);
+          ta.value = text;
+          summary.textContent = diffCount > 0
+            ? `基準値から変更された ${diffCount} 項目を抽出しました`
+            : '現在はすべての項目が基準値と同じです';
+        }
+        document.getElementById('btn-open-gemini-copy').addEventListener('click', () => {
+          refreshGeminiModal();
+          modal.classList.remove('hidden');
+          copyTextToClipboard(ta.value);
+        });
+        chkAll.addEventListener('change', refreshGeminiModal);
+        document.getElementById('btn-exec-gemini-copy').addEventListener('click', () => {
+          copyTextToClipboard(ta.value);
+        });
+        const closeGeminiModal = () => modal.classList.add('hidden');
+        document.getElementById('btn-close-gemini-modal').addEventListener('click', closeGeminiModal);
+        document.getElementById('btn-close-gemini-modal-2').addEventListener('click', closeGeminiModal);
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) closeGeminiModal();
+        });
+
+        // キャンバス操作（3D自由回転 / 正投影3Dモデル位置合わせ移動 / 資料ドラッグ移動 / ズーム）
+        const canvas = document.getElementById('viewport-canvas');
+        canvas.addEventListener('pointerdown', (e) => {
+          canvas.setPointerCapture(e.pointerId);
+          if (state.refDragMode) {
+            refDrag.active = true;
+            refDrag.lastX = e.clientX;
+            refDrag.lastY = e.clientY;
+          } else if (state.viewMode === 'PERSP') {
+            orbit.dragging = true;
+            orbit.lastX = e.clientX;
+            orbit.lastY = e.clientY;
+            canvas.style.cursor = 'grabbing';
+          } else {
+            orthoPan.active = true;
+            orthoPan.lastX = e.clientX;
+            orthoPan.lastY = e.clientY;
+            canvas.style.cursor = 'grabbing';
+          }
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+          if (refDrag.active) {
+            const dx = e.clientX - refDrag.lastX;
+            const dy = e.clientY - refDrag.lastY;
+            refDrag.lastX = e.clientX;
+            refDrag.lastY = e.clientY;
+            const align = state.refAlign[state.viewMode];
+            align.x = clamp(Math.round(align.x + dx), -800, 800);
+            align.y = clamp(Math.round(align.y + dy), -600, 600);
+            syncRefAlignControls();
+            applyReferenceOverlayStyle();
+          } else if (orthoPan.active && state.viewMode !== 'PERSP') {
+            const dx = e.clientX - orthoPan.lastX;
+            const dy = e.clientY - orthoPan.lastY;
+            orthoPan.lastX = e.clientX;
+            orthoPan.lastY = e.clientY;
+            const oa = getActiveOrthoAlign();
+            const h = Math.max(1, document.getElementById('viewport-container').clientHeight);
+            const baseHalfH = state.viewMode === 'SHEET' ? 1.55 : 1.28;
+            const worldPerPx = (2 * (baseHalfH / oa.zoom)) / h;
+            oa.x = clamp(Number((oa.x + dx * worldPerPx).toFixed(3)), -2.0, 2.0);
+            oa.y = clamp(Number((oa.y - dy * worldPerPx).toFixed(3)), -1.5, 1.5);
+            syncOrthoAlignControls();
+            updateCameraAndGuides();
+          } else if (orbit.dragging && state.viewMode === 'PERSP') {
+            const dx = e.clientX - orbit.lastX;
+            const dy = e.clientY - orbit.lastY;
+            orbit.lastX = e.clientX;
+            orbit.lastY = e.clientY;
+            orbit.theta -= dx * 0.009;
+            orbit.phi = clamp(orbit.phi - dy * 0.009, 0.12, Math.PI - 0.12);
+            updateCameraAndGuides();
+          }
+        });
+
+        const endPointer = () => {
+          refDrag.active = false;
+          orthoPan.active = false;
+          orbit.dragging = false;
+          updateHudDragHint();
+        };
+        canvas.addEventListener('pointerup', endPointer);
+        canvas.addEventListener('pointercancel', endPointer);
+
+        canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const delta = Math.sign(e.deltaY);
+          if (state.refDragMode) {
+            const align = state.refAlign[state.viewMode];
+            align.scale = clamp(align.scale - delta * 3, 20, 350);
+            syncRefAlignControls();
+            applyReferenceOverlayStyle();
+          } else if (state.viewMode === 'PERSP') {
+            orbit.radius = clamp(orbit.radius + delta * 0.22, 1.4, 8.5);
+            updateCameraAndGuides();
+          } else {
+            const oa = getActiveOrthoAlign();
+            oa.zoom = clamp(Number((oa.zoom - delta * 0.05).toFixed(2)), 0.45, 2.40);
+            syncOrthoAlignControls();
+            updateCameraAndGuides();
+          }
+        }, { passive: false });
+
+        window.addEventListener('resize', handleResize);
+      }
+
+      function applyBgTheme() {
+        const vp = document.getElementById('viewport-container');
+        vp.classList.remove('blueprint-grid-light', 'blueprint-grid-dark', 'bg-slate-100', 'bg-slate-900');
+        if (state.showBgGrid) {
+          vp.classList.add(state.darkBg ? 'blueprint-grid-dark' : 'blueprint-grid-light');
+        } else {
+          vp.classList.add(state.darkBg ? 'bg-slate-900' : 'bg-slate-100');
+        }
+      }
+
+      /* =========================================================================
+       * 13. 起動エントリーポイント（重複起動ガード付）
+       * ========================================================================= */
+      let booted = false;
+      function bootApp() {
+        if (booted) return;
+        booted = true;
+        try {
+          if (window.innerWidth < 640) {
+            document.getElementById('left-panel').classList.add('hidden');
+            document.getElementById('right-panel').classList.add('hidden');
+          }
+          buildParameterPanels();
+          initThree();
+          bindEvents();
+          setViewMode('SHEET');
+          animate();
+        } catch (err) {
+          console.error('Studio init error:', err);
+          showToast('初期化中にエラーが発生しました', 'error');
+        }
+      }
+
+      window.addEventListener('load', bootApp);
+      if (document.readyState === 'complete') {
+        bootApp();
+      }
+    })();
+  </script>
+</body>
+</html>

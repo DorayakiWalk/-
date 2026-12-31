@@ -212,6 +212,10 @@
             <label class="block text-[11px] font-medium text-slate-600 mb-1">表情を選ぶ（顔の曲面に投影されます）</label>
             <select id="sel-expression" class="w-full text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
           </div>
+          <label class="flex items-center gap-2 text-[11px] font-medium text-slate-600 cursor-pointer">
+            <input id="chk-face-visible" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
+            顔メッシュを表示
+          </label>
           <div>
             <label class="block text-[11px] font-medium text-slate-600 mb-1">顔まわりの毛</label>
             <select id="sel-expr-fur" class="w-full text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
@@ -360,6 +364,7 @@
           <div class="grid grid-cols-2 gap-1.5 pt-2">
             <button id="btn-save-json" class="py-1.5 px-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition">設定JSON保存</button>
             <button id="btn-load-json" class="py-1.5 px-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition">設定JSON読込</button>
+            <p class="text-[10px] text-slate-500 leading-relaxed col-span-2">形状・表情・位置合わせ・毛並みの設定が対象です。この端末には自動保存され、次回開いたときに復元されます。</p>
             <input id="json-file-input" type="file" accept=".json" class="hidden" />
           </div>
         </div>
@@ -3500,11 +3505,12 @@
 
         document.getElementById('btn-save-json').addEventListener('click', () => {
           const payload = {
-            version: 2,
+            version: 3,
             params: state.params,
             sheetGap: state.sheetGap,
             orthoAlign: state.orthoAlign,
-            refAlign: state.refAlign
+            refAlign: state.refAlign,
+            ...lookSettingsPayload()
           };
           downloadFile(JSON.stringify(payload, null, 2), 'character_mesh_settings.json', 'application/json');
           showToast('調整設定をJSON保存しました', 'success');
@@ -3549,6 +3555,7 @@
               syncOrthoAlignControls();
               applyReferenceOverlayStyle();
               rebuildSceneMesh();
+              applyLookSettings(data);
               showToast('設定JSONを読み込みました', 'success');
             } catch (err) {
               showToast('JSONファイルの形式が正しくありません', 'error');
@@ -3696,6 +3703,7 @@
       let exprZoom = 1;
 
       function applyExprTransform() {
+        persistSettings();
         if (!exprTex) return;
         const cx = exprIndex % 6;
         const ry = Math.floor(exprIndex / 6);
@@ -3708,9 +3716,11 @@
         exprTex.needsUpdate = true;
       }
       const faceMatsLive = [];
+      let faceMeshVisible = true;
 
       function refreshFaceMaterials() {
         for (const m of faceMatsLive) {
+          m.visible = faceMeshVisible;
           if (exprTex && exprEnabled) {
             m.map = exprTex;
             m.color.set(0xffffff);
@@ -3800,6 +3810,8 @@
           };
           img.src = url;
         });
+        const fchk = document.getElementById('chk-face-visible');
+        if (fchk) fchk.addEventListener('change', (e) => { faceMeshVisible = e.target.checked; refreshFaceMaterials(); persistSettings(); });
         const fsel = document.getElementById('sel-expr-fur');
         if (fsel) fsel.addEventListener('change', (e) => { exprMode = e.target.value; swapExprAtlas(); });
         const embedded = document.getElementById('expr-atlas-img');
@@ -3876,6 +3888,7 @@
         }
       }
       function refreshBodyMaterials() {
+        persistSettings();
         for (const m of shellMatsLive) {
           m.map = furTex || null;
           m.visible = furEnabled && !!furTex;
@@ -3949,6 +3962,80 @@
        * 13. 起動エントリーポイント（重複起動ガード付）
        * ========================================================================= */
       let booted = false;
+      let settingsReady = false;
+      const SETTINGS_KEY = 'daifuku3d-settings-v3';
+      function lookSettingsPayload() {
+        return {
+          expr: { index: exprIndex, enabled: exprEnabled, mode: exprMode, offX: exprOffX, offY: exprOffY, zoom: exprZoom },
+          fur: { enabled: furEnabled, scale: furScale, length: furLength },
+          faceMeshVisible: faceMeshVisible
+        };
+      }
+      function persistSettings() {
+        if (!settingsReady) return;
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+            version: 3, params: state.params, sheetGap: state.sheetGap,
+            orthoAlign: state.orthoAlign, refAlign: state.refAlign, ...lookSettingsPayload()
+          }));
+        } catch (e) { /* 保存できない環境では何もしない */ }
+      }
+      function syncLookControls() {
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+        const chk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
+        const txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        set('sel-expression', exprIndex);
+        chk('chk-expr-visible', exprEnabled);
+        set('sel-expr-fur', exprMode);
+        chk('chk-face-visible', faceMeshVisible);
+        set('rng-expr-x', exprOffX); txt('val-expr-x', Math.round(exprOffX * 100) + '%');
+        set('rng-expr-y', exprOffY); txt('val-expr-y', Math.round(exprOffY * 100) + '%');
+        set('rng-expr-zoom', exprZoom); txt('val-expr-zoom', Math.round(exprZoom * 100) + '%');
+        chk('chk-fur-visible', furEnabled);
+        set('rng-fur-scale', furScale); txt('val-fur-scale', furScale.toFixed(1) + 'x');
+        set('rng-fur-length', furLength); txt('val-fur-length', furLength.toFixed(3));
+      }
+      function applyLookSettings(d) {
+        if (!d) return;
+        if (d.expr) {
+          if (typeof d.expr.index === 'number') exprIndex = Math.max(0, Math.min(17, d.expr.index | 0));
+          if (typeof d.expr.enabled === 'boolean') exprEnabled = d.expr.enabled;
+          if (d.expr.mode === 'fur' || d.expr.mode === 'nofur') exprMode = d.expr.mode;
+          if (typeof d.expr.offX === 'number') exprOffX = d.expr.offX;
+          if (typeof d.expr.offY === 'number') exprOffY = d.expr.offY;
+          if (typeof d.expr.zoom === 'number') exprZoom = d.expr.zoom;
+        }
+        if (d.fur) {
+          if (typeof d.fur.enabled === 'boolean') furEnabled = d.fur.enabled;
+          if (typeof d.fur.scale === 'number') furScale = d.fur.scale;
+          if (typeof d.fur.length === 'number') furLength = d.fur.length;
+        }
+        if (typeof d.faceMeshVisible === 'boolean') faceMeshVisible = d.faceMeshVisible;
+        swapExprAtlas();
+        syncLookControls();
+        setExpression(exprIndex);
+        refreshFaceMaterials();
+        applyFurRepeat();
+        refreshBodyMaterials();
+        rebuildSceneMesh();
+      }
+      function restoreSettings() {
+        try {
+          const raw = localStorage.getItem(SETTINGS_KEY);
+          if (raw) {
+            const d = JSON.parse(raw);
+            if (d && d.params) {
+              Object.keys(DEFAULT_PARAMS).forEach((k) => {
+                if (typeof d.params[k] === 'number' && !Number.isNaN(d.params[k])) state.params[k] = d.params[k];
+              });
+              syncAllParamControls();
+            }
+            applyLookSettings(d);
+          }
+        } catch (e) { /* 読めなければ既定値のまま */ }
+        settingsReady = true;
+      }
+
       function bootApp() {
         if (booted) return;
         booted = true;
@@ -3962,6 +4049,7 @@
           bindEvents();
           initExpressionUI();
           initFurUI();
+          restoreSettings();
           setViewMode('SHEET');
           animate();
         } catch (err) {

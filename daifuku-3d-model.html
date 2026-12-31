@@ -361,10 +361,16 @@
             <span>0%〜100% 比率ガイド線</span>
             <input id="chk-height-guides" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
           </label>
-          <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
-            <span>ゆらゆら動かす（呼吸・揺れ）</span>
-            <input id="chk-idle-anim" type="checkbox" class="w-4 h-4 accent-blue-600 rounded" />
-          </label>
+          <div>
+            <p class="text-[11px] text-slate-500 mb-1">モーション</p>
+            <div class="flex flex-wrap gap-1" id="motion-btns">
+              <button type="button" data-motion="none">止める</button>
+              <button type="button" data-motion="idle">ゆらゆら</button>
+              <button type="button" data-motion="walk">歩く</button>
+              <button type="button" data-motion="wave">手を振る</button>
+              <button type="button" data-motion="jump">ジャンプ</button>
+            </div>
+          </div>
           <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
             <span>方眼紙背景グリッド</span>
             <input id="chk-bg-grid" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
@@ -2392,6 +2398,108 @@
         handleResize();
       }
 
+
+      /* =========================================================================
+       * モーション（GPU頂点変形）: aDef属性（腕/脚の重み）＋均一変数で手足を曲げる
+       * ========================================================================= */
+      let motionMode = 'none'; // none | idle | walk | wave | jump
+      const motionU = {
+        uArmSwing: { value: null }, // Vector2 (左, 右) X軸回転 rad
+        uArmRaise: { value: null }, // Vector2 (左, 右) Z軸回転 rad（符号付き）
+        uLegSwing: { value: null }, // Vector2 (左, 右) X軸回転 rad
+        uWave: { value: 0 },
+        uShoulder: { value: null }, // Vector3 (|x|, y, z)
+        uHip: { value: null }       // Vector3 (|x|, y, z)
+      };
+      function styleMotionBtns() {
+        document.querySelectorAll('#motion-btns button').forEach((btn) => {
+          const active = btn.dataset.motion === motionMode;
+          btn.className = 'px-2 py-1 text-[11px] rounded-md border ' + (active
+            ? 'bg-blue-600 text-white border-blue-600'
+            : 'bg-white text-slate-600 border-slate-300');
+        });
+      }
+      function setMotion(m) {
+        motionMode = m;
+        styleMotionBtns();
+        persistSettings();
+      }
+      function initMotionUniforms() {
+        if (motionU.uArmSwing.value) return;
+        motionU.uArmSwing.value = new THREE.Vector2(0, 0);
+        motionU.uArmRaise.value = new THREE.Vector2(0, 0);
+        motionU.uLegSwing.value = new THREE.Vector2(0, 0);
+        motionU.uShoulder.value = new THREE.Vector3(0.47, 0.548, 0.01);
+        motionU.uHip.value = new THREE.Vector3(0.17, 0.29, 0.02);
+      }
+      const MOTION_GLSL = [
+        'vec3 mRotX(vec3 p, vec3 piv, float a) { float c = cos(a); float s = sin(a); p -= piv; p = vec3(p.x, c * p.y - s * p.z, s * p.y + c * p.z); return p + piv; }',
+        'vec3 mRotZ(vec3 p, vec3 piv, float a) { float c = cos(a); float s = sin(a); p -= piv; p = vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z); return p + piv; }',
+        ''
+      ].join('\n');
+      const MOTION_BEGIN = [
+        '#include <begin_vertex>',
+        'if (aDef.z > 0.001) {',
+        '  float la = (aDef.w < 0.0 ? uLegSwing.x : uLegSwing.y) * aDef.z;',
+        '  transformed = mRotX(transformed, vec3(aDef.w * uHip.x, uHip.y, uHip.z), la);',
+        '}',
+        'if (aDef.x > 0.001) {',
+        '  vec3 mpiv = vec3(aDef.y * uShoulder.x, uShoulder.y, uShoulder.z);',
+        '  float msw = (aDef.y < 0.0 ? uArmSwing.x : uArmSwing.y) * aDef.x;',
+        '  transformed = mRotX(transformed, mpiv, msw);',
+        '  float mra = (aDef.y < 0.0 ? uArmRaise.x : uArmRaise.y) * aDef.x;',
+        '  transformed = mRotZ(transformed, mpiv, mra);',
+        '  if (aDef.y > 0.0) { transformed = mRotZ(transformed, mpiv, uWave * aDef.x * aDef.x); }',
+        '}',
+        ''
+      ].join('\n');
+      function patchMotionMaterial(mat) {
+        mat.onBeforeCompile = (shader) => {
+          initMotionUniforms();
+          Object.assign(shader.uniforms, motionU);
+          shader.vertexShader = ('attribute vec4 aDef;\n' +
+            'uniform vec2 uArmSwing;\nuniform vec2 uArmRaise;\nuniform vec2 uLegSwing;\nuniform float uWave;\n' +
+            'uniform vec3 uShoulder;\nuniform vec3 uHip;\n' + MOTION_GLSL) +
+            shader.vertexShader.replace('#include <begin_vertex>', MOTION_BEGIN);
+        };
+      }
+      // 頂点ごとに「腕の重み・左右」「脚の重み・左右」を幾何学的に割り当てる
+      function computeDeformAttribs(qmesh) {
+        initMotionUniforms();
+        const p = state.params;
+        const shY = p.shoulderY;
+        const hipY = clamp(p.pelvisHeight + 0.112, 0.19, 0.25) + 0.09;
+        motionU.uShoulder.value.set(0.47, shY, 0.01);
+        motionU.uHip.value.set(0.17, hipY, 0.02);
+        const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+        const def = new Float32Array(qmesh.verts.length * 4);
+        for (let i = 0; i < qmesh.verts.length; i++) {
+          const v = qmesh.verts[i];
+          const side = v.x >= 0 ? 1 : -1;
+          // 腕: 肩→手先の線分への距離と進行度
+          {
+            const Ax = side * 0.47, Ay = shY, Az = 0.01, Bx = side * 0.80, By = 0.36, Bz = 0.06;
+            const abx = Bx - Ax, aby = By - Ay, abz = Bz - Az;
+            let t = ((v.x - Ax) * abx + (v.y - Ay) * aby + (v.z - Az) * abz) / (abx * abx + aby * aby + abz * abz);
+            t = Math.min(1, Math.max(0, t));
+            const d = Math.hypot(v.x - (Ax + abx * t), v.y - (Ay + aby * t), v.z - (Az + abz * t));
+            const w = sstep(0.03, 0.30, t) * (1 - sstep(0.10, 0.20, d));
+            if (w > 0.001) { def[i * 4] = w; def[i * 4 + 1] = side; }
+          }
+          // 脚: 股関節→つま先の線分への距離と進行度（中央のお椀底は |x| で除外）
+          {
+            const Ax = side * 0.17, Ay = hipY, Az = 0.02, Bx = side * 0.18, By = 0.03, Bz = 0.38;
+            const abx = Bx - Ax, aby = By - Ay, abz = Bz - Az;
+            let t = ((v.x - Ax) * abx + (v.y - Ay) * aby + (v.z - Az) * abz) / (abx * abx + aby * aby + abz * abz);
+            t = Math.min(1, Math.max(0, t));
+            const d = Math.hypot(v.x - (Ax + abx * t), v.y - (Ay + aby * t), v.z - (Az + abz * t));
+            const w = sstep(0.04, 0.30, t) * (1 - sstep(0.13, 0.20, d)) * sstep(0.06, 0.13, Math.abs(v.x));
+            if (w > 0.001) { def[i * 4 + 2] = w; def[i * 4 + 3] = side; }
+          }
+        }
+        return def;
+      }
+
       /**
        * QuadMesh から Three.js Group（ソリッド＋クワッドワイヤー＋青ループ＋シーム線）を構築
        */
@@ -2410,6 +2518,7 @@
           polygonOffsetUnits: 1.2,
           side: THREE.DoubleSide
         });
+        patchMotionMaterial(bodyMat);
         const faceMat = new THREE.MeshStandardMaterial({
           color: 0xdfe4eb,
           roughness: 0.74,
@@ -2496,6 +2605,8 @@
           }
         }
 
+        const defArray = computeDeformAttribs(qmesh);
+
         function addSurface(indices, mat, uvArr) {
           if (indices.length === 0) return;
           const geom = new THREE.BufferGeometry();
@@ -2518,6 +2629,7 @@
           const bPos = new Float32Array(cnt * 3);
           const bNrm = new Float32Array(cnt * 3);
           const bUv = new Float32Array(cnt * 2);
+          const bDef = new Float32Array(cnt * 4);
           for (let t = 0; t < cnt; t++) {
             const vi = buckets.body[t];
             bPos[t * 3] = posArray[vi * 3] + nrm[vi * 3] * offset;
@@ -2528,6 +2640,10 @@
             bNrm[t * 3 + 2] = nrm[vi * 3 + 2];
             bUv[t * 2] = bodyUvArray[vi * 2];
             bUv[t * 2 + 1] = bodyUvArray[vi * 2 + 1];
+            bDef[t * 4] = defArray[vi * 4];
+            bDef[t * 4 + 1] = defArray[vi * 4 + 1];
+            bDef[t * 4 + 2] = defArray[vi * 4 + 2];
+            bDef[t * 4 + 3] = defArray[vi * 4 + 3];
           }
           for (let t = 0; t < cnt; t += 3) {
             const u0 = bUv[t * 2], u1 = bUv[(t + 1) * 2], u2 = bUv[(t + 2) * 2];
@@ -2541,6 +2657,7 @@
           geom.setAttribute('position', new THREE.BufferAttribute(bPos, 3));
           geom.setAttribute('normal', new THREE.BufferAttribute(bNrm, 3));
           geom.setAttribute('uv', new THREE.BufferAttribute(bUv, 2));
+          geom.setAttribute('aDef', new THREE.BufferAttribute(bDef, 4));
           return geom;
         }
         if (buckets.body.length > 0) {
@@ -2572,6 +2689,7 @@
             });
             shellMat.userData.shellT = t;
             shellMat.userData.jitter = [jx, jy];
+            patchMotionMaterial(shellMat);
             shellMat.visible = furEnabled && !!furTex;
             shellMatsLive.push(shellMat);
             group.add(new THREE.Mesh(buildBodyGeometry(furLength * t), shellMat));
@@ -2581,12 +2699,22 @@
         addSurface(buckets.dark, darkMat, null);
 
         // 純粋クワッドエッジのみを抽出（対角線は一切描画しない！）
+        patchMotionMaterial(wireMat);
+        patchMotionMaterial(blueMat);
+        patchMotionMaterial(seamMat);
+
         const normalLines = [];
         const blueLines = [];
         const seamLines = [];
         const faceNormalLines = [];
         const faceBlueLines = [];
         const faceSeamLines = [];
+        const normalDef = [];
+        const blueDef = [];
+        const seamDef = [];
+        const faceNormalDef = [];
+        const faceBlueDef = [];
+        const faceSeamDef = [];
         const seenEdges = new Set();
         const faceVertSet = new Set();
         for (let f = 0; f < qmesh.quads.length; f++) {
@@ -2607,34 +2735,42 @@
             const va = qmesh.verts[a];
             const vb = qmesh.verts[b];
             const isFaceEdge = faceVertSet.has(a) && faceVertSet.has(b);
+            const pushDef = (arr) => {
+              arr.push(defArray[a * 4], defArray[a * 4 + 1], defArray[a * 4 + 2], defArray[a * 4 + 3],
+                       defArray[b * 4], defArray[b * 4 + 1], defArray[b * 4 + 2], defArray[b * 4 + 3]);
+            };
             if (qmesh.seamEdges.has(key)) {
               (isFaceEdge ? faceSeamLines : seamLines).push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+              pushDef(isFaceEdge ? faceSeamDef : seamDef);
             } else if (qmesh.blueEdges.has(key)) {
               (isFaceEdge ? faceBlueLines : blueLines).push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+              pushDef(isFaceEdge ? faceBlueDef : blueDef);
             } else {
               (isFaceEdge ? faceNormalLines : normalLines).push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+              pushDef(isFaceEdge ? faceNormalDef : normalDef);
             }
           }
         }
 
-        function addLines(arr, mat, renderOrder = 1) {
+        function addLines(arr, defArr, mat, renderOrder = 1) {
           if (arr.length === 0) return;
           const g = new THREE.BufferGeometry();
           g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+          if (defArr && defArr.length) g.setAttribute('aDef', new THREE.Float32BufferAttribute(defArr, 4));
           const seg = new THREE.LineSegments(g, mat);
           seg.renderOrder = renderOrder;
           group.add(seg);
         }
-        addLines(normalLines, wireMat, 1);
-        addLines(blueLines, blueMat, 2);
-        addLines(seamLines, seamMat, 3);
+        addLines(normalLines, normalDef, wireMat, 1);
+        addLines(blueLines, blueDef, blueMat, 2);
+        addLines(seamLines, seamDef, seamMat, 3);
         // 顔の線は専用マテリアルで別管理（表示ON/OFF用）
         const fWire = wireMat.clone(); fWire.visible = faceLinesVisible; faceLineMatsLive.push(fWire);
         const fBlue = blueMat.clone(); fBlue.visible = faceLinesVisible; faceLineMatsLive.push(fBlue);
         const fSeam = seamMat.clone(); fSeam.visible = faceLinesVisible; faceLineMatsLive.push(fSeam);
-        addLines(faceNormalLines, fWire, 1);
-        addLines(faceBlueLines, fBlue, 2);
-        addLines(faceSeamLines, fSeam, 3);
+        addLines(faceNormalLines, faceNormalDef, fWire, 1);
+        addLines(faceBlueLines, faceBlueDef, fBlue, 2);
+        addLines(faceSeamLines, faceSeamDef, fSeam, 3);
 
         return group;
       }
@@ -2827,27 +2963,72 @@
         updateCameraAndGuides();
       }
 
-      let idleAnim = false;
-      let idleApplied = false;
-      function animate() {
-        requestAnimationFrame(animate);
-        if (!renderer || !scene) return;
+      let rootApplied = false;
+      function applyMotionFrame(nowMs) {
+        initMotionUniforms();
+        const t = nowMs / 1000;
+        const U = motionU;
+        let ry = 0, rz = 0, sxz = 1, sy = 1;
+        U.uArmSwing.value.set(0, 0);
+        U.uArmRaise.value.set(0, 0);
+        U.uLegSwing.value.set(0, 0);
+        U.uWave.value = 0;
+        if (motionMode === 'idle') {
+          const br = Math.sin(t * 1.5);
+          ry = br * 0.006;
+          rz = Math.sin(t * 0.8) * 0.008;
+          sy = 1 + br * 0.004;
+          sxz = 1 - (sy - 1) * 0.6;
+        } else if (motionMode === 'walk') {
+          const w = t * 5.4, s = Math.sin(w);
+          U.uLegSwing.value.set(s * 0.42, -s * 0.42);
+          U.uArmSwing.value.set(-s * 0.26, s * 0.26);
+          ry = Math.abs(Math.cos(w)) * 0.014;
+          rz = s * 0.022;
+        } else if (motionMode === 'wave') {
+          U.uArmRaise.value.set(0, 1.80);
+          U.uWave.value = Math.sin(t * 7.0) * 0.24;
+          rz = Math.sin(t * 3.2) * 0.012;
+          ry = Math.sin(t * 1.6) * 0.004;
+        } else if (motionMode === 'jump') {
+          const T = 1.5, ph = (t % T) / T;
+          let raise = 0;
+          if (ph < 0.22) {
+            const k = ph / 0.22, e = k * k;
+            ry = -0.035 * e; sy = 1 - 0.07 * e; sxz = 1 + 0.03 * e; raise = -0.12 * e;
+          } else if (ph < 0.55) {
+            const q = (ph - 0.22) / 0.33;
+            ry = -0.035 + 0.215 * Math.sin(q * Math.PI * 0.92);
+            sy = 1 + 0.03 * Math.sin(q * Math.PI);
+            raise = 1 - Math.pow(1 - q, 2);
+          } else if (ph < 0.72) {
+            const q = (ph - 0.55) / 0.17;
+            ry = 0.019 * (1 - q);
+            raise = 1 - 0.75 * q;
+          } else if (ph < 0.86) {
+            const q = (ph - 0.72) / 0.14, e = Math.sin(q * Math.PI);
+            sy = 1 - 0.05 * e; sxz = 1 + 0.02 * e; raise = 0.25 * (1 - q);
+          }
+          U.uArmRaise.value.set(-raise * 1.85, raise * 1.85);
+        }
         if (modelRootGroup) {
-          if (idleAnim) {
-            const t = performance.now() / 1000;
-            const br = Math.sin(t * 1.5);
-            modelRootGroup.position.y = br * 0.006;
-            modelRootGroup.rotation.z = Math.sin(t * 0.8) * 0.008;
-            const sy = 1 + br * 0.004;
-            modelRootGroup.scale.set(1 - (sy - 1) * 0.6, sy, 1 - (sy - 1) * 0.6);
-            idleApplied = true;
-          } else if (idleApplied) {
+          if (motionMode !== 'none') {
+            modelRootGroup.position.y = ry;
+            modelRootGroup.rotation.z = rz;
+            modelRootGroup.scale.set(sxz, sy, sxz);
+            rootApplied = true;
+          } else if (rootApplied) {
             modelRootGroup.position.y = 0;
             modelRootGroup.rotation.z = 0;
             modelRootGroup.scale.set(1, 1, 1);
-            idleApplied = false;
+            rootApplied = false;
           }
         }
+      }
+      function animate() {
+        requestAnimationFrame(animate);
+        if (!renderer || !scene) return;
+        applyMotionFrame(performance.now());
         const cam = state.viewMode === 'PERSP' ? perspCamera : orthoCamera;
         renderer.render(scene, cam);
       }
@@ -3486,9 +3667,10 @@
         });
 
         // ガイド＆背景切替
-        document.getElementById('chk-idle-anim').addEventListener('change', (e) => {
-          idleAnim = e.target.checked;
+        document.querySelectorAll('#motion-btns button').forEach((btn) => {
+          btn.addEventListener('click', () => setMotion(btn.dataset.motion));
         });
+        styleMotionBtns();
 
         document.getElementById('chk-height-guides').addEventListener('change', (e) => {
           state.showHeightGuides = e.target.checked;
@@ -4069,7 +4251,8 @@
           expr: { index: exprIndex, enabled: exprEnabled, mode: exprMode, offX: exprOffX, offY: exprOffY, zoom: exprZoom },
           fur: { enabled: furEnabled, scale: furScale, length: furLength },
           faceMeshVisible: faceMeshVisible,
-          faceLinesVisible: faceLinesVisible
+          faceLinesVisible: faceLinesVisible,
+          motion: motionMode
         };
       }
       function persistSettings() {
@@ -4114,6 +4297,7 @@
         }
         if (typeof d.faceMeshVisible === 'boolean') faceMeshVisible = d.faceMeshVisible;
         if (typeof d.faceLinesVisible === 'boolean') faceLinesVisible = d.faceLinesVisible;
+        if (typeof d.motion === 'string' && ['none', 'idle', 'walk', 'wave', 'jump'].includes(d.motion)) setMotion(d.motion);
         swapExprAtlas();
         syncLookControls();
         setExpression(exprIndex);

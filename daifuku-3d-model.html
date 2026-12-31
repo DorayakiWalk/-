@@ -212,6 +212,21 @@
             <label class="block text-[11px] font-medium text-slate-600 mb-1">表情を選ぶ（顔の曲面に投影されます）</label>
             <select id="sel-expression" class="w-full text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
           </div>
+          <div class="space-y-1.5 pt-0.5">
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">横位置</span><span id="val-expr-x" class="font-mono text-slate-700">0%</span></div>
+              <input id="rng-expr-x" type="range" min="-0.3" max="0.3" step="0.01" value="0" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">縦位置（+で上へ）</span><span id="val-expr-y" class="font-mono text-slate-700">0%</span></div>
+              <input id="rng-expr-y" type="range" min="-0.3" max="0.3" step="0.01" value="0" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-0.5"><span class="text-slate-600">大きさ</span><span id="val-expr-zoom" class="font-mono text-slate-700">100%</span></div>
+              <input id="rng-expr-zoom" type="range" min="0.85" max="1.2" step="0.01" value="1" class="w-full" />
+            </div>
+            <button id="btn-expr-reset" class="w-full py-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-600 transition">位置合わせをリセット</button>
+          </div>
           <input id="expr-file-input" type="file" accept="image/*" class="hidden" />
           <label for="expr-file-input" class="block w-full py-2 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 text-center cursor-pointer transition">別のアトラス画像を読み込む（6×3）</label>
           <p id="expr-status" class="text-[10px] text-slate-500 leading-relaxed">付属の表情シート（18種）を読み込み済みです。差し替える場合は、表情を6列×3行に並べたアトラス画像を選んでください。</p>
@@ -3668,6 +3683,22 @@
       let exprTex = null;
       let exprIndex = 0;
       let exprEnabled = true;
+      let exprOffX = 0;
+      let exprOffY = 0;
+      let exprZoom = 1;
+
+      function applyExprTransform() {
+        if (!exprTex) return;
+        const cx = exprIndex % 6;
+        const ry = Math.floor(exprIndex / 6);
+        const z = exprZoom;
+        exprTex.repeat.set(1 / (6 * z), 1 / (3 * z));
+        exprTex.offset.set(
+          cx / 6 + (1 - 1 / z) / 12 + exprOffX / 6,
+          1 - (ry + 1) / 3 + (1 - 1 / z) / 6 - exprOffY / 3
+        );
+        exprTex.needsUpdate = true;
+      }
       const faceMatsLive = [];
 
       function refreshFaceMaterials() {
@@ -3685,10 +3716,7 @@
 
       function setExpression(i) {
         exprIndex = Math.max(0, Math.min(17, i | 0));
-        if (exprTex) {
-          exprTex.offset.set((exprIndex % 6) / 6, 1 - (Math.floor(exprIndex / 6) + 1) / 3);
-          exprTex.needsUpdate = true;
-        }
+        applyExprTransform();
         const sel = document.getElementById('sel-expression');
         if (sel) sel.value = String(exprIndex);
       }
@@ -3699,7 +3727,6 @@
         exprTex.encoding = THREE.sRGBEncoding;
         exprTex.wrapS = THREE.ClampToEdgeWrapping;
         exprTex.wrapT = THREE.ClampToEdgeWrapping;
-        exprTex.repeat.set(1 / 6, 1 / 3);
         exprTex.needsUpdate = true;
         setExpression(exprIndex);
         refreshFaceMaterials();
@@ -3711,6 +3738,33 @@
           sel.innerHTML = EXPR_NAMES.map((n, i) => `<option value="${i}">${n}</option>`).join('');
           sel.addEventListener('change', (e) => setExpression(Number(e.target.value)));
         }
+        const bindAlign = (id, labelId, set) => {
+          const el = document.getElementById(id);
+          if (el) el.addEventListener('input', (e) => {
+            set(Number(e.target.value));
+            const lbl = document.getElementById(labelId);
+            if (lbl) lbl.textContent = Math.round(Number(e.target.value) * 100) + '%';
+            applyExprTransform();
+          });
+        };
+        bindAlign('rng-expr-x', 'val-expr-x', (v) => { exprOffX = v; });
+        bindAlign('rng-expr-y', 'val-expr-y', (v) => { exprOffY = v; });
+        bindAlign('rng-expr-zoom', 'val-expr-zoom', (v) => { exprZoom = v; });
+        const rst = document.getElementById('btn-expr-reset');
+        if (rst) rst.addEventListener('click', () => {
+          exprOffX = 0; exprOffY = 0; exprZoom = 1;
+          for (const [id, val] of [['rng-expr-x', 0], ['rng-expr-y', 0], ['rng-expr-zoom', 1]]) {
+            const el = document.getElementById(id);
+            if (el) el.value = String(val);
+          }
+          for (const id of ['val-expr-x', 'val-expr-y']) {
+            const lbl = document.getElementById(id);
+            if (lbl) lbl.textContent = '0%';
+          }
+          const zl = document.getElementById('val-expr-zoom');
+          if (zl) zl.textContent = '100%';
+          applyExprTransform();
+        });
         const chk = document.getElementById('chk-expr-visible');
         if (chk) chk.addEventListener('change', (e) => { exprEnabled = e.target.checked; refreshFaceMaterials(); });
         const fin = document.getElementById('expr-file-input');

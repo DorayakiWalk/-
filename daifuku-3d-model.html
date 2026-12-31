@@ -362,6 +362,10 @@
             <input id="chk-height-guides" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
           </label>
           <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+            <span>ゆらゆら動かす（呼吸・揺れ）</span>
+            <input id="chk-idle-anim" type="checkbox" class="w-4 h-4 accent-blue-600 rounded" />
+          </label>
+          <label class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
             <span>方眼紙背景グリッド</span>
             <input id="chk-bg-grid" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
           </label>
@@ -1870,7 +1874,11 @@
             const px = c.x + F.x * (d.du * rF) + U.x * (d.dv * rU) + (thumbPush * 0.25 * -side);
             const py = c.y + F.y * (d.du * rF) + U.y * (d.dv * rU);
             const pz = c.z + F.z * (d.du * rF) + U.z * (d.dv * rU) + thumbPush;
-            currLoop.push(mesh.addVert(px, py, pz));
+            // 毛並み用の局所UVを頂点データに持たせる（v>=2.0 が目印。分割で平均化されても残る）
+            // 腕は胴体の円柱UVでは帯状に潰れて指先まで毛が届かないため、腕自身の軸で巻く
+            const furU = Math.atan2(d.dv, d.du) / (Math.PI * 2) + 0.5 + (side > 0 ? 0.31 : 0.0);
+            const furV = 2.0 + sec.t * 1.1;
+            currLoop.push(mesh.addVert(px, py, pz, furU, furV));
           }
 
           for (let i = 0; i < 16; i++) {
@@ -1905,7 +1913,8 @@
               const px = lastFrame.c.x + lastFrame.F.x * (d.x * lastFrame.rF) + lastFrame.U.x * (d.z * lastFrame.rU) + lastFrame.T.x * bulge;
               const py = lastFrame.c.y + lastFrame.F.y * (d.x * lastFrame.rF) + lastFrame.U.y * (d.z * lastFrame.rU) + lastFrame.T.y * bulge;
               const pz = lastFrame.c.z + lastFrame.F.z * (d.x * lastFrame.rF) + lastFrame.U.z * (d.z * lastFrame.rU) + lastFrame.T.z * bulge;
-              row.push(mesh.addVert(px, py, pz));
+              const furU = Math.atan2(d.z, d.x) / (Math.PI * 2) + 0.5 + (side > 0 ? 0.31 : 0.0);
+              row.push(mesh.addVert(px, py, pz, furU, 2.0 + 1.1 + rad * 0.3));
             }
           }
           capGrid.push(row);
@@ -2475,8 +2484,14 @@
           uvArray[i * 2] = qmesh.verts[i].u || 0;
           uvArray[i * 2 + 1] = qmesh.verts[i].v || 0;
           // 胴体UV: 円柱投影（継ぎ目は背面中央＝背面図のUVシーム推奨位置に一致）
-          bodyUvArray[i * 2] = Math.atan2(vx, vz) / (Math.PI * 2) + 0.5;
-          bodyUvArray[i * 2 + 1] = vy / 2;
+          // 腕・手の頂点（v>=2.0 の局所UVを持つ）だけは腕軸のUVを使い、指先まで毛並みを届かせる
+          if ((qmesh.verts[i].v || 0) > 1.5) {
+            bodyUvArray[i * 2] = qmesh.verts[i].u || 0;
+            bodyUvArray[i * 2 + 1] = (qmesh.verts[i].v || 0) - 2.0;
+          } else {
+            bodyUvArray[i * 2] = Math.atan2(vx, vz) / (Math.PI * 2) + 0.5;
+            bodyUvArray[i * 2 + 1] = vy / 2;
+          }
         }
 
         function addSurface(indices, mat, uvArr) {
@@ -2810,9 +2825,27 @@
         updateCameraAndGuides();
       }
 
+      let idleAnim = false;
+      let idleApplied = false;
       function animate() {
         requestAnimationFrame(animate);
         if (!renderer || !scene) return;
+        if (modelRootGroup) {
+          if (idleAnim) {
+            const t = performance.now() / 1000;
+            const br = Math.sin(t * 1.5);
+            modelRootGroup.position.y = br * 0.006;
+            modelRootGroup.rotation.z = Math.sin(t * 0.8) * 0.008;
+            const sy = 1 + br * 0.004;
+            modelRootGroup.scale.set(1 - (sy - 1) * 0.6, sy, 1 - (sy - 1) * 0.6);
+            idleApplied = true;
+          } else if (idleApplied) {
+            modelRootGroup.position.y = 0;
+            modelRootGroup.rotation.z = 0;
+            modelRootGroup.scale.set(1, 1, 1);
+            idleApplied = false;
+          }
+        }
         const cam = state.viewMode === 'PERSP' ? perspCamera : orthoCamera;
         renderer.render(scene, cam);
       }
@@ -3451,6 +3484,10 @@
         });
 
         // ガイド＆背景切替
+        document.getElementById('chk-idle-anim').addEventListener('change', (e) => {
+          idleAnim = e.target.checked;
+        });
+
         document.getElementById('chk-height-guides').addEventListener('change', (e) => {
           state.showHeightGuides = e.target.checked;
           renderHeightGuides();
@@ -3619,8 +3656,19 @@
 
         // キャンバス操作（3D自由回転 / 正投影3Dモデル位置合わせ移動 / 資料ドラッグ移動 / ズーム）
         const canvas = document.getElementById('viewport-canvas');
+        const activePointers = new Map();
+        let pinchDist = 0;
         canvas.addEventListener('pointerdown', (e) => {
           canvas.setPointerCapture(e.pointerId);
+          activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (activePointers.size === 2) {
+            const pts = [...activePointers.values()];
+            pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            orbit.dragging = false;
+            orthoPan.active = false;
+            refDrag.active = false;
+            return;
+          }
           if (state.refDragMode) {
             refDrag.active = true;
             refDrag.lastX = e.clientX;
@@ -3639,6 +3687,26 @@
         });
 
         canvas.addEventListener('pointermove', (e) => {
+          if (activePointers.has(e.pointerId)) {
+            activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (activePointers.size === 2 && pinchDist > 0) {
+              const pts = [...activePointers.values()];
+              const nd = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+              if (nd > 0) {
+                const ratio = pinchDist / nd;
+                if (state.viewMode === 'PERSP') {
+                  orbit.radius = clamp(orbit.radius * ratio, 1.4, 8.5);
+                } else if (!state.refDragMode) {
+                  const oa = getActiveOrthoAlign();
+                  oa.zoom = clamp(Number((oa.zoom / ratio).toFixed(3)), 0.45, 2.40);
+                  syncOrthoAlignControls();
+                }
+                pinchDist = nd;
+                updateCameraAndGuides();
+              }
+              return;
+            }
+          }
           if (refDrag.active) {
             const dx = e.clientX - refDrag.lastX;
             const dy = e.clientY - refDrag.lastY;
@@ -3673,7 +3741,9 @@
           }
         });
 
-        const endPointer = () => {
+        const endPointer = (e) => {
+          if (e && e.pointerId !== undefined) activePointers.delete(e.pointerId);
+          if (activePointers.size < 2) pinchDist = 0;
           refDrag.active = false;
           orthoPan.active = false;
           orbit.dragging = false;

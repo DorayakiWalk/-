@@ -1046,13 +1046,13 @@
           rzB: Math.max(0.08, botEdgeProf.rzBack * 2.0),
           zc: botEdgeProf.zCenter * 2.0,
           yTopN: yLevels[0],
-          pelv
+          pelv: pelv + 0.035
         };
         function evalBotBowlY(x, z) {
           const dz = z - botBowlInfo.zc;
           const rz = dz >= 0 ? botBowlInfo.rzF : botBowlInfo.rzB;
           const rad = Math.min(1, Math.hypot(x / botBowlInfo.rx, dz / rz));
-          const yN = botBowlInfo.yTopN - (botBowlInfo.yTopN - botBowlInfo.pelv) * Math.pow(Math.max(0, 1 - rad * rad), 0.58);
+          const yN = botBowlInfo.yTopN - (botBowlInfo.yTopN - botBowlInfo.pelv) * Math.pow(Math.max(0, 1 - rad * rad), 1.05);
           return { y: yN * 2.0, yN };
         }
 
@@ -1160,7 +1160,8 @@
           { x: p.shoulderX * 2.0, y: p.shoulderY * 2.0, z: p.shoulderZ * 2.0, r: 0.40 },
           { x: -p.shoulderX * 2.0, y: p.shoulderY * 2.0, z: p.shoulderZ * 2.0, r: 0.40 },
           { x: p.legSpacing * 2.0, y: 0.32, z: 0.0, r: 0.36 },
-          { x: -p.legSpacing * 2.0, y: 0.32, z: 0.0, r: 0.36 }
+          { x: -p.legSpacing * 2.0, y: 0.32, z: 0.0, r: 0.36 },
+          { x: 0.0, y: 0.30, z: 0.0, r: 0.24 }
         ];
         const V = mesh.verts.length;
         const weight = new Float32Array(V);
@@ -1685,6 +1686,29 @@
             currLoop.push(mesh.addVert(px, py, pz));
           }
 
+          if (si === 0) {
+            // 付け根フィレット: ルートループ→最初のリング間に補間ループ2本を挟み、曲げを分散させる
+            const ringPos = currLoop.map(vi => mesh.verts[vi]);
+            const rc = { x: 0, y: 0, z: 0 }, nc = { x: 0, y: 0, z: 0 };
+            for (let i = 0; i < 16; i++) { rc.x += rootPts[i].x; rc.y += rootPts[i].y; rc.z += rootPts[i].z; nc.x += ringPos[i].x; nc.y += ringPos[i].y; nc.z += ringPos[i].z; }
+            rc.x /= 16; rc.y /= 16; rc.z /= 16; nc.x /= 16; nc.y /= 16; nc.z /= 16;
+            for (const s of [0.34, 0.67]) {
+              const fLoop = [];
+              const cx = rc.x + (nc.x - rc.x) * s, cy = rc.y + (nc.y - rc.y) * s, cz = rc.z + (nc.z - rc.z) * s;
+              for (let i = 0; i < 16; i++) {
+                const a = rootPts[i], b = ringPos[i];
+                const px = cx + (a.x + (b.x - a.x) * s - cx) * 1.05;
+                const py = cy + (a.y + (b.y - a.y) * s - cy) * 1.05;
+                const pz = cz + (a.z + (b.z - a.z) * s - cz) * 1.05;
+                fLoop.push(mesh.addVert(px, py, pz));
+              }
+              for (let i = 0; i < 16; i++) {
+                const j = (i + 1) % 16;
+                mesh.addQuad(prevLoop[i], prevLoop[j], fLoop[j], fLoop[i], 'arm');
+              }
+              prevLoop = fLoop;
+            }
+          }
           for (let i = 0; i < 16; i++) {
             const j = (i + 1) % 16;
             mesh.addQuad(prevLoop[i], prevLoop[j], currLoop[j], currLoop[i], 'arm');
@@ -1866,6 +1890,29 @@
             currLoop.push(mesh.addVert(px, cy, pz));
           }
 
+          if (prevLoop === rootLoop) {
+            // 股関節フィレット: ルートループ→最初のリング間に補間ループ2本
+            const ringPos = currLoop.map(vi => mesh.verts[vi]);
+            const rc = { x: 0, y: 0, z: 0 }, nc = { x: 0, y: 0, z: 0 };
+            for (let i = 0; i < 16; i++) { rc.x += rootPts[i].x; rc.y += rootPts[i].y; rc.z += rootPts[i].z; nc.x += ringPos[i].x; nc.y += ringPos[i].y; nc.z += ringPos[i].z; }
+            rc.x /= 16; rc.y /= 16; rc.z /= 16; nc.x /= 16; nc.y /= 16; nc.z /= 16;
+            for (const s of [0.34, 0.67]) {
+              const fLoop = [];
+              const cx = rc.x + (nc.x - rc.x) * s, cy = rc.y + (nc.y - rc.y) * s, cz = rc.z + (nc.z - rc.z) * s;
+              for (let i = 0; i < 16; i++) {
+                const a = rootPts[i], b = ringPos[i];
+                const px = cx + (a.x + (b.x - a.x) * s - cx) * 1.04;
+                const py = cy + (a.y + (b.y - a.y) * s - cy) * 1.04;
+                const pz = cz + (a.z + (b.z - a.z) * s - cz) * 1.04;
+                fLoop.push(mesh.addVert(px, py, pz));
+              }
+              for (let i = 0; i < 16; i++) {
+                const j = (i + 1) % 16;
+                mesh.addQuad(prevLoop[i], prevLoop[j], fLoop[j], fLoop[i], 'leg');
+              }
+              prevLoop = fLoop;
+            }
+          }
           for (let i = 0; i < 16; i++) {
             const j = (i + 1) % 16;
             mesh.addQuad(prevLoop[i], prevLoop[j], currLoop[j], currLoop[i], 'leg');

@@ -520,10 +520,10 @@
         shoulderZ: -0.005,       // 肩付け根のZ前後位置
         armAngleDeg: 23.5,       // Aポーズ開き角度（度）
         armLength: 0.372,        // 腕の全長（高さ比率換算）
-        armThickness: 0.058,     // 腕の基本半径
+        armThickness: 0.062,     // 腕の基本半径
         elbowBendDeg: 5.0,       // 肘の前方曲げ角度（度）
-        wristPinch: 1.05,        // 手首のくびれ比率
-        handScale: 0.87,         // ミトン手のサイズ倍率
+        wristPinch: 1.12,        // 手首のくびれ比率
+        handScale: 1.0,         // ミトン手のサイズ倍率
         thumbSize: 0.018,          // 親指の出っ張り量
 
         // --- 脚・足（接地0%）---
@@ -1147,7 +1147,77 @@
           }
         }
 
+        smoothJointZones(mesh, p);
         return mesh;
+      }
+
+      /**
+       * 関節つなぎ目スムージング（肩・股関節まわりだけを Taubin 平滑化し、
+       * 腕・脚が胴体へ滑らかな曲線で繋がるようにする。顔・目・口・足先は対象外）
+       */
+      function smoothJointZones(mesh, p) {
+        const zones = [
+          { x: p.shoulderX * 2.0, y: p.shoulderY * 2.0, z: p.shoulderZ * 2.0, r: 0.40 },
+          { x: -p.shoulderX * 2.0, y: p.shoulderY * 2.0, z: p.shoulderZ * 2.0, r: 0.40 },
+          { x: p.legSpacing * 2.0, y: 0.32, z: 0.0, r: 0.36 },
+          { x: -p.legSpacing * 2.0, y: 0.32, z: 0.0, r: 0.36 }
+        ];
+        const V = mesh.verts.length;
+        const weight = new Float32Array(V);
+        for (let i = 0; i < V; i++) {
+          const v = mesh.verts[i];
+          let w = 0;
+          for (const zn of zones) {
+            const d = Math.hypot(v.x - zn.x, v.y - zn.y, v.z - zn.z);
+            if (d < zn.r) {
+              const t = clamp((zn.r - d) / (zn.r * 0.35), 0, 1);
+              w = Math.max(w, t * t * (3 - 2 * t));
+            }
+          }
+          weight[i] = w;
+        }
+        // クワッドから隣接表を構築
+        const adj = new Array(V);
+        for (let i = 0; i < V; i++) adj[i] = new Set();
+        for (const q of mesh.quads) {
+          const idx = q;
+          for (let e = 0; e < 4; e++) {
+            const a = idx[e], b = idx[(e + 1) % 4];
+            adj[a].add(b);
+            adj[b].add(a);
+          }
+        }
+        const adjList = adj.map(s => Array.from(s));
+        const pos = mesh.verts.map(v => ({ x: v.x, y: v.y, z: v.z }));
+        const tmp = pos.map(o => ({ ...o }));
+        const pass = (factor) => {
+          for (let i = 0; i < V; i++) {
+            if (weight[i] <= 0) { tmp[i] = { ...pos[i] }; continue; }
+            const nb = adjList[i];
+            if (!nb.length) { tmp[i] = { ...pos[i] }; continue; }
+            let ax = 0, ay = 0, az = 0;
+            for (const j of nb) { ax += pos[j].x; ay += pos[j].y; az += pos[j].z; }
+            const inv = 1 / nb.length;
+            const f = factor * weight[i];
+            tmp[i] = {
+              x: pos[i].x + (ax * inv - pos[i].x) * f,
+              y: pos[i].y + (ay * inv - pos[i].y) * f,
+              z: pos[i].z + (az * inv - pos[i].z) * f
+            };
+          }
+          for (let i = 0; i < V; i++) pos[i] = { ...tmp[i] };
+        };
+        for (let it = 0; it < 10; it++) {
+          pass(0.50);
+          pass(-0.53);
+        }
+        for (let i = 0; i < V; i++) {
+          if (weight[i] > 0) {
+            mesh.verts[i].x = pos[i].x;
+            mesh.verts[i].y = pos[i].y;
+            mesh.verts[i].z = pos[i].z;
+          }
+        }
       }
 
       /**
@@ -1503,14 +1573,14 @@
 
         for (let i = 0; i < 16; i++) {
           const d = dir2D[i];
-          const py = shY + d.dv * armR * 1.12;
-          const pz = shZ + d.du * rootF.z * armR * 1.02;
+          const py = shY + d.dv * armR * 1.05;
+          const pz = shZ + d.du * rootF.z * armR * 1.00;
           const prof = evaluateBodyProfile(py * 0.5, p);
           const rx = Math.max(0.05, prof.rx * 2.0);
           const rz = (pz - prof.zCenter * 2.0) >= 0 ? Math.max(0.05, prof.rzFront * 2.0) : Math.max(0.05, prof.rzBack * 2.0);
           const zn = clamp((pz - prof.zCenter * 2.0) / rz, -0.92, 0.92);
           const surfX = side * rx * Math.sqrt(Math.max(0.05, 1 - zn * zn));
-          const px = surfX * 0.72 + shX * 0.28;
+          const px = surfX * 0.60 + shX * 0.40;
           const v = mesh.verts[rootLoop[i]];
           v.x = px;
           v.y = py;
@@ -1536,17 +1606,17 @@
         const sections = [
           { t: 0.08, rx: 1.05, ry: 1.02, blue: false, hand: 0 }, // 肩丸み
           { t: 0.22, rx: 1.00, ry: 0.98, blue: false, hand: 0 }, // 上腕中
-          { t: 0.36, rx: 0.96, ry: 0.95, blue: false, hand: 0 }, // 肘ループ1
-          { t: 0.44, rx: 0.95, ry: 0.94, blue: true,  hand: 0 }, // 肘ループ2（中央青）
-          { t: 0.52, rx: 0.94, ry: 0.93, blue: false, hand: 0 }, // 肘ループ3
-          { t: 0.65, rx: 0.90, ry: 0.89, blue: false, hand: 0 }, // 前腕中
+          { t: 0.36, rx: 0.99, ry: 0.98, blue: false, hand: 0 }, // 肘ループ1
+          { t: 0.44, rx: 0.98, ry: 0.97, blue: true,  hand: 0 }, // 肘ループ2（中央青）
+          { t: 0.52, rx: 0.97, ry: 0.96, blue: false, hand: 0 }, // 肘ループ3
+          { t: 0.65, rx: 0.96, ry: 0.95, blue: false, hand: 0 }, // 前腕中
           { t: 0.74, rx: p.wristPinch * 0.95, ry: p.wristPinch * 0.94, blue: false, hand: 0 }, // 手首1
           { t: 0.79, rx: p.wristPinch * 0.90, ry: p.wristPinch * 0.89, blue: true,  hand: 0 }, // 手首2（中央青）
           { t: 0.83, rx: p.wristPinch * 0.94, ry: p.wristPinch * 0.92, blue: false, hand: 0 }, // 手首3
           { t: 0.89, rx: 0.96 * p.handScale,  ry: 0.88 * p.handScale,  blue: false, hand: 1 }, // 手のひら根元（親指付根）
           { t: 0.94, rx: 0.98 * p.handScale,  ry: 0.86 * p.handScale,  blue: false, hand: 2 }, // 手のひら中央
-          { t: 0.98, rx: 0.78 * p.handScale,  ry: 0.70 * p.handScale,  blue: false, hand: 0 }, // 指先丸み
-          { t: 1.00, rx: 0.46 * p.handScale,  ry: 0.42 * p.handScale,  blue: false, hand: 0 }  // 指先キャップ境界
+          { t: 0.98, rx: 0.88 * p.handScale,  ry: 0.82 * p.handScale,  blue: false, hand: 0 }, // 指先丸み
+          { t: 1.00, rx: 0.60 * p.handScale,  ry: 0.56 * p.handScale,  blue: false, hand: 0 }  // 指先キャップ境界
         ];
 
         // 中心線上の滑らかな座標評価（肩は外向き水平から自然にAポーズへ曲がる）
@@ -1710,8 +1780,8 @@
 
         // 股関節付け根ループを骨盤ボウル曲面上に収まるよう配置（外周越え・裏返り・ねじれを完全防止）
         const minInnerGap = 0.022;
-        const rootRx = Math.min(radXBase * 0.96, Math.max(0.045, Math.abs(hipX) - minInnerGap));
-        const rootRz = radZBase * 0.96;
+        const rootRx = Math.min(radXBase * 1.05, Math.max(0.045, Math.abs(hipX) - minInnerGap));
+        const rootRz = radZBase * 1.03;
         const rootPts = [];
         let minRootYN = Infinity;
         let sumRootYN = 0;
@@ -1759,8 +1829,8 @@
         const ankleBotN = Math.min(Math.max(fh * 0.72, fh - 0.003), ankleMidN - 0.005);
 
         const upperSections = [
-          { f: 0.22, rx: radXBase * 1.00, rz: radZBase * 1.00, zOff: 0.000, blue: false }, // 太もも
-          { f: 0.42, rx: radXBase * 0.97, rz: radZBase * 0.97, zOff: 0.002, blue: false }, // 膝ループ1
+          { f: 0.22, rx: radXBase * 1.08, rz: radZBase * 1.08, zOff: 0.000, blue: false }, // 太もも
+          { f: 0.42, rx: radXBase * 1.03, rz: radZBase * 1.03, zOff: 0.002, blue: false }, // 膝ループ1
           { f: 0.56, rx: radXBase * 0.95, rz: radZBase * 0.95, zOff: 0.004, blue: true  }, // 膝ループ2（中央青）
           { f: 0.70, rx: radXBase * 0.93, rz: radZBase * 0.93, zOff: 0.005, blue: false }, // 膝ループ3
           { f: 0.85, rx: radXBase * 0.90, rz: radZBase * 0.90, zOff: 0.007, blue: false }, // すね

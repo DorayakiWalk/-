@@ -1331,11 +1331,18 @@
         }
         mesh.markLoopBlue(outerLoop);
 
-        // インセット段差ループ（体表面から内側へ滑らかに奥まる窓枠）
+        // 凹み深さは位置依存: 窓の縁では0、中心に向けて滑らかに最大になる（壁＝膜を作らない）
+        function insetDepthAt(x, y) {
+          const nx = x / Math.max(0.05, fRx);
+          const ny = (y - fCy) / Math.max(0.05, fRy);
+          const r = Math.sqrt(nx * nx + ny * ny);
+          const t = clamp((1.0 - r) / 0.20, 0, 1);
+          return insetD * (t * t * (3 - 2 * t));
+        }
+
+        // インセット段差ループ（顔面サポートループ1本のみ。深さは insetDepthAt で連続化）
         const insetRingsSpec = [
-          { scale: 0.988, depthRatio: 0.30, blue: false, group: 'face' }, // 窓縁ベベル
-          { scale: 0.972, depthRatio: 1.00, blue: true,  group: 'face' }, // インセット境界シーム（青）
-          { scale: 0.958, depthRatio: 1.00, blue: false, group: 'face' }  // 顔面外周サポートループ
+          { scale: 0.970, depthRatio: 1.00, blue: false, group: 'face' }
         ];
 
         let prevLoop = outerLoop;
@@ -1346,7 +1353,7 @@
             const px = se.x * fRx * spec.scale;
             const py = fCy + se.y * fRy * spec.scale;
             const bodyZ = evaluateBodyFrontZ(px, py, p);
-            const pz = bodyZ - insetD * spec.depthRatio;
+            const pz = bodyZ - insetDepthAt(px, py);
             currLoop.push(mesh.addVert(px, py, pz));
           }
           for (let i = 0; i < outerLoop.length; i++) {
@@ -1360,15 +1367,16 @@
         }
 
         // 顔内部の曲面Z計算（全体が体表面より内側へ平均的に凹み、中央にごく緩やかな丸みのみ残す）
-        const innerScale = 0.958;
+        const innerScale = 0.970;
         function evalFaceSurfaceZ(x, y) {
           const bodyZ = evaluateBodyFrontZ(x, y, p);
           const nx = x / Math.max(0.05, fRx * innerScale);
           const ny = (y - fCy) / Math.max(0.05, fRy * innerScale);
           const r2 = clamp(nx * nx + ny * ny, 0, 1);
           // どんなに domeB を上げても体表面より飛び出さないよう厳格にクランプ
-          const gentleDome = Math.min(domeB * (1 - r2) * 0.65, insetD * 0.62);
-          return bodyZ - insetD + gentleDome;
+          const depthHere = insetDepthAt(x, y);
+          const gentleDome = Math.min(domeB * (1 - r2) * 0.65, depthHere * 0.62);
+          return bodyZ - depthHere + gentleDome;
         }
 
         // 顔内部 8x8 クワッドグリッド構築（境界は prevLoop と完全共有）

@@ -214,7 +214,11 @@
           </div>
           <label class="flex items-center gap-2 text-[11px] font-medium text-slate-600 cursor-pointer">
             <input id="chk-face-visible" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
-            顔メッシュを表示
+            顔テクスチャを表示
+          </label>
+          <label class="flex items-center gap-2 text-[11px] font-medium text-slate-600 cursor-pointer">
+            <input id="chk-face-lines" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded" />
+            顔の線（メッシュ）を表示
           </label>
           <div>
             <label class="block text-[11px] font-medium text-slate-600 mb-1">顔まわりの毛</label>
@@ -2562,7 +2566,16 @@
         const normalLines = [];
         const blueLines = [];
         const seamLines = [];
+        const faceNormalLines = [];
+        const faceBlueLines = [];
+        const faceSeamLines = [];
         const seenEdges = new Set();
+        const faceVertSet = new Set();
+        for (let f = 0; f < qmesh.quads.length; f++) {
+          if (qmesh.quadGroups[f] === 'face') {
+            for (const vi of qmesh.quads[f]) faceVertSet.add(vi);
+          }
+        }
 
         for (let f = 0; f < qmesh.quads.length; f++) {
           const q = qmesh.quads[f];
@@ -2575,12 +2588,13 @@
 
             const va = qmesh.verts[a];
             const vb = qmesh.verts[b];
+            const isFaceEdge = faceVertSet.has(a) && faceVertSet.has(b);
             if (qmesh.seamEdges.has(key)) {
-              seamLines.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+              (isFaceEdge ? faceSeamLines : seamLines).push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
             } else if (qmesh.blueEdges.has(key)) {
-              blueLines.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+              (isFaceEdge ? faceBlueLines : blueLines).push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
             } else {
-              normalLines.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+              (isFaceEdge ? faceNormalLines : normalLines).push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
             }
           }
         }
@@ -2596,6 +2610,13 @@
         addLines(normalLines, wireMat, 1);
         addLines(blueLines, blueMat, 2);
         addLines(seamLines, seamMat, 3);
+        // 顔の線は専用マテリアルで別管理（表示ON/OFF用）
+        const fWire = wireMat.clone(); fWire.visible = faceLinesVisible; faceLineMatsLive.push(fWire);
+        const fBlue = blueMat.clone(); fBlue.visible = faceLinesVisible; faceLineMatsLive.push(fBlue);
+        const fSeam = seamMat.clone(); fSeam.visible = faceLinesVisible; faceLineMatsLive.push(fSeam);
+        addLines(faceNormalLines, fWire, 1);
+        addLines(faceBlueLines, fBlue, 2);
+        addLines(faceSeamLines, fSeam, 3);
 
         return group;
       }
@@ -2616,6 +2637,7 @@
           }
           renderObjects = { bodyMats: [], wireMats: [], blueMats: [], seamMats: [] };
           faceMatsLive.length = 0;
+          faceLineMatsLive.length = 0;
           bodyMatsLive.length = 0;
           shellMatsLive.length = 0;
 
@@ -3716,9 +3738,12 @@
         exprTex.needsUpdate = true;
       }
       const faceMatsLive = [];
+      const faceLineMatsLive = [];
       let faceMeshVisible = true;
+      let faceLinesVisible = true;
 
       function refreshFaceMaterials() {
+        for (const m of faceLineMatsLive) m.visible = faceLinesVisible;
         for (const m of faceMatsLive) {
           m.visible = faceMeshVisible;
           if (exprTex && exprEnabled) {
@@ -3810,6 +3835,8 @@
           };
           img.src = url;
         });
+        const flchk = document.getElementById('chk-face-lines');
+        if (flchk) flchk.addEventListener('change', (e) => { faceLinesVisible = e.target.checked; refreshFaceMaterials(); persistSettings(); });
         const fchk = document.getElementById('chk-face-visible');
         if (fchk) fchk.addEventListener('change', (e) => { faceMeshVisible = e.target.checked; refreshFaceMaterials(); persistSettings(); });
         const fsel = document.getElementById('sel-expr-fur');
@@ -3968,7 +3995,8 @@
         return {
           expr: { index: exprIndex, enabled: exprEnabled, mode: exprMode, offX: exprOffX, offY: exprOffY, zoom: exprZoom },
           fur: { enabled: furEnabled, scale: furScale, length: furLength },
-          faceMeshVisible: faceMeshVisible
+          faceMeshVisible: faceMeshVisible,
+          faceLinesVisible: faceLinesVisible
         };
       }
       function persistSettings() {
@@ -3988,6 +4016,7 @@
         chk('chk-expr-visible', exprEnabled);
         set('sel-expr-fur', exprMode);
         chk('chk-face-visible', faceMeshVisible);
+        chk('chk-face-lines', faceLinesVisible);
         set('rng-expr-x', exprOffX); txt('val-expr-x', Math.round(exprOffX * 100) + '%');
         set('rng-expr-y', exprOffY); txt('val-expr-y', Math.round(exprOffY * 100) + '%');
         set('rng-expr-zoom', exprZoom); txt('val-expr-zoom', Math.round(exprZoom * 100) + '%');
@@ -4011,6 +4040,7 @@
           if (typeof d.fur.length === 'number') furLength = d.fur.length;
         }
         if (typeof d.faceMeshVisible === 'boolean') faceMeshVisible = d.faceMeshVisible;
+        if (typeof d.faceLinesVisible === 'boolean') faceLinesVisible = d.faceLinesVisible;
         swapExprAtlas();
         syncLookControls();
         setExpression(exprIndex);

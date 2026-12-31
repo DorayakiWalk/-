@@ -2197,6 +2197,23 @@
           };
         }
 
+        // モーション重み（defArr）の伝播: u/v と同じ線形結合で細分化後にも引き継ぐ
+        const srcDef = src.defArr || null;
+        const faceDef = srcDef ? new Array(F) : null;
+        if (srcDef) {
+          for (let f = 0; f < F; f++) {
+            const qa = src.quads[f];
+            const df = [0, 0, 0, 0];
+            for (const vi of qa) for (let k = 0; k < 4; k++) df[k] += srcDef[vi * 4 + k] * 0.25;
+            faceDef[f] = df;
+          }
+        }
+        const outDefArr = [];
+        const setDef = (idx, d0, d1, d2, d3) => {
+          outDefArr[idx * 4] = d0; outDefArr[idx * 4 + 1] = d1;
+          outDefArr[idx * 4 + 2] = d2; outDefArr[idx * 4 + 3] = d3;
+        };
+
         // 2. エッジ辞書＆頂点隣接情報
         const edgeMap = new Map();
         const vertFaces = Array.from({ length: V }, () => []);
@@ -2229,20 +2246,25 @@
           const n = fs.length;
           if (n < 2) {
             newVertIndices[vi] = out.addVert(P.x, P.y, P.z, P.u || 0, P.v || 0);
+            if (srcDef) setDef(newVertIndices[vi], srcDef[vi * 4], srcDef[vi * 4 + 1], srcDef[vi * 4 + 2], srcDef[vi * 4 + 3]);
             continue;
           }
           // 接地フラット保護（y = 0 は底面を維持）
           let fx = 0, fy = 0, fz = 0, fu = 0, fv = 0;
+          const fdef = [0, 0, 0, 0];
           for (const fi of fs) {
             fx += facePts[fi].x;
             fy += facePts[fi].y;
             fz += facePts[fi].z;
             fu += facePts[fi].u;
             fv += facePts[fi].v;
+            if (srcDef) for (let k = 0; k < 4; k++) fdef[k] += faceDef[fi][k];
           }
           fx /= n; fy /= n; fz /= n; fu /= n; fv /= n;
+          if (srcDef) for (let k = 0; k < 4; k++) fdef[k] /= n;
 
           let rx = 0, ry = 0, rz = 0, ru = 0, rv = 0;
+          const rdef = [0, 0, 0, 0];
           const ne = es.length || 1;
           for (const e of es) {
             const va = src.verts[e.a], vb = src.verts[e.b];
@@ -2251,8 +2273,10 @@
             rz += (va.z + vb.z) * 0.5;
             ru += ((va.u || 0) + (vb.u || 0)) * 0.5;
             rv += ((va.v || 0) + (vb.v || 0)) * 0.5;
+            if (srcDef) for (let k = 0; k < 4; k++) rdef[k] += (srcDef[e.a * 4 + k] + srcDef[e.b * 4 + k]) * 0.5;
           }
           rx /= ne; ry /= ne; rz /= ne; ru /= ne; rv /= ne;
+          if (srcDef) for (let k = 0; k < 4; k++) rdef[k] /= ne;
 
           const nx = (fx + 2 * rx + (n - 3) * P.x) / n;
           let ny = (fy + 2 * ry + (n - 3) * P.y) / n;
@@ -2261,6 +2285,13 @@
           const nv = (fv + 2 * rv + (n - 3) * (P.v || 0)) / n;
           if (P.y <= 0.0005) ny = 0.0;
           newVertIndices[vi] = out.addVert(nx, ny, nz, nu, nv);
+          if (srcDef) {
+            setDef(newVertIndices[vi],
+              (fdef[0] + 2 * rdef[0] + (n - 3) * srcDef[vi * 4]) / n,
+              (fdef[1] + 2 * rdef[1] + (n - 3) * srcDef[vi * 4 + 1]) / n,
+              (fdef[2] + 2 * rdef[2] + (n - 3) * srcDef[vi * 4 + 2]) / n,
+              (fdef[3] + 2 * rdef[3] + (n - 3) * srcDef[vi * 4 + 3]) / n);
+          }
         }
 
         // 4. 面点インデックス登録
@@ -2268,6 +2299,7 @@
         for (let f = 0; f < F; f++) {
           const fp = facePts[f];
           faceVertIndices[f] = out.addVert(fp.x, fp.y <= 0.0005 ? 0.0 : fp.y, fp.z, fp.u, fp.v);
+          if (srcDef) setDef(faceVertIndices[f], faceDef[f][0], faceDef[f][1], faceDef[f][2], faceDef[f][3]);
         }
 
         // 5. エッジ点インデックス登録＆青/シームエッジ継承
@@ -2289,6 +2321,22 @@
           }
           if (va.y <= 0.0005 && vb.y <= 0.0005) ey = 0.0;
           const eIdx = out.addVert(ex, ey, ez, eu, ev);
+          if (srcDef) {
+            if (e.faces.length === 2) {
+              const d0 = faceDef[e.faces[0]], d1 = faceDef[e.faces[1]];
+              setDef(eIdx,
+                (srcDef[e.a * 4] + srcDef[e.b * 4] + d0[0] + d1[0]) * 0.25,
+                (srcDef[e.a * 4 + 1] + srcDef[e.b * 4 + 1] + d0[1] + d1[1]) * 0.25,
+                (srcDef[e.a * 4 + 2] + srcDef[e.b * 4 + 2] + d0[2] + d1[2]) * 0.25,
+                (srcDef[e.a * 4 + 3] + srcDef[e.b * 4 + 3] + d0[3] + d1[3]) * 0.25);
+            } else {
+              setDef(eIdx,
+                (srcDef[e.a * 4] + srcDef[e.b * 4]) * 0.5,
+                (srcDef[e.a * 4 + 1] + srcDef[e.b * 4 + 1]) * 0.5,
+                (srcDef[e.a * 4 + 2] + srcDef[e.b * 4 + 2]) * 0.5,
+                (srcDef[e.a * 4 + 3] + srcDef[e.b * 4 + 3]) * 0.5);
+            }
+          }
           edgeVertIndex.set(key, eIdx);
 
           if (src.blueEdges.has(key)) {
@@ -2321,6 +2369,7 @@
           out.addQuad(eda, vf, ecd, vd, grp);
         }
 
+        if (srcDef) out.defArr = Float32Array.from(outDefArr);
         return out;
       }
 
@@ -2463,8 +2512,60 @@
             shader.vertexShader.replace('#include <begin_vertex>', MOTION_BEGIN);
         };
       }
-      // 頂点ごとに「腕の重み・左右」「脚の重み・左右」を幾何学的に割り当てる
+      // 生メッシュの部位グループ（'arm'/'leg' クワッド）から重みを作る。
+      // 腕の進行度は毛並み用局所UV（furV = 2 + t*1.1）から正確に読む。
+      // ピボット（肩・股関節）も実データの重心から決めるので、パラメータ変更にも追随する。
+      function computeRawDeform(mesh) {
+        initMotionUniforms();
+        const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+        const inArm = new Set(), inLeg = new Set();
+        mesh.quads.forEach((q, qi) => {
+          const g = mesh.quadGroups[qi];
+          if (g === 'arm') q.forEach(vi => inArm.add(vi));
+          else if (g === 'leg') q.forEach(vi => inLeg.add(vi));
+        });
+        // ピボット実測: 肩 = 腕付け根（t<=0.12）の重心、股関節 = 脚最上部の重心
+        let legTopY = -Infinity;
+        inLeg.forEach(vi => { legTopY = Math.max(legTopY, mesh.verts[vi].y); });
+        const acc = { shL: [0, 0, 0, 0], shR: [0, 0, 0, 0], hipL: [0, 0, 0, 0], hipR: [0, 0, 0, 0] };
+        mesh.verts.forEach((v, i) => {
+          if (inArm.has(i)) {
+            const fv = v.v || 0;
+            if (fv > 2.0 && (fv - 2.0) / 1.1 <= 0.12) {
+              const s = v.x >= 0 ? acc.shR : acc.shL;
+              s[0] += v.x; s[1] += v.y; s[2] += v.z; s[3]++;
+            }
+          }
+          if (inLeg.has(i) && v.y >= legTopY - 0.04) {
+            const s = v.x >= 0 ? acc.hipR : acc.hipL;
+            s[0] += v.x; s[1] += v.y; s[2] += v.z; s[3]++;
+          }
+        });
+        const cent = (s) => s[3] > 0 ? [s[0] / s[3], s[1] / s[3], s[2] / s[3]] : null;
+        const shL = cent(acc.shL), shR = cent(acc.shR), hipL = cent(acc.hipL), hipR = cent(acc.hipR);
+        if (shL && shR) motionU.uShoulder.value.set((Math.abs(shL[0]) + Math.abs(shR[0])) / 2, (shL[1] + shR[1]) / 2, (shL[2] + shR[2]) / 2);
+        if (hipL && hipR) motionU.uHip.value.set((Math.abs(hipL[0]) + Math.abs(hipR[0])) / 2, (hipL[1] + hipR[1]) / 2, (hipL[2] + hipR[2]) / 2);
+        const def = new Float32Array(mesh.verts.length * 4);
+        mesh.verts.forEach((v, i) => {
+          const side = v.x >= 0 ? 1 : -1;
+          if (inArm.has(i)) {
+            const fv = v.v || 0;
+            const t = fv > 2.0 ? (fv - 2.0) / 1.1 : 0;
+            const w = sstep(0.02, 0.30, t);
+            if (w > 0.001) { def[i * 4] = w; def[i * 4 + 1] = side; }
+          }
+          if (inLeg.has(i)) {
+            const w = sstep(0, 1, (legTopY - 0.03 - v.y) / 0.24);
+            if (w > 0.001) { def[i * 4 + 2] = w; def[i * 4 + 3] = side; }
+          }
+        });
+        mesh.defArr = def;
+      }
+
+      // 頂点ごとに「腕の重み・左右」「脚の重み・左右」を割り当てる
+      // （グループ由来の defArr があればそれを使い、無ければ幾何学推定にフォールバック）
       function computeDeformAttribs(qmesh) {
+        if (qmesh.defArr) { initMotionUniforms(); return qmesh.defArr; }
         initMotionUniforms();
         const p = state.params;
         const shY = p.shoulderY;
@@ -2797,6 +2898,7 @@
 
           // 1. ベースオールクワッドメッシュ構築
           let mesh = buildCharacterMesh(state.params);
+          computeRawDeform(mesh);
           if (state.subdLevel >= 1) {
             mesh = subdivideCatmullClark(mesh);
           }

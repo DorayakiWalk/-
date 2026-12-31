@@ -1128,7 +1128,7 @@
             }
           }
         }
-        for (let iter = 0; iter < 6; iter++) {
+        for (let iter = 0; iter < 10; iter++) {
           const nextPos = freeBotCells.map(({ ix, iz }) => {
             const vN = mesh.verts[botGrid[iz + 1][ix]];
             const vS = mesh.verts[botGrid[iz - 1][ix]];
@@ -1136,14 +1136,16 @@
             const vW = mesh.verts[botGrid[iz][ix - 1]];
             let nx = (vN.x + vS.x + vE.x + vW.x) * 0.25;
             const nz = (vN.z + vS.z + vE.z + vW.z) * 0.25;
+            const ny = (vN.y + vS.y + vE.y + vW.y) * 0.25;
             if (ix === NX / 2) nx = 0; // X軸完全対称を維持
-            return { ix, iz, x: nx, z: nz };
+            return { ix, iz, x: nx, z: nz, y: ny };
           });
           for (const np of nextPos) {
             const v = mesh.verts[botGrid[np.iz][np.ix]];
             v.x = np.x;
             v.z = np.z;
-            v.y = evalBotBowlY(np.x, np.z).y;
+            // Yはボウル関数と隣接平均のブレンド: 脚付け根リングの高さに中心部が追随し、股の尖りを防ぐ
+            v.y = evalBotBowlY(np.x, np.z).y * 0.28 + np.y * 0.72;
           }
         }
 
@@ -1830,10 +1832,6 @@
           }
 
           const bowl = evalBotBowlY(tx, tz);
-          v.x = tx;
-          v.y = bowl.y;
-          v.z = tz;
-          rootPts.push({ x: tx, y: bowl.y, z: tz, yN: bowl.yN });
           if (bowl.yN < minRootYN) minRootYN = bowl.yN;
           sumRootYN += bowl.yN;
         }
@@ -1851,14 +1849,34 @@
         const ankleMidN = Math.min(fh + 0.005, ankleTopN - 0.005);
         const ankleBotN = Math.min(Math.max(fh * 0.72, fh - 0.003), ankleMidN - 0.005);
 
-        const upperSections = [
-          { f: 0.22, rx: radXBase * 1.00, rz: radZBase * 1.00, zOff: 0.000, blue: false }, // 太もも
-          { f: 0.42, rx: radXBase * 0.97, rz: radZBase * 0.97, zOff: 0.002, blue: false }, // 膝ループ1
-          { f: 0.56, rx: radXBase * 0.95, rz: radZBase * 0.95, zOff: 0.004, blue: true  }, // 膝ループ2（中央青）
-          { f: 0.70, rx: radXBase * 0.93, rz: radZBase * 0.93, zOff: 0.005, blue: false }, // 膝ループ3
-          { f: 0.85, rx: radXBase * 0.90, rz: radZBase * 0.90, zOff: 0.007, blue: false }, // すね
-          { f: 1.00, rx: radXBase * p.anklePinch * 1.04, rz: radZBase * p.anklePinch * 1.04, zOff: 0.009, blue: false } // 足首1（ここから完全水平）
+        // 脚チューブ仕様（股関節の内側トップ→太もも→膝→すね→足首1）
+        // 脚は胴体内部から始まる1本のチューブ。底面ボウルの穴縁（ルートループ）は
+        // チューブ表面上に置くので、継ぎ目で円錐状に折れず太ももが胴体から滑らかに出る
+        const hipTopN = 0.235;
+        const tubeSpecs = [
+          { yN: hipTopN,   rx: radXBase * 1.02, rz: radZBase * 1.02, zOff: 0.000, blue: false },
+          { yN: 0.205,     rx: radXBase * 1.01, rz: radZBase * 1.01, zOff: 0.001, blue: false },
+          { yN: 0.175,     rx: radXBase * 1.00, rz: radZBase * 1.00, zOff: 0.002, blue: false },
+          { yN: 0.148,     rx: radXBase * 0.97, rz: radZBase * 0.97, zOff: 0.004, blue: true },
+          { yN: 0.128,     rx: radXBase * 0.95, rz: radZBase * 0.95, zOff: 0.005, blue: false },
+          { yN: ankleTopN, rx: radXBase * p.anklePinch * 1.04, rz: radZBase * p.anklePinch * 1.04, zOff: 0.009, blue: false }
         ];
+        function tubeAt(yN) {
+          const S = tubeSpecs;
+          if (yN >= S[0].yN) return S[0];
+          for (let k = 0; k < S.length - 1; k++) {
+            if (yN <= S[k].yN && yN >= S[k + 1].yN) {
+              const t = (S[k].yN - yN) / (S[k].yN - S[k + 1].yN);
+              return {
+                rx: S[k].rx + (S[k + 1].rx - S[k].rx) * t,
+                rz: S[k].rz + (S[k + 1].rz - S[k].rz) * t,
+                zOff: S[k].zOff + (S[k + 1].zOff - S[k].zOff) * t
+              };
+            }
+          }
+          return S[S.length - 1];
+        }
+        const tubeCX = (yModel) => hipX + side * Math.sin(splayRad) * Math.max(0, hipTopN * 2.0 - yModel);
 
         const lowerSections = [
           { yN: ankleMidN, rx: radXBase * p.anklePinch,        rz: radZBase * p.anklePinch,        zOff: 0.012, blue: true  }, // 足首2（中央青）
@@ -1869,63 +1887,52 @@
           { yN: 0.000,     rx: footRx * 0.78, rz: footRz * 0.78, zOff: footFwd * 0.95, blue: false, isFoot: true }  // 接地底面キャップ境界
         ];
 
-        let prevLoop = rootLoop;
-        let lastSec = null;
+        // ルートループをチューブ表面上（平均ボウル高さの水平リング）に配置
+        const rootYN = sumRootYN / 16;
+        const rootTube = tubeAt(rootYN);
+        const rootCY = rootYN * 2.0;
+        const rootCX = tubeCX(rootCY);
+        for (let i = 0; i < 16; i++) {
+          const v = mesh.verts[rootLoop[i]];
+          const d = ringDirs[i];
+          v.x = rootCX + d.dx * rootTube.rx;
+          v.y = rootCY;
+          v.z = rootTube.zOff + d.dz * rootTube.rz;
+          rootPts.push({ x: v.x, y: v.y, z: v.z, yN: rootYN });
+        }
 
-        // 上部（股関節〜足首1）：ボウル曲面の付け根から滑らかに水平断面へ移行
-        for (const sec of upperSections) {
-          const blendXZ = smoothstep(0.0, 0.50, sec.f);
+        // 上部リング生成（上→下。ルートループは高さ順の位置に挟んで繋ぐ）
+        let prevLoop = null;
+        let lastSec = null;
+        const chainTo = (loop) => {
+          if (prevLoop) {
+            for (let i = 0; i < 16; i++) {
+              const j = (i + 1) % 16;
+              mesh.addQuad(prevLoop[i], prevLoop[j], loop[j], loop[i], 'leg');
+            }
+          }
+          prevLoop = loop;
+        };
+        let rootChained = false;
+        for (const sec of tubeSpecs) {
+          if (!rootChained && sec.yN < rootYN) { chainTo(rootLoop); rootChained = true; }
+          const cy = sec.yN * 2.0;
+          const cx = tubeCX(cy);
           const currLoop = [];
           for (let i = 0; i < 16; i++) {
             const d = ringDirs[i];
-            const rp = rootPts[i];
-            const cy = (rp.yN * (1 - sec.f) + ankleTopN * sec.f) * 2.0;
-            const drop = Math.max(0, avgRootY - cy);
-            const cx = hipX + side * Math.sin(splayRad) * drop;
-            const targetX = cx + d.dx * sec.rx;
-            const targetZ = sec.zOff + d.dz * sec.rz;
-            const px = rp.x * (1 - blendXZ) + targetX * blendXZ;
-            const pz = rp.z * (1 - blendXZ) + targetZ * blendXZ;
-            currLoop.push(mesh.addVert(px, cy, pz));
+            currLoop.push(mesh.addVert(cx + d.dx * sec.rx, cy, sec.zOff + d.dz * sec.rz));
           }
-
-          if (prevLoop === rootLoop) {
-            // 股関節フィレット: ルートループ→最初のリング間に補間ループ2本
-            const ringPos = currLoop.map(vi => mesh.verts[vi]);
-            const rc = { x: 0, y: 0, z: 0 }, nc = { x: 0, y: 0, z: 0 };
-            for (let i = 0; i < 16; i++) { rc.x += rootPts[i].x; rc.y += rootPts[i].y; rc.z += rootPts[i].z; nc.x += ringPos[i].x; nc.y += ringPos[i].y; nc.z += ringPos[i].z; }
-            rc.x /= 16; rc.y /= 16; rc.z /= 16; nc.x /= 16; nc.y /= 16; nc.z /= 16;
-            for (const s of [0.34, 0.67]) {
-              const fLoop = [];
-              const cx = rc.x + (nc.x - rc.x) * s, cy = rc.y + (nc.y - rc.y) * s, cz = rc.z + (nc.z - rc.z) * s;
-              for (let i = 0; i < 16; i++) {
-                const a = rootPts[i], b = ringPos[i];
-                const px = cx + (a.x + (b.x - a.x) * s - cx) * 1.04;
-                const py = cy + (a.y + (b.y - a.y) * s - cy) * 1.04;
-                const pz = cz + (a.z + (b.z - a.z) * s - cz) * 1.04;
-                fLoop.push(mesh.addVert(px, py, pz));
-              }
-              for (let i = 0; i < 16; i++) {
-                const j = (i + 1) % 16;
-                mesh.addQuad(prevLoop[i], prevLoop[j], fLoop[j], fLoop[i], 'leg');
-              }
-              prevLoop = fLoop;
-            }
-          }
-          for (let i = 0; i < 16; i++) {
-            const j = (i + 1) % 16;
-            mesh.addQuad(prevLoop[i], prevLoop[j], currLoop[j], currLoop[i], 'leg');
-          }
-          if (sec.blue) {
-            mesh.markLoopBlue(currLoop);
-          }
-          prevLoop = currLoop;
+          if (sec.blue) mesh.markLoopBlue(currLoop);
+          lastSec = { cx, cy, cz: sec.zOff, rx: sec.rx, rz: sec.rz };
+          chainTo(currLoop);
         }
+        if (!rootChained) chainTo(rootLoop);
 
         // 下部（足首2〜接地底面）
         for (const sec of lowerSections) {
           const cy = sec.yN * 2.0;
-          const drop = Math.max(0, avgRootY - cy);
+          const drop = Math.max(0, hipTopN * 2.0 - cy);
           const cx = hipX + side * Math.sin(splayRad) * drop;
           const cz = sec.zOff;
           lastSec = { cx, cy, cz, rx: sec.rx, rz: sec.rz };

@@ -443,6 +443,10 @@
       sfxSynth: null,
       noiseSynth: null,
       metalSynth: null,
+      bgmSynth: null,
+      bgmBass: null,
+      bgmOn: false,
+      bgmStep: 0,
 
       async unlock() {
         if (this.initialized) {
@@ -471,6 +475,18 @@
           }).toDestination();
           this.noiseSynth.volume.value = -16;
 
+          // BGM用シンセ(明るいループ)
+          this.bgmSynth = new Tone.PolySynth(Tone.Synth, {
+            oscillator: { type: 'triangle' },
+            envelope: { attack: 0.005, decay: 0.12, sustain: 0, release: 0.08 }
+          }).toDestination();
+          this.bgmSynth.volume.value = -16;
+          this.bgmBass = new Tone.Synth({
+            oscillator: { type: 'sine' },
+            envelope: { attack: 0.005, decay: 0.18, sustain: 0, release: 0.1 }
+          }).toDestination();
+          this.bgmBass.volume.value = -13;
+
           this.initialized = true;
         } catch (e) {
           console.warn('SoundEngine initialization skipped:', e);
@@ -479,6 +495,7 @@
 
       toggle() {
         this.enabled = !this.enabled;
+        if (!this.enabled) this.stopBGM();
         return this.enabled;
       },
 
@@ -505,9 +522,9 @@
         if (!this.enabled || !this.sfxSynth) return;
         try {
           const now = Tone.now();
-          this.sfxSynth.frequency.setValueAtTime(260, now);
+          this.sfxSynth.triggerAttack(260, now);
           this.sfxSynth.frequency.exponentialRampToValueAtTime(620, now + 0.14);
-          this.sfxSynth.triggerAttackRelease('0.14');
+          this.sfxSynth.triggerRelease(now + 0.16);
         } catch (_) {}
       },
 
@@ -534,6 +551,33 @@
           this.bumperSynth.triggerAttackRelease('E5', '16n', now + 0.05);
           this.bumperSynth.triggerAttackRelease('G5', '16n', now + 0.1);
         } catch (_) {}
+      },
+
+      // ===== BGM: 明るい2小節ループ(132BPM / Cメジャー・ペンタトニック) =====
+      startBGM() {
+        if (!this.enabled || !this.initialized || this.bgmOn || typeof Tone === 'undefined' || !this.bgmSynth) return;
+        try {
+          this.bgmOn = true;
+          this.bgmStep = 0;
+          Tone.Transport.bpm.value = 132;
+          const MEL = ['C5',null,'E5',null,'G5',null,'E5',null,'A5',null,'G5',null,'E5',null,'D5',null,
+                       'C5',null,'E5',null,'G5',null,'A5',null,'G5',null,'E5',null,'D5',null,'E5',null];
+          const BAS = {0:'C2',4:'G2',8:'A2',12:'F2',16:'C2',20:'G2',24:'F2',28:'G2'};
+          Tone.Transport.scheduleRepeat((time) => {
+            if (!this.bgmOn) return;
+            const s = this.bgmStep % 32;
+            const m = MEL[s];
+            if (m) this.bgmSynth.triggerAttackRelease(m, '8n', time);
+            if (BAS[s]) this.bgmBass.triggerAttackRelease(BAS[s], '4n', time);
+            this.bgmStep++;
+          }, '16n');
+          Tone.Transport.start();
+        } catch (e) { this.bgmOn = false; }
+      },
+      stopBGM() {
+        if (!this.bgmOn) return;
+        this.bgmOn = false;
+        try { Tone.Transport.stop(); Tone.Transport.cancel(); } catch (e) {}
       },
 
       playCountdown(isGo = false) {
@@ -1752,6 +1796,7 @@
 
       startCountdown() {
         SoundEngine.unlock();
+        SoundEngine.startBGM();
         this.resetRace();
         this.state = 'COUNTDOWN';
         this.countdownValue = 3;
@@ -1830,6 +1875,7 @@
             if (!document.hidden) return;
             try { if (SoundEngine.bumperSynth) SoundEngine.bumperSynth.releaseAll(); } catch (_) {}
             try { if (SoundEngine.sfxSynth) SoundEngine.sfxSynth.triggerRelease(); } catch (_) {}
+            SoundEngine.stopBGM();
           });
           const on = SoundEngine.toggle();
           this.ui['icon-sound-on'].classList.toggle('hidden', !on);
@@ -2593,6 +2639,7 @@
       finishRace() {
         this.updateRankings();
         this.state = 'FINISHED';
+        SoundEngine.stopBGM();
         const isWin = this.player.rank === 1;
         SoundEngine.playGoal(isWin);
         this.particles.spawnConfetti(this.player.visual.root.position, 55);

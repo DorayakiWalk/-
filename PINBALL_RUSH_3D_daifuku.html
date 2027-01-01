@@ -371,9 +371,12 @@
         </div>
       </div>
 
-      <div class="flex gap-3">
+      <div class="flex gap-3 flex-wrap">
         <button id="btn-retry" class="arcade-btn flex-1 py-3.5 rounded-2xl font-arcade text-lg font-black text-white">
           RETRY
+        </button>
+        <button id="btn-replay" class="arcade-btn-cyan px-5 py-3.5 rounded-2xl font-bold text-sm text-white">
+          ▶ REPLAY
         </button>
         <button id="btn-back-title" class="arcade-btn-cyan px-5 py-3.5 rounded-2xl font-bold text-sm text-white">
           TITLE
@@ -1916,6 +1919,9 @@
           // ゴール後もライバルはフィニッシュへ向かって走る
           this.updateRacers(dt, true);
           this.racers.forEach(r => CharacterFactory.updateAnimation(r, dt, this.elapsedTime));
+        } else if (this.state === 'REPLAY') {
+          if (window.__daifukuReplayTick) window.__daifukuReplayTick(dt);
+          this.racers.forEach(r => CharacterFactory.updateAnimation(r, dt, this.elapsedTime));
         } else {
           // TITLE デモアニメーション
           this.racers.forEach((r, idx) => {
@@ -2626,6 +2632,7 @@
       },
 
       updateCamera(dt) {
+        if (this.state === 'REPLAY' && window.__daifukuReplayCamera) { window.__daifukuReplayCamera(dt); return; }
         if (this.state === 'TITLE') {
           // タイトル画面：コース全体をダイナミックに旋回撮影
           const t = this.elapsedTime * 0.35;
@@ -4555,6 +4562,7 @@
   const DAIFUKU_EXPR = { index: 0, offX: 0, offY: -0.01, zoom: 1.14 }; // 本人の設定: 01通常 / 毛なし版 / zoom1.14
   let daifukuGroup = null;
   let daifukuExprTexRef = null;
+  let daifukuReplayOverride = null;
   let daifukuReady = false;
 
   // ===== モーション（GPU頂点変形）: モデル調整アプリと同一の仕組み =====
@@ -4899,7 +4907,7 @@ const motionU = {
     daifukuLastT = now;
     if (typeof GameEngine === 'undefined' || !GameEngine.player) return;
     initMotionUniforms();
-    const r = GameEngine.player;
+    const r = daifukuReplayOverride || GameEngine.player;
     const t = now / 1000;
     const speed = Math.hypot(r.vx || 0, r.vz || 0);
     const A = dAct;
@@ -5016,6 +5024,232 @@ const motionU = {
     if (!player || !player.visual || player.visual.isExternalModel) return;
     CharacterFactory.attachExternalModel(player, daifukuGroup, null, { scale: 1.0, offsetY: 0, rotationY: 0 });
   }
+
+  // ================= ハイライト リプレイ =================
+  // レース中を録画し、終了後に別視点カメラでハイライト再生する
+  const RP = {
+    rec: [], recT0: 0, recording: false, lastState: '', finishAt: -1, finalized: false,
+    edit: null, totalDur: 0, playing: false, segIdx: 0, segTime: 0, elapsed: 0, camSnap: true
+  };
+
+  setInterval(() => {
+    if (typeof GameEngine === 'undefined' || !GameEngine.racers || !GameEngine.racers.length) return;
+    const st = GameEngine.state;
+    if (st === 'COUNTDOWN' && RP.lastState !== 'COUNTDOWN' && RP.lastState !== 'PLAYING') {
+      RP.rec = []; RP.recT0 = performance.now(); RP.recording = true; RP.finalized = false; RP.finishAt = -1; RP.edit = null;
+    }
+    RP.lastState = st;
+    if (!RP.recording) return;
+    if (st === 'COUNTDOWN' || st === 'PLAYING' || (st === 'FINISHED' && !RP.finalized)) {
+      const t = (performance.now() - RP.recT0) / 1000;
+      RP.rec.push({ t, rs: GameEngine.racers.map(r => [r.x, r.y, r.z, r.visual.root.rotation.y, r.vx || 0, r.vz || 0, r.grounded ? 1 : 0, r.stunTimer || 0, r.boostTimer || 0, r.rank || 0, r.finished ? 1 : 0, r.runPhase || 0, r.bashActiveTimer || 0]) });
+      if (st === 'FINISHED') {
+        if (RP.finishAt < 0) RP.finishAt = t;
+        if (t - RP.finishAt > 2.5) { RP.recording = false; RP.finalized = true; buildReplayEdit(); }
+      }
+    }
+  }, 50);
+
+  function buildReplayEdit() {
+    const rec = RP.rec;
+    RP.edit = null;
+    if (!rec || rec.length < 40) return;
+    const P = i => rec[i].rs[0];
+    const lastT = rec[rec.length - 1].t;
+    let finT = lastT;
+    for (let i = 0; i < rec.length; i++) { if (P(i)[10] === 1) { finT = rec[i].t; break; } }
+    const events = [];
+    for (let i = 1; i < rec.length; i++) {
+      const a = P(i - 1), b = P(i), t = rec[i].t;
+      if (a[8] <= 0 && b[8] > 0.1) events.push({ t, label: 'BOOST!!', cam: 'side' });
+      else if (a[6] === 1 && b[6] === 0) events.push({ t, label: 'JUMP!', cam: 'low' });
+      else if (a[7] <= 0 && b[7] > 0.05) events.push({ t, label: 'CRASH!', cam: 'rear' });
+      else if (a[9] > 0 && b[9] > 0 && b[9] < a[9]) events.push({ t, label: 'OVERTAKE!', cam: 'front' });
+    }
+    const segs = [{ from: 0, to: Math.min(3.4, Math.max(1.2, finT - 0.5)), label: 'START!', cam: 'front' }];
+    const picked = [];
+    for (const ev of events) {
+      if (ev.t < 3.2 || ev.t > finT - 1.2) continue;
+      if (picked.some(p => Math.abs(p.t - ev.t) < 3.4)) continue;
+      picked.push(ev);
+      if (picked.length >= 5) break;
+    }
+    for (const ev of picked) segs.push({ from: Math.max(0, ev.t - 1.1), to: Math.min(lastT, ev.t + 2.1), label: ev.label, cam: ev.cam, evT: ev.t });
+    segs.push({ from: Math.max(0, finT - 3.2), to: lastT, label: 'FINISH!', cam: 'orbit', evT: finT });
+    RP.edit = segs;
+    RP.totalDur = segs.reduce((sum, x) => sum + (x.to - x.from), 0);
+  }
+
+  function recFrameAt(rt) {
+    const rec = RP.rec;
+    if (!rec.length) return null;
+    if (rt <= rec[0].t) return rec[0].rs;
+    if (rt >= rec[rec.length - 1].t) return rec[rec.length - 1].rs;
+    let lo = 0, hi = rec.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (rec[mid].t <= rt) lo = mid; else hi = mid; }
+    const A = rec[lo], B = rec[hi];
+    const f = (rt - A.t) / Math.max(0.001, B.t - A.t);
+    return A.rs.map((ra, i) => {
+      const rb = B.rs[i];
+      const out = ra.slice();
+      for (const k of [0, 1, 2, 4, 5, 7, 8, 11, 12]) out[k] = ra[k] + (rb[k] - ra[k]) * f;
+      let d = rb[3] - ra[3];
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      out[3] = ra[3] + d * f;
+      for (const k of [6, 9, 10]) out[k] = f < 0.5 ? ra[k] : rb[k];
+      return out;
+    });
+  }
+
+  function applyRecFrame(rt) {
+    const frame = recFrameAt(rt);
+    if (!frame) return;
+    GameEngine.racers.forEach((r, i) => {
+      const s = frame[i];
+      if (!s) return;
+      r.x = s[0]; r.y = s[1]; r.z = s[2];
+      r.vx = s[4]; r.vz = s[5];
+      r.grounded = s[6] === 1;
+      r.stunTimer = s[7]; r.boostTimer = s[8];
+      r.rank = s[9]; r.finished = s[10] === 1;
+      r.runPhase = s[11]; r.bashActiveTimer = s[12];
+      r.visual.root.position.set(s[0], s[1], s[2]);
+      r.visual.root.rotation.y = s[3];
+      if (r.isPlayer) {
+        daifukuReplayOverride = { vx: s[4], vz: s[5], grounded: r.grounded, stunTimer: s[7], boostTimer: s[8], finished: r.finished, rank: s[9] };
+      }
+    });
+  }
+
+  function ensureReplayUI() {
+    if (document.getElementById('rp-ui')) return;
+    const div = document.createElement('div');
+    div.id = 'rp-ui';
+    div.style.display = 'none';
+    div.innerHTML = `
+      <div style="position:fixed;top:0;left:0;right:0;height:7vh;background:#000;z-index:40;"></div>
+      <div style="position:fixed;bottom:0;left:0;right:0;height:7vh;background:#000;z-index:40;"></div>
+      <div style="position:fixed;top:8.5vh;left:14px;z-index:41;font-family:monospace;font-weight:900;color:#fff;font-size:15px;letter-spacing:2px;text-shadow:0 2px 8px #000;">
+        <span style="color:#ff3b30;">●</span> REPLAY
+      </div>
+      <div id="rp-caption" style="position:fixed;bottom:9vh;left:0;right:0;z-index:41;text-align:center;font-weight:900;font-size:34px;color:#ffdf40;text-shadow:0 3px 0 #b45309,0 6px 18px rgba(0,0,0,.7);letter-spacing:3px;pointer-events:none;"></div>
+      <div style="position:fixed;bottom:8.5vh;right:12px;z-index:42;display:flex;gap:8px;">
+        <button id="rp-skip" style="background:rgba(15,23,42,.85);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:9px 16px;font-weight:800;font-size:13px;">⏭ スキップ</button>
+        <button id="rp-exit" style="background:rgba(15,23,42,.85);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:9px 16px;font-weight:800;font-size:13px;">✕ おわる</button>
+      </div>
+      <div style="position:fixed;bottom:0;left:0;right:0;height:4px;z-index:41;background:rgba(255,255,255,.15);">
+        <div id="rp-progress" style="height:100%;width:0%;background:#ffdf40;"></div>
+      </div>`;
+    document.body.appendChild(div);
+    document.getElementById('rp-skip').addEventListener('click', () => nextReplaySegment());
+    document.getElementById('rp-exit').addEventListener('click', () => endReplay());
+  }
+
+  function setReplayCaption(text) {
+    const el = document.getElementById('rp-caption');
+    if (!el) return;
+    el.textContent = text;
+    el.style.transition = 'none';
+    el.style.transform = 'scale(1.6)';
+    el.style.opacity = '0';
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform .18s ease-out, opacity .18s ease-out';
+      el.style.transform = 'scale(1)';
+      el.style.opacity = '1';
+    });
+  }
+
+  function startReplay() {
+    if (!RP.finalized && !RP.edit) buildReplayEdit();
+    if (!RP.edit || RP.edit.length < 2) return;
+    ensureReplayUI();
+    GameEngine.ui['result-screen'].classList.add('hidden');
+    document.getElementById('rp-ui').style.display = 'block';
+    RP.playing = true;
+    RP.segIdx = 0; RP.segTime = 0; RP.elapsed = 0; RP.camSnap = true;
+    GameEngine.state = 'REPLAY';
+    setReplayCaption(RP.edit[0].label);
+    applyRecFrame(RP.edit[0].from);
+  }
+
+  function nextReplaySegment() {
+    if (!RP.playing) return;
+    RP.segIdx++;
+    RP.segTime = 0;
+    RP.camSnap = true;
+    if (RP.segIdx >= RP.edit.length) { endReplay(); return; }
+    setReplayCaption(RP.edit[RP.segIdx].label);
+  }
+
+  function endReplay() {
+    if (!RP.playing) return;
+    RP.playing = false;
+    daifukuReplayOverride = null;
+    const ui = document.getElementById('rp-ui');
+    if (ui) ui.style.display = 'none';
+    GameEngine.camera.fov = 62;
+    GameEngine.camera.updateProjectionMatrix();
+    GameEngine.state = 'FINISHED';
+    GameEngine.ui['result-screen'].classList.remove('hidden');
+  }
+
+  window.__daifukuReplayTick = (dt) => {
+    if (!RP.playing || !RP.edit) return;
+    const seg = RP.edit[RP.segIdx];
+    const recNow = seg.from + RP.segTime;
+    let ts = 1;
+    if (seg.evT !== undefined && Math.abs(recNow - seg.evT) < 0.8) ts = 0.5;
+    if (seg.cam === 'orbit' && seg.evT !== undefined && recNow > seg.evT - 0.4) ts = 0.55;
+    RP.segTime += dt * ts;
+    RP.elapsed += dt * ts;
+    if (RP.segTime >= seg.to - seg.from) { nextReplaySegment(); return; }
+    applyRecFrame(seg.from + RP.segTime);
+    const bar = document.getElementById('rp-progress');
+    if (bar && RP.totalDur > 0) bar.style.width = Math.min(100, RP.elapsed / RP.totalDur * 100) + '%';
+  };
+
+  window.__daifukuReplayCamera = (dt) => {
+    if (!RP.playing || !RP.edit) return;
+    const seg = RP.edit[RP.segIdx];
+    const p = GameEngine.player;
+    const cam = GameEngine.camera;
+    const px = p.x, py = Math.max(p.y, 0), pz = p.z;
+    let tx, ty, tz, lx, ly, lz, fov = 58;
+    switch (seg.cam) {
+      case 'front':
+        tx = px * 0.7; ty = py + 2.1; tz = pz + 9.5; lx = px; ly = py + 1.4; lz = pz - 4; fov = 55; break;
+      case 'side':
+        tx = px + 9.5; ty = py + 2.4; tz = pz + 1.5; lx = px; ly = py + 1.3; lz = pz + 2; fov = seg.label.indexOf('BOOST') === 0 ? 68 : 58; break;
+      case 'low':
+        tx = px + 3.5; ty = py + 0.7; tz = pz - 6.5; lx = px; ly = py + 1.9; lz = pz + 3; fov = 60; break;
+      case 'orbit': {
+        const a = performance.now() / 1000 * 0.55;
+        tx = px + Math.sin(a) * 8; ty = py + 4.2; tz = pz + Math.cos(a) * 8; lx = px; ly = py + 1.8; lz = pz; fov = 56; break;
+      }
+      default: // rear
+        tx = px * 0.62; ty = py + 5.2; tz = pz - 10.5; lx = px; ly = py + 1.5; lz = pz + 8; fov = 62; break;
+    }
+    if (RP.camSnap) {
+      cam.position.set(tx, ty, tz);
+      RP.camSnap = false;
+    } else {
+      const k = Math.min(1, dt * 5);
+      cam.position.x += (tx - cam.position.x) * k;
+      cam.position.y += (ty - cam.position.y) * k;
+      cam.position.z += (tz - cam.position.z) * k;
+    }
+    cam.lookAt(lx, ly, lz);
+    cam.fov += (fov - cam.fov) * Math.min(1, dt * 6);
+    cam.updateProjectionMatrix();
+    GameEngine.dirLight.position.set(px + 16, py + 38, pz - 18);
+    GameEngine.dirLightTarget.position.set(px, py, pz + 10);
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const btn = document.getElementById('btn-replay');
+    if (btn) btn.addEventListener('click', startReplay);
+  });
 
   function initDaifukuAvatar() {
     const furImg = document.getElementById('daifuku-fur-img');

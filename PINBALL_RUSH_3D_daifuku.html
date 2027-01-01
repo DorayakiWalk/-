@@ -4554,6 +4554,7 @@
   const DAIFUKU_USER_PARAMS = {"headWidth":0.5,"headDepth":0.45,"headRoundness":1.4,"torsoWidth":0.54,"torsoDepth":0.462,"bellyBulge":0.03,"backCurve":0.035,"neckPinch":0.016,"buttBulge":0.028,"backFull":0.018,"waistTaper":1.005,"pelvisHeight":0.09,"prof90Width":0.965,"prof75Width":1.012,"prof50Width":0.977,"prof25Width":1.02,"prof50Depth":0.95,"prof25Depth":1,"faceCenterY":0.766,"faceWidth":0.355,"faceHeight":0.268,"faceSquareness":2.85,"faceInsetDepth":0.026,"faceDomeBulge":0.015,"eyeY":0.745,"eyeSpacing":0.095,"eyeSize":0.026,"eyeAspect":1.08,"mouthY":0.71,"mouthWidth":0.042,"mouthSmile":0.011,"shoulderY":0.548,"shoulderX":0.224,"shoulderZ":-0.005,"armAngleDeg":23.5,"armLength":0.372,"armThickness":0.062,"elbowBendDeg":5,"wristPinch":1.12,"handScale":1,"thumbSize":0.018,"legSpacing":0.125,"legThickness":0.11,"legSplayDeg":-2,"anklePinch":0.79,"footLength":0.224,"footForward":0.01,"footWidth":0.176,"footHeight":0.069};
   const DAIFUKU_EXPR = { index: 0, offX: 0, offY: -0.01, zoom: 1.14 }; // 本人の設定: 01通常 / 毛なし版 / zoom1.14
   let daifukuGroup = null;
+  let daifukuExprTexRef = null;
   let daifukuReady = false;
 
   // ===== モーション（GPU頂点変形）: モデル調整アプリと同一の仕組み =====
@@ -4710,6 +4711,7 @@ const motionU = {
     exprTex.offset.set(ecx / 6 + (1 - 1 / ez) / 12 - DAIFUKU_EXPR.offX / 6,
       1 - (ery + 1) / 3 + (1 - 1 / ez) / 6 - DAIFUKU_EXPR.offY / 3);
     exprTex.needsUpdate = true;
+    daifukuExprTexRef = exprTex;
 
     const rawMesh = buildCharacterMesh({ ...DEFAULT_PARAMS, ...DAIFUKU_USER_PARAMS });
     computeRawDeform(rawMesh);
@@ -4817,8 +4819,8 @@ const motionU = {
         aTex.needsUpdate = true;
         aTex.offset.set(jrnd(), jrnd());
         const shellMat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(0xc2ab84).lerp(new THREE.Color(0xf3e8cc), t),
-          roughness: 0.95, metalness: 0.0,
+          color: new THREE.Color(0xc9b48c).lerp(new THREE.Color(0xf3e8cc), t),
+          roughness: 0.95, metalness: 0.0, emissive: 0x16110a,
           map: furTex, alphaMap: aTex, bumpMap: furTex, bumpScale: 0.25,
           alphaTest: 0.04 + Math.pow(t, 1.5) * 0.72,
           polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 1.2,
@@ -4861,8 +4863,8 @@ const motionU = {
     }
 
     if (typeof DAIFUKU_USE_GAME_LIGHT !== 'undefined' && DAIFUKU_USE_GAME_LIGHT) {
-      const heroLight = new THREE.PointLight(0xfff1da, 0.85, 14, 1);
-      heroLight.position.set(2.2, 3.4, -3.2);
+      const heroLight = new THREE.PointLight(0xfff1da, 1.0, 14, 1);
+      heroLight.position.set(2.4, 2.7, -3.4);
       group.add(heroLight);
     }
     return group;
@@ -4873,6 +4875,24 @@ const motionU = {
   const daifukuPose = { armS: [0, 0], armR: [0, 0], legS: [0, 0] };
   let daifukuWalkPhase = 0;
   let daifukuLastT = 0;
+  // ---- 表情切り替え（アトラスのセル位置を差し替える） ----
+  function daifukuSetExpr(idx) {
+    if (!daifukuExprTexRef || dAct.curExpr === idx) return;
+    dAct.curExpr = idx;
+    const ez = DAIFUKU_EXPR.zoom;
+    const ecx = idx % 6, ery = Math.floor(idx / 6);
+    daifukuExprTexRef.offset.set(
+      ecx / 6 + (1 - 1 / ez) / 12 - DAIFUKU_EXPR.offX / 6,
+      1 - (ery + 1) / 3 + (1 - 1 / ez) / 6 - DAIFUKU_EXPR.offY / 3);
+  }
+  const dAct = {
+    prevStun: 0, prevBoost: 0, prevGrounded: true, airTime: 0,
+    combo: 0, comboT: -9, spinStart: -9, spinDur: 0.55, squashStart: -9,
+    flashExpr: -1, flashUntil: 0, prevRank: 0,
+    charmNext: 4, charmUntil: 0, charmKind: 3, curExpr: -1, finishSpinNext: 0
+  };
+  const EXPR = { normal: 0, smile: 1, laugh: 2, wink: 3, surprise: 4, excited: 9, dizzy: 10, shy: 11, sharp: 12, smug: 14, panic: 16 };
+
   function daifukuPoseTick(now) {
     requestAnimationFrame(daifukuPoseTick);
     const dt = Math.min(0.05, daifukuLastT ? (now - daifukuLastT) / 1000 : 0.016);
@@ -4882,17 +4902,53 @@ const motionU = {
     const r = GameEngine.player;
     const t = now / 1000;
     const speed = Math.hypot(r.vx || 0, r.vz || 0);
+    const A = dAct;
+    const spinning = (t - A.spinStart) < A.spinDur;
+
+    // ---- イベント検出 ----
+    if (r.stunTimer > A.prevStun + 0.01) {
+      // 何かに当たった: コンボ加算。3連続でお祝いスピン
+      A.combo = (t - A.comboT < 2.5) ? A.combo + 1 : 1;
+      A.comboT = t;
+      if (A.combo >= 3 && !spinning) { A.spinStart = t; A.flashExpr = EXPR.excited; A.flashUntil = t + 0.8; A.combo = 0; }
+    }
+    if (r.boostTimer > A.prevBoost + 0.01 && r.boostTimer > 0.1) {
+      if (!spinning) A.spinStart = t;
+      A.flashExpr = EXPR.excited; A.flashUntil = t + 0.7;
+    }
+    if (!r.grounded) {
+      A.airTime += dt;
+      if (A.prevGrounded && r.boostTimer > 0 && !spinning) A.spinStart = t; // ブースト中のジャンプ=空中スピン（コンボ）
+    } else if (!A.prevGrounded) {
+      if (A.airTime > 0.35) A.squashStart = t; // 着地のつぶれ
+      A.airTime = 0;
+    }
+    if (A.prevRank !== 0 && !r.finished && r.rank && r.rank !== A.prevRank) {
+      if (r.rank > A.prevRank) { A.flashExpr = EXPR.panic; A.flashUntil = t + 0.9; }
+      else { A.flashExpr = EXPR.smug; A.flashUntil = t + 0.9; }
+    }
+    if (r.rank) A.prevRank = r.rank;
+    A.prevStun = r.stunTimer; A.prevBoost = r.boostTimer; A.prevGrounded = r.grounded;
+
+    // ---- ポーズ ----
     let armS = [0, 0], armR = [0, 0], legS = [0, 0];
     let instant = false;
     let bobY = 0, hunch = 0;
-    if (r.stunTimer > 0) {
+    let wave = 0;
+    if (r.finished) {
+      armS = [Math.sin(t * 2.2) * 0.08, Math.sin(t * 2.2 + 0.4) * 0.08];
+      if (r.rank === 1) {
+        bobY = Math.abs(Math.sin(t * 9)) * 0.10;
+        wave = Math.sin(t * 9) * 0.5;
+        armR = [0, 1.7];
+        if (t > A.finishSpinNext && !spinning) { A.spinStart = t; A.finishSpinNext = t + 2.4; }
+      }
+    } else if (r.stunTimer > 0) {
       armS = [0.35, -0.35]; legS = [0.25, -0.25];
     } else if (!r.grounded) {
-      // ジャンプ・滞空: 即座にポーズを取る（滞空が短いので補間しない）
       legS = [-0.7, 0.7]; armS = [0, 0]; armR = [-1.85, 1.85];
       instant = true;
     } else if (speed > 1.2) {
-      // 走行: 速度に合わせて脚と腕を大きく交互に振る＋上下のバウンスと前傾
       daifukuWalkPhase += dt * (5 + speed * 0.85);
       const s = Math.sin(daifukuWalkPhase);
       const amp = 0.35 + Math.min(1, speed / 16) * 0.75;
@@ -4902,8 +4958,14 @@ const motionU = {
       hunch = 0.07;
       instant = true;
     } else {
-      // 待機: ゆらゆら
       armS = [Math.sin(t * 1.7) * 0.07, Math.sin(t * 1.7 + 0.4) * 0.07];
+      // 待機中の小さいアピール: 数秒ごとにウィンク/照れ＋片手ふり
+      if (t > A.charmNext) {
+        A.charmUntil = t + 1.4;
+        A.charmKind = A.charmKind === 3 ? 11 : 3;
+        A.charmNext = t + 6 + Math.random() * 4;
+      }
+      if (t < A.charmUntil) { wave = Math.sin(t * 9) * 0.5; armR = [0, 1.7]; }
     }
     const k = instant ? 1 : Math.min(1, dt * 10);
     const mix = (cur, tgt) => [cur[0] + (tgt[0] - cur[0]) * k, cur[1] + (tgt[1] - cur[1]) * k];
@@ -4913,10 +4975,37 @@ const motionU = {
     motionU.uArmSwing.value.set(daifukuPose.armS[0], daifukuPose.armS[1]);
     motionU.uArmRaise.value.set(daifukuPose.armR[0], daifukuPose.armR[1]);
     motionU.uLegSwing.value.set(daifukuPose.legS[0], daifukuPose.legS[1]);
-    motionU.uWave.value = 0;
+    motionU.uWave.value = wave;
+
+    // ---- 表情の決定（優先順位つき） ----
+    let expr;
+    if (r.finished) expr = r.rank === 1 ? EXPR.laugh : EXPR.smile;
+    else if (r.stunTimer > 0) expr = EXPR.dizzy;
+    else if (t < A.flashUntil) expr = A.flashExpr;
+    else if (r.boostTimer > 0) expr = EXPR.excited;
+    else if (!r.grounded) expr = EXPR.smile;
+    else if (t < A.charmUntil && speed <= 1.2) expr = A.charmKind;
+    else expr = speed > 13 ? EXPR.sharp : EXPR.normal;
+    daifukuSetExpr(expr);
+
+    // ---- グループ全体の動き（スピン・着地つぶれ・バウンス） ----
     if (daifukuGroup) {
       daifukuGroup.position.y = bobY;
       daifukuGroup.rotation.x = hunch;
+      if (spinning) {
+        const p = Math.min(1, (t - A.spinStart) / A.spinDur);
+        const e = 1 - Math.pow(1 - p, 3);
+        daifukuGroup.rotation.y = e * Math.PI * 2;
+      } else {
+        daifukuGroup.rotation.y = 0;
+      }
+      const sq = t - A.squashStart;
+      if (sq < 0.18) {
+        const sp = Math.sin(Math.PI * (sq / 0.18));
+        daifukuGroup.scale.set(1 + 0.05 * sp, 1 - 0.10 * sp, 1 + 0.05 * sp);
+      } else {
+        daifukuGroup.scale.set(1, 1, 1);
+      }
     }
   }
 

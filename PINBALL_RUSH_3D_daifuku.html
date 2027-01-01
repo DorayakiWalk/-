@@ -5262,6 +5262,56 @@ const motionU = {
     if (btn) btn.addEventListener('click', startReplay);
   });
 
+  // ================= スワイプ＆タップ操作 =================
+  // スワイプ左右: 移動（指の変位方向に倒している間） / スワイプ上: ジャンプ / タップ: 体当たり
+  (function setupGestureControls() {
+    const attach = () => {
+      const cv = GameEngine.renderer && GameEngine.renderer.domElement;
+      if (!cv) { setTimeout(attach, 300); return; }
+      cv.style.touchAction = 'none';
+      let pid = null, sx = 0, sy = 0, st = 0, jumped = false, ownL = false, ownR = false;
+      const DEAD = 22;
+      const clearOwn = () => {
+        if (ownL) { GameEngine.input.left = false; ownL = false; }
+        if (ownR) { GameEngine.input.right = false; ownR = false; }
+      };
+      cv.addEventListener('pointerdown', (e) => {
+        if (pid !== null) return;
+        if (GameEngine.state !== 'PLAYING' && GameEngine.state !== 'COUNTDOWN') return;
+        pid = e.pointerId; sx = e.clientX; sy = e.clientY; st = performance.now(); jumped = false;
+        if (typeof SoundEngine !== 'undefined') SoundEngine.unlock();
+      });
+      cv.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== pid) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (dx < -DEAD) { if (!ownL) { GameEngine.input.left = true; ownL = true; } if (ownR) { GameEngine.input.right = false; ownR = false; } }
+        else if (dx > DEAD) { if (!ownR) { GameEngine.input.right = true; ownR = true; } if (ownL) { GameEngine.input.left = false; ownL = false; } }
+        else clearOwn();
+        if (!jumped && dy < -46) { GameEngine.input.jumpPressed = true; jumped = true; }
+      });
+      const end = (e) => {
+        if (e.pointerId !== pid) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        const dur = performance.now() - st;
+        if (dur < 260 && Math.hypot(dx, dy) < 14) GameEngine.input.bashPressed = true; // タップ = 体当たり
+        pid = null;
+        clearOwn();
+      };
+      cv.addEventListener('pointerup', end);
+      cv.addEventListener('pointercancel', () => { pid = null; clearOwn(); });
+      // 操作ヒントチップをタイトルに追加
+      const chips = document.querySelectorAll('.glass-panel.rounded-full');
+      if (chips.length) {
+        const chip = document.createElement('span');
+        chip.className = 'glass-panel rounded-full px-3 py-1 text-cyan-200';
+        chip.textContent = 'スワイプ: 移動 / タップ: 体当たり';
+        chips[chips.length - 1].after(chip);
+      }
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attach);
+    else attach();
+  })();
+
   function initDaifukuAvatar() {
     const furImg = document.getElementById('daifuku-fur-img');
     const exprImg = document.getElementById('daifuku-expr-nofur-img');

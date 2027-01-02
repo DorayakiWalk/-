@@ -7180,6 +7180,287 @@ function createMotionUniforms() {
   })();
 
 
+
+  // ================= ゴール・ルーレット（1位ゴール特典） =================
+  // ゴールの突き当たりにそびえる巨大ルーレット。お正月=おみくじ六角ロール / ネオン=3連スロット。
+  // 1位でゴールした時だけ回り出し、ガッチャンと止まって運勢・揃い目でコイン（スコア）が出る。
+  // 結果画面はルーレットが止まるまで少し待たせる（間を作る）。
+  const PB_FORTUNES = [
+    { label: '大吉', coins: 500, w: 12, bg: '#b91c1c', fg: '#ffd23f' },
+    { label: '中吉', coins: 300, w: 22, bg: '#f8fafc', fg: '#b91c1c' },
+    { label: '小吉', coins: 200, w: 22, bg: '#f8fafc', fg: '#334155' },
+    { label: '吉', coins: 150, w: 20, bg: '#fef3c7', fg: '#92400e' },
+    { label: '凶', coins: 50, w: 14, bg: '#e2e8f0', fg: '#475569' },
+    { label: '大凶', coins: 0, w: 10, bg: '#1e293b', fg: '#e2e8f0' }
+  ];
+  const PB_SLOT_SYMBOLS = [
+    { label: '7', coins: 1000, w: 1, fg: '#ffd23f' },
+    { label: 'BAR', coins: 600, w: 2, fg: '#f8fafc' },
+    { label: '★', coins: 500, w: 3, fg: '#ff2a85' },
+    { label: '♥', coins: 400, w: 3, fg: '#ff5a7a' },
+    { label: '♣', coins: 300, w: 3, fg: '#4ade80' },
+    { label: '♪', coins: 300, w: 3, fg: '#38bdf8' }
+  ];
+  const PB_ROULETTE_Z = 447;
+  const pbRoulette = { group: null, stage: null, drums: [], spinning: false, played: false, holding: false, raf: 0 };
+
+  function pbFaceAngle(k) { return k * (Math.PI / 3) - (2 * Math.PI / 3); }
+  function pbAngleToFace(from, k, turns) {
+    let d = (pbFaceAngle(k) - from) % (Math.PI * 2);
+    if (d < 0) d += Math.PI * 2;
+    return from + (turns || 5) * Math.PI * 2 + d;
+  }
+  function pbWeightedPick(list) {
+    let tot = 0; for (const e of list) tot += e.w;
+    let r = Math.random() * tot;
+    for (let i = 0; i < list.length; i++) { r -= list[i].w; if (r <= 0) return i; }
+    return list.length - 1;
+  }
+  function pbDrumTexture(items, darkBg) {
+    const W = 2048, H = 512, cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    const sw = W / 6;
+    for (let i = 0; i < 6; i++) {
+      const it = items[i];
+      ctx.fillStyle = it.bg || darkBg;
+      ctx.fillRect(i * sw, 0, sw, H);
+      ctx.strokeStyle = 'rgba(255,210,63,0.85)';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(i * sw + 12, 12, sw - 24, H - 24);
+      ctx.save();
+      ctx.translate(i * sw + sw / 2, H / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = it.fg;
+      ctx.font = '900 ' + (it.label.length >= 3 ? 120 : 175) + 'px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(it.label, 0, 8);
+      ctx.restore();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = 4;
+    return tex;
+  }
+  function pbSignTexture(text, bg, fg) {
+    const cv = document.createElement('canvas');
+    cv.width = 1024; cv.height = 176;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, 1024, 176);
+    ctx.strokeStyle = fg; ctx.lineWidth = 8; ctx.strokeRect(10, 10, 1004, 156);
+    ctx.fillStyle = fg;
+    ctx.font = '900 104px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 512, 94);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+  function pbClunk(big) {
+    try {
+      if (!window.Tone) return;
+      const m = new Tone.MembraneSynth({ pitchDecay: 0.02, octaves: 4, envelope: { attack: 0.001, decay: 0.2, sustain: 0 } }).toDestination();
+      m.volume.value = big ? -6 : -11;
+      m.triggerAttackRelease('C2', '16n');
+      const n = new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.001, decay: 0.09, sustain: 0 } }).toDestination();
+      n.volume.value = -13;
+      n.triggerAttackRelease('32n');
+      setTimeout(() => { try { m.dispose(); n.dispose(); } catch (e) {} }, 600);
+    } catch (e) {}
+  }
+  function pbRouletteToast(html, ms) {
+    let el = document.getElementById('pb-roulette-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'pb-roulette-toast';
+      el.className = 'fixed left-1/2 top-[16%] z-40 -translate-x-1/2 glass-panel rounded-3xl px-8 py-5 text-center font-arcade font-black text-amber-300 pointer-events-none';
+      el.style.fontSize = 'clamp(22px, 5.4vw, 40px)';
+      el.style.textShadow = '0 2px 14px rgba(0,0,0,0.65)';
+      document.body.appendChild(el);
+    }
+    el.innerHTML = html;
+    el.style.display = 'block';
+    el.style.opacity = '1';
+    clearTimeout(el.__pbT);
+    el.__pbT = setTimeout(() => { el.style.display = 'none'; }, ms || 4600);
+  }
+  function pbReleaseResults() {
+    if (!pbRoulette.holding) return;
+    pbRoulette.holding = false;
+    const rs = document.getElementById('result-screen');
+    if (rs) rs.classList.remove('hidden');
+  }
+  function pbBuildRoulette(stage) {
+    try {
+      if (typeof GameEngine === 'undefined' || !GameEngine.scene) return;
+      if (pbRoulette.group) { GameEngine.scene.remove(pbRoulette.group); pbDisposeGroup(pbRoulette.group); pbRoulette.group = null; }
+      const isOsho = stage === 'oshogatsu';
+      let baseY = 2.2;
+      if (GameEngine.course && GameEngine.course.platforms) {
+        for (const p of GameEngine.course.platforms) if (PB_ROULETTE_Z >= p.minZ && PB_ROULETTE_Z <= p.maxZ) { baseY = p.y; break; }
+      }
+      const g = new THREE.Group();
+      g.position.set(0, baseY, PB_ROULETTE_Z);
+      const pillarMat = new THREE.MeshStandardMaterial({ color: isOsho ? 0xb91c1c : 0x1e2a44, roughness: 0.7, metalness: 0.1, emissive: isOsho ? 0x1a0000 : 0x06283d });
+      const panelMat = new THREE.MeshStandardMaterial({ color: isOsho ? 0x450a0a : 0x020617, roughness: 0.9, metalness: 0 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.35, metalness: 0.7 });
+      const darkMetal = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.6 });
+      for (const sx of [-1, 1]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 8.8, 1.1), pillarMat);
+        pillar.position.set(sx * 11, 4.4, 0);
+        g.add(pillar);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.35, 1.5), isOsho ? goldMat : darkMetal);
+        cap.position.set(sx * 11, 8.95, 0);
+        g.add(cap);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(23.6, 1.25, 1.35), pillarMat);
+      beam.position.set(0, 9.35, 0);
+      g.add(beam);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(22.8, 7.0, 0.4), panelMat);
+      panel.position.set(0, 4.7, 1.95);
+      g.add(panel);
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 22.4, 10), darkMetal);
+      axle.rotation.z = Math.PI / 2;
+      axle.position.set(0, 4.9, 0);
+      g.add(axle);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 1.45),
+        new THREE.MeshBasicMaterial({ map: pbSignTexture(isOsho ? 'おみくじ' : 'SLOT', isOsho ? '#7f1d1d' : '#0b1226', isOsho ? '#ffd23f' : '#22d3ee') }));
+      sign.position.set(0, 9.35, -0.72);
+      sign.rotation.y = Math.PI;
+      g.add(sign);
+      pbRoulette.drums = [];
+      if (isOsho) {
+        const geo = new THREE.CylinderGeometry(2.4, 2.4, 10.6, 6, 1);
+        geo.rotateY(Math.PI / 6);
+        geo.rotateZ(Math.PI / 2);
+        const side = new THREE.MeshStandardMaterial({ map: pbDrumTexture(PB_FORTUNES, '#f8fafc'), roughness: 0.6, metalness: 0.05 });
+        const drum = new THREE.Mesh(geo, [side, goldMat, goldMat]);
+        drum.position.set(0, 4.9, 0);
+        drum.rotation.x = pbFaceAngle(3);
+        g.add(drum);
+        pbRoulette.drums.push(drum);
+      } else {
+        const geo = new THREE.CylinderGeometry(1.5, 1.5, 2.5, 6, 1);
+        geo.rotateY(Math.PI / 6);
+        geo.rotateZ(Math.PI / 2);
+        const side = new THREE.MeshStandardMaterial({ map: pbDrumTexture(PB_SLOT_SYMBOLS, '#0f172a'), roughness: 0.45, metalness: 0.15 });
+        const capMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5, metalness: 0.4, emissive: 0x0e7490 });
+        for (let i = 0; i < 3; i++) {
+          const drum = new THREE.Mesh(geo, [side, capMat, capMat]);
+          drum.position.set((i - 1) * 3.4, 4.9, 0);
+          drum.rotation.x = pbFaceAngle([0, 2, 4][i]);
+          g.add(drum);
+          pbRoulette.drums.push(drum);
+        }
+        const lampMat = new THREE.MeshStandardMaterial({ color: 0x111827, emissive: 0xff2a85, emissiveIntensity: 1.4 });
+        for (let i = -5; i <= 5; i++) {
+          const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 0.1), lampMat);
+          lamp.position.set(i * 2.05, 7.6, -0.25);
+          g.add(lamp);
+        }
+      }
+      GameEngine.scene.add(g);
+      pbRoulette.group = g;
+      pbRoulette.stage = stage;
+    } catch (e) { console.error('roulette build failed:', e); }
+  }
+  function pbSpinTo(targets, durations, onDone) {
+    if (!pbRoulette.drums.length) { if (onDone) onDone(); return; }
+    pbRoulette.spinning = true;
+    const t0 = performance.now();
+    const from = pbRoulette.drums.map(d => d.rotation.x);
+    const state = targets.map(() => false);
+    const tick = (now) => {
+      const t = (now - t0) / 1000;
+      let all = true;
+      pbRoulette.drums.forEach((d, i) => {
+        if (state[i]) return;
+        const x = Math.min(1, t / durations[i]);
+        const e = 1 - Math.pow(1 - x, 5);
+        d.rotation.x = from[i] + (targets[i] - from[i]) * e;
+        if (x >= 1) { state[i] = true; d.rotation.x = targets[i]; pbClunk(i === targets.length - 1); }
+        else all = false;
+      });
+      if (!all || state.some(s => !s)) pbRoulette.raf = requestAnimationFrame(tick);
+      else { pbRoulette.spinning = false; if (onDone) onDone(); }
+    };
+    pbRoulette.raf = requestAnimationFrame(tick);
+  }
+  function pbAward(coins, labelHtml) {
+    if (coins > 0 && typeof GameEngine !== 'undefined') {
+      GameEngine.score += coins;
+      const hud = document.getElementById('hud-score');
+      if (hud) hud.textContent = String(GameEngine.score);
+      const rs = document.getElementById('result-score');
+      if (rs) rs.textContent = String(GameEngine.score);
+    }
+    pbRouletteToast(labelHtml + (coins > 0 ? '<br><span style="color:#fde68a">+' + coins + ' コイン！</span>' : '<br><span style="color:#cbd5e1">コインはおあずけ…</span>'));
+    setTimeout(pbReleaseResults, 900);
+  }
+  function pbStartRoulette(stage) {
+    if (!pbRoulette.group || pbRoulette.stage !== stage) pbBuildRoulette(stage);
+    if (!pbRoulette.drums.length) { pbReleaseResults(); return; }
+    setTimeout(() => pbReleaseResults(), 8000); // 保険: 何があっても結果画面は出す
+    if (stage === 'oshogatsu') {
+      const fi = pbWeightedPick(PB_FORTUNES);
+      const f = PB_FORTUNES[fi];
+      const target = pbAngleToFace(pbRoulette.drums[0].rotation.x, fi, 5);
+      pbRouletteToast('🎍 おみくじルーレット！', 2400);
+      pbSpinTo([target], [3.4], () => pbAward(f.coins, '🎍 おみくじ『' + f.label + '』'));
+    } else {
+      const win = Math.random() < 0.3;
+      let idx;
+      if (win) { const s = pbWeightedPick(PB_SLOT_SYMBOLS); idx = [s, s, s]; }
+      else if (Math.random() < 0.5) { const a = Math.floor(Math.random() * 6); let b = Math.floor(Math.random() * 6); if (b === a) b = (b + 1) % 6; idx = [a, a, b]; }
+      else { idx = [Math.floor(Math.random() * 6), Math.floor(Math.random() * 6), Math.floor(Math.random() * 6)]; if (idx[0] === idx[1] && idx[1] === idx[2]) idx[2] = (idx[2] + 1) % 6; }
+      const targets = pbRoulette.drums.map((d, i) => pbAngleToFace(d.rotation.x, idx[i], 4 + i));
+      pbRouletteToast('🎰 スロットルーレット！', 2400);
+      pbSpinTo(targets, [2.3, 3.0, 3.7], () => {
+        if (idx[0] === idx[1] && idx[1] === idx[2]) {
+          const s = PB_SLOT_SYMBOLS[idx[0]];
+          pbAward(s.coins, '🎰 『' + s.label + '』が揃った！');
+        } else pbAward(0, '🎰 ハズレ…');
+      });
+    }
+  }
+  // 結果画面をルーレット中だけ遅らせる（1位の時だけ）
+  const pbPatchTimer = setInterval(() => {
+    try {
+      if (typeof GameEngine === 'undefined' || !GameEngine.finishRace || GameEngine.__pbPatched) return;
+      GameEngine.__pbPatched = true;
+      const orig = GameEngine.finishRace.bind(GameEngine);
+      GameEngine.finishRace = function () {
+        orig();
+        try {
+          if (GameEngine.player && GameEngine.player.rank === 1) {
+            const rs = document.getElementById('result-screen');
+            if (rs) { rs.classList.add('hidden'); pbRoulette.holding = true; }
+          }
+        } catch (e) {}
+      };
+      clearInterval(pbPatchTimer);
+    } catch (e) {}
+  }, 300);
+  document.addEventListener('pointerdown', () => { if (pbRoulette.holding && !pbRoulette.spinning) pbReleaseResults(); }, true);
+  setInterval(() => {
+    try {
+      if (typeof GameEngine === 'undefined' || !GameEngine.scene) return;
+      const st = GameEngine.stageId || 'neon';
+      if (!pbRoulette.group || pbRoulette.group.parent !== GameEngine.scene || pbRoulette.stage !== st) pbBuildRoulette(st);
+      if ((GameEngine.state === 'COUNTDOWN' || GameEngine.state === 'TITLE') && pbRoulette.played) pbRoulette.played = false;
+      if (GameEngine.state === 'FINISHED' && GameEngine.player && GameEngine.player.rank === 1 && !pbRoulette.played && !pbRoulette.spinning) {
+        pbRoulette.played = true;
+        pbStartRoulette(st);
+      }
+    } catch (e) {}
+  }, 250);
+  window.__pbRoulette = {
+    build: () => pbBuildRoulette((typeof GameEngine !== 'undefined' && GameEngine.stageId) || 'neon'),
+    face: (k) => { if (pbRoulette.drums[0]) pbRoulette.drums[0].rotation.x = pbFaceAngle(k); },
+    start: () => pbStartRoulette((typeof GameEngine !== 'undefined' && GameEngine.stageId) || 'neon')
+  };
+
   // ================= カスタマイズ（自機）＆キャラ登録＆癖プロファイル分身 =================
   // 表情はレース中のアクションで全員変わるので、カスタム対象にしない（本人の決め）
   // コード交換は廃止。「キャラを作って登録＋プレイデータ（癖）も一緒に保存」方式（本人の設計指示）

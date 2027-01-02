@@ -7395,6 +7395,7 @@ function createMotionUniforms() {
     pbRoulette.raf = requestAnimationFrame(tick);
   }
   function pbAward(coins, labelHtml) {
+    pbStage.awarded = true;
     if (coins > 0 && typeof GameEngine !== 'undefined') {
       GameEngine.score += coins;
       const hud = document.getElementById('hud-score');
@@ -7403,32 +7404,107 @@ function createMotionUniforms() {
       if (rs) rs.textContent = String(GameEngine.score);
     }
     pbRouletteToast(labelHtml + (coins > 0 ? '<br><span style="color:#fde68a">+' + coins + ' コイン！</span>' : '<br><span style="color:#cbd5e1">コインはおあずけ…</span>'));
-    setTimeout(pbReleaseResults, 900);
+    setTimeout(() => { pbReleaseResults(); pbEndStaging(); }, 900);
   }
+  // ---- 1位ゴール後のステージング: 自機を壁の手前で止め、見上げるカメラワークでルーレットを見せる ----
+  const pbStage = { active: false, t0: 0, camFrom: null, camTo: null, lookFrom: null, lookTo: null, outcome: null, awarded: false, raf: 0, endAt: 0 };
+  function pbBeginStaging() {
+    try {
+      const cam = GameEngine.camera, p = GameEngine.player;
+      if (!cam || !p) return;
+      pbStage.active = true;
+      pbStage.t0 = performance.now();
+      pbStage.endAt = 0;
+      pbStage.awarded = false;
+      pbStage.camFrom = cam.position.clone();
+      const dir = new THREE.Vector3();
+      cam.getWorldDirection(dir);
+      pbStage.lookFrom = cam.position.clone().add(dir.multiplyScalar(12));
+      pbStage.camTo = new THREE.Vector3((p.x || 0) * 0.5, 3.0, 429.5);
+      pbStage.lookTo = new THREE.Vector3(0, 6.9, 446.5);
+      const loop = () => {
+        if (!pbStage.active) return;
+        pbStage.raf = requestAnimationFrame(loop);
+        const now = performance.now();
+        const t = (now - pbStage.t0) / 1000;
+        try {
+          const pl = GameEngine.player;
+          // 自機は壁の手前(z=438)で止める。他のレーサーも壁に突っ込ませない
+          const zStop = 438;
+          if (pl.z > zStop - 5) {
+            const want = Math.max(0, (zStop - pl.z)) * 1.1;
+            if (pl.vz > want) pl.vz = want;
+          }
+          if (pl.z >= zStop) { pl.z = zStop; pl.vz = 0; }
+          if (GameEngine.racers) for (const r of GameEngine.racers) {
+            if (!r.isPlayer && r.z > 441.5) { r.z = 441.5; r.vz = 0; }
+          }
+          // 見上げポーズ（体を反らして顔を上へ）
+          let pitch = -0.36 * Math.min(1, Math.max(0, (t - 0.5) / 0.9));
+          if (pbStage.endAt) {
+            const back = Math.min(1, (now - pbStage.endAt) / 450);
+            pitch = pitch * (1 - back);
+            if (back >= 1) { pbStage.active = false; if (pl.visual && pl.visual.root) pl.visual.root.rotation.x = 0; return; }
+          }
+          if (pl.visual && pl.visual.root) pl.visual.root.rotation.x = pitch;
+          // カメラ: 後方低めから自機越しにルーレットを見上げる
+          const e0 = Math.min(1, t / 1.3);
+          const e = e0 * e0 * (3 - 2 * e0);
+          if (pbStage.camFrom && pbStage.camTo) {
+            cam.position.lerpVectors(pbStage.camFrom, pbStage.camTo, e);
+            const lk = new THREE.Vector3().lerpVectors(pbStage.lookFrom, pbStage.lookTo, e);
+            cam.lookAt(lk);
+          }
+        } catch (err) {}
+      };
+      pbStage.raf = requestAnimationFrame(loop);
+    } catch (e) {}
+  }
+  function pbEndStaging() {
+    if (!pbStage.active) return;
+    if (!pbStage.endAt) pbStage.endAt = performance.now();
+  }
+  function pbSkipSequence() {
+    if (!pbStage.outcome || pbStage.awarded) { pbReleaseResults(); pbEndStaging(); return; }
+    if (pbRoulette.raf) cancelAnimationFrame(pbRoulette.raf);
+    pbRoulette.spinning = false;
+    const oc = pbStage.outcome;
+    pbRoulette.drums.forEach((d, i) => { if (oc.faces[i] !== undefined) d.rotation.x = pbFaceAngle(oc.faces[i]); });
+    pbAward(oc.coins, oc.labelHtml);
+  }
+
   function pbStartRoulette(stage) {
     if (!pbRoulette.group || pbRoulette.stage !== stage) pbBuildRoulette(stage);
     if (!pbRoulette.drums.length) { pbReleaseResults(); return; }
-    setTimeout(() => pbReleaseResults(), 8000); // 保険: 何があっても結果画面は出す
+    setTimeout(() => pbReleaseResults(), 12000); // 保険: 何があっても結果画面は出す
+    pbBeginStaging();
     if (stage === 'oshogatsu') {
       const fi = pbWeightedPick(PB_FORTUNES);
       const f = PB_FORTUNES[fi];
-      const target = pbAngleToFace(pbRoulette.drums[0].rotation.x, fi, 5);
+      pbStage.outcome = { coins: f.coins, labelHtml: '🎍 おみくじ『' + f.label + '』', faces: [fi] };
       pbRouletteToast('🎍 おみくじルーレット！', 2400);
-      pbSpinTo([target], [3.4], () => pbAward(f.coins, '🎍 おみくじ『' + f.label + '』'));
+      setTimeout(() => {
+        if (pbStage.awarded) return;
+        const target = pbAngleToFace(pbRoulette.drums[0].rotation.x, fi, 5);
+        pbSpinTo([target], [3.4], () => { if (!pbStage.awarded) pbAward(f.coins, '🎍 おみくじ『' + f.label + '』'); });
+      }, 1150);
     } else {
       const win = Math.random() < 0.3;
       let idx;
       if (win) { const s = pbWeightedPick(PB_SLOT_SYMBOLS); idx = [s, s, s]; }
       else if (Math.random() < 0.5) { const a = Math.floor(Math.random() * 6); let b = Math.floor(Math.random() * 6); if (b === a) b = (b + 1) % 6; idx = [a, a, b]; }
       else { idx = [Math.floor(Math.random() * 6), Math.floor(Math.random() * 6), Math.floor(Math.random() * 6)]; if (idx[0] === idx[1] && idx[1] === idx[2]) idx[2] = (idx[2] + 1) % 6; }
-      const targets = pbRoulette.drums.map((d, i) => pbAngleToFace(d.rotation.x, idx[i], 4 + i));
+      const isWin = idx[0] === idx[1] && idx[1] === idx[2];
+      const s = PB_SLOT_SYMBOLS[idx[0]];
+      pbStage.outcome = isWin
+        ? { coins: s.coins, labelHtml: '🎰 『' + s.label + '』が揃った！', faces: idx }
+        : { coins: 0, labelHtml: '🎰 ハズレ…', faces: idx };
       pbRouletteToast('🎰 スロットルーレット！', 2400);
-      pbSpinTo(targets, [2.3, 3.0, 3.7], () => {
-        if (idx[0] === idx[1] && idx[1] === idx[2]) {
-          const s = PB_SLOT_SYMBOLS[idx[0]];
-          pbAward(s.coins, '🎰 『' + s.label + '』が揃った！');
-        } else pbAward(0, '🎰 ハズレ…');
-      });
+      setTimeout(() => {
+        if (pbStage.awarded) return;
+        const targets = pbRoulette.drums.map((d, i) => pbAngleToFace(d.rotation.x, idx[i], 4 + i));
+        pbSpinTo(targets, [2.3, 3.0, 3.7], () => { if (!pbStage.awarded) pbAward(pbStage.outcome.coins, pbStage.outcome.labelHtml); });
+      }, 1150);
     }
   }
   // 結果画面をルーレット中だけ遅らせる（1位の時だけ）
@@ -7449,7 +7525,11 @@ function createMotionUniforms() {
       clearInterval(pbPatchTimer);
     } catch (e) {}
   }, 300);
-  document.addEventListener('pointerdown', () => { if (pbRoulette.holding && !pbRoulette.spinning) pbReleaseResults(); }, true);
+  document.addEventListener('pointerdown', () => {
+    if (!pbRoulette.holding) return;
+    if (pbStage.active && !pbStage.awarded) pbSkipSequence();
+    else if (!pbRoulette.spinning) { pbReleaseResults(); pbEndStaging(); }
+  }, true);
   setInterval(() => {
     try {
       if (typeof GameEngine === 'undefined' || !GameEngine.scene) return;

@@ -6333,7 +6333,9 @@ function createMotionUniforms() {
           side: THREE.DoubleSide
         });
         patchMotionMaterial(shellMat, U);
-        group.add(new THREE.Mesh(buildBodyGeom(FUR_LEN * t), shellMat));
+        const shellMesh = new THREE.Mesh(buildBodyGeom(FUR_LEN * t), shellMat);
+        (group.userData.shells = group.userData.shells || []).push(shellMesh);
+        group.add(shellMesh);
       }
     }
 
@@ -6409,14 +6411,14 @@ function createMotionUniforms() {
         // ビーグル風: 頭の上側で折れて、幅広で平たい耳が頬の横に長く垂れる
         for (const sx of [-1, 1]) {
           const fold = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), earMat);
-          fold.scale.set(0.15 * hs, 0.075 * hs, 0.075 * hs);
+          fold.scale.set(0.075 * hs, 0.075 * hs, 0.15 * hs);
           fold.position.set(sx * headHalf * 0.82, topY - 0.045 * hs, 0);
           fold.rotation.z = -sx * 0.25;
           fold.castShadow = true;
           group.add(fold);
           const flap = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 12), earMat);
-          flap.scale.set(0.155 * hs, 0.40 * hs, 0.052 * hs);
-          flap.position.set(sx * (headHalf + 0.045), topY - 0.44 * hs, 0.005);
+          flap.scale.set(0.052 * hs, 0.40 * hs, 0.155 * hs);
+          flap.position.set(sx * (headHalf + 0.02), topY - 0.44 * hs, 0.005);
           flap.rotation.z = sx * 0.05;
           flap.castShadow = true;
           group.add(flap);
@@ -6446,8 +6448,8 @@ function createMotionUniforms() {
           tie.castShadow = true;
           group.add(tie);
           const tail = new THREE.Mesh(tailGeo, tailMat);
-          tail.position.set(sx * headHalf2 * 0.94, topY2 - 0.05 * hs2, -0.01);
-          tail.rotation.z = -sx * 0.05;
+          tail.position.set(sx * headHalf2 * 0.92, topY2 - 0.05 * hs2, -0.01);
+          tail.rotation.z = -sx * 0.17;
           tail.castShadow = true;
           group.add(tail);
         }
@@ -6659,6 +6661,7 @@ function createMotionUniforms() {
     });
     group.traverse(o => { if (o.isMesh) o.castShadow = false; });
     const inst = {
+      shells: group.userData.shells || [],
       index: idx, group, uniforms,
       exprTex: group.userData.exprTex, curExpr: v.expr, restExpr: v.expr,
       pose: { armS: [0, 0], armR: [0, 0], legS: [0, 0] }, walkPhase: idx * 2.1
@@ -6729,6 +6732,17 @@ function createMotionUniforms() {
     inst.group.rotation.x = hunch;
     // 表情: 通常は各レーサーの固定表情、被弾中だけ ぐるぐる目(10)
     daifukuSetAiExpr(inst, r.stunTimer > 0 ? 10 : inst.restExpr);
+    // 軽量化LOD: カメラから遠いライバルは毛シェルの外側層を間引く（0.33秒ごとに見直し）
+    if (inst.shells && inst.shells.length > 2 && typeof GameEngine !== 'undefined' && GameEngine.camera) {
+      if (!inst._lodNext || t >= inst._lodNext) {
+        inst._lodNext = t + 0.33 + inst.index * 0.02;
+        const cp = GameEngine.camera.position;
+        const d = Math.hypot(r.x - cp.x, r.z - cp.z);
+        const frac = d < 13 ? 1 : (d < 24 ? 0.55 : 0.3);
+        const keep = Math.max(2, Math.ceil(inst.shells.length * frac));
+        for (let i = 0; i < inst.shells.length; i++) inst.shells[i].visible = i < keep;
+      }
+    }
   }
 
   function tryAttachDaifuku() {

@@ -6857,8 +6857,10 @@ function createMotionUniforms() {
     let goT = Math.min(3.2, lastT * 0.25);
     for (let i = 1; i < rec.length; i++) { if (P(i)[5] > 1.0) { goT = rec[i].t; break; } }
     goT = Math.max(1.2, Math.min(4.5, goT));
+    const nRacers = rec[0].rs.length;
+    const introSpan = Math.max(goT, (0.55 + nRacers * 0.62) * 0.8);
     const segs = [
-      { from: 0, to: goT, label: '選手紹介！', cam: 'intro', intro: true },
+      { from: 0, to: introSpan, label: '選手紹介！', cam: 'intro', intro: true, holdAt: goT },
       { from: goT, to: Math.min(goT + 2.8, Math.max(goT + 1.2, finT - 0.5)), label: 'START!', cam: 'wide' }
     ];
     const picked = [];
@@ -7028,7 +7030,7 @@ function createMotionUniforms() {
     RP.segTime += dt * ts;
     RP.elapsed += dt * ts;
     if (RP.segTime >= seg.to - seg.from) { nextReplaySegment(); return; }
-    applyRecFrame(seg.from + RP.segTime);
+    applyRecFrame(seg.from + (seg.holdAt !== undefined ? Math.min(RP.segTime, seg.holdAt - seg.from) : RP.segTime));
     if (seg.intro) {
       // 選手紹介: 全員がリズムに乗って踊る（跳ね＋傾き＋左右の揺れ）
       const tt = RP.segTime;
@@ -7058,18 +7060,31 @@ function createMotionUniforms() {
     let tx, ty, tz, lx, ly, lz, fov = 58;
     switch (seg.cam) {
       case 'intro': {
-        // 選手紹介: グリッドの前方を横に移動しながら、近い選手を順に映す
-        const prog = Math.min(1, RP.segTime / Math.max(0.001, seg.to - seg.from));
-        const fx = -8.5 + prog * 17;
-        tx = fx; ty = cy + 1.7; tz = cz + 9.0;
-        let best = rs[0], bd = 1e9;
-        for (const r of rs) { const d = Math.abs(r.x - fx); if (d < bd) { bd = d; best = r; } }
-        if (!RP.lookSm || RP.camSnap) RP.lookSm = { x: best.x, y: Math.max(best.y, 0) + 1.15, z: best.z };
-        const lk = Math.min(1, dt * 3.2);
-        RP.lookSm.x += (best.x - RP.lookSm.x) * lk;
-        RP.lookSm.y += ((Math.max(best.y, 0) + 1.15) - RP.lookSm.y) * lk;
-        RP.lookSm.z += (best.z - RP.lookSm.z) * lk;
-        lx = RP.lookSm.x; ly = RP.lookSm.y; lz = RP.lookSm.z; fov = 55; break;
+        // 選手紹介: 一人ずつ顔に寄ってしっかり見せる（奥の列から順に、自機は最後）
+        if (RP.introSeg !== RP.segIdx) {
+          RP.introSeg = RP.segIdx;
+          RP.introIdx = -1;
+          const others = rs.map((r, i) => i).filter(i => !rs[i].isPlayer).sort((a, b) => rs[a].z - rs[b].z);
+          const pi = rs.findIndex(r => r.isPlayer);
+          RP.introOrder = pi >= 0 ? others.concat([pi]) : others;
+        }
+        const order = RP.introOrder && RP.introOrder.length ? RP.introOrder : rs.map((r, i) => i);
+        const span = Math.max(0.001, seg.to - seg.from);
+        const slotDur = span / order.length;
+        const idx = Math.min(order.length - 1, Math.floor(RP.segTime / slotDur));
+        const local = Math.min(1, Math.max(0, (RP.segTime - idx * slotDur) / slotDur));
+        const fr = rs[order[idx]] || rs[0];
+        if (RP.introIdx !== idx) {
+          RP.introIdx = idx;
+          RP.camSnap = true;
+          const nm = fr.name || '';
+          setReplayCaption(nm ? '選手紹介！ ' + nm : '選手紹介！');
+        }
+        const fx = fr.x, fy = Math.max(fr.y, 0) + 1.5, fz = fr.z;
+        const push = 1 - Math.pow(1 - local, 2);
+        const dist = 3.6 - 0.9 * push;
+        tx = fx + 0.55; ty = fy + 0.12; tz = fz + dist;
+        lx = fx; ly = fy - 0.05; lz = fz; fov = 50; break;
       }
       case 'wide':
         // スタート: 全員が一斉に飛び出すのを斜め前上方から一望

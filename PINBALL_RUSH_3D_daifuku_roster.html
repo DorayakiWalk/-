@@ -7328,6 +7328,50 @@ function createMotionUniforms() {
     });
   })();
 
+  // ============ お年賀特典アイテム「一番福ダッシュ」 ============
+  // プレイヤー: レース中1回だけ使えるブースト（金ボタン）。ライバル分身: 登録データに特典があるキャラが、レース中1回自動で使う。
+  const pbItem = { used: false, usedAi: {}, armed: {} };
+  function pbSpawnFukuFX(pos, n) {
+    try { GameEngine.particles.spawnConfetti(pos, n || 16, [0xffd94d, 0xfff3b0, 0xf6c945, 0xffffff]); } catch (e) {}
+  }
+  (function setupFukuBoost() {
+    const btn = document.createElement('button');
+    btn.id = 'pb-fuku-boost';
+    btn.innerHTML = '<div style="font-size:27px;line-height:1.05;">福</div><div style="font-size:8px;letter-spacing:.08em;">一番福</div>';
+    btn.style.cssText = 'position:fixed;right:14px;bottom:158px;z-index:65;width:62px;height:62px;border-radius:50%;border:2px solid #fff3b0;background:radial-gradient(circle at 35% 30%,#ffe98a,#f6c945 60%,#c9930a);color:#7c2d12;font-weight:900;box-shadow:0 6px 18px rgba(0,0,0,.45);display:none;cursor:pointer;';
+    btn.addEventListener('click', () => {
+      if (typeof GameEngine === 'undefined' || GameEngine.state !== 'RACING' || pbItem.used || !pbIsNengajo()) return;
+      const p = GameEngine.player;
+      if (!p || p.finished) return;
+      pbItem.used = true;
+      p.boostTimer = Math.max(p.boostTimer || 0, 1.15);
+      if (p.visual && p.visual.root) pbSpawnFukuFX(p.visual.root.position, 22);
+      pbToastTitle('🎍 一番福ダッシュ！');
+      btn.style.display = 'none';
+    });
+    document.body.appendChild(btn);
+    setInterval(() => {
+      if (typeof GameEngine === 'undefined' || !GameEngine.racers) return;
+      const racing = GameEngine.state === 'RACING';
+      if (!racing) { pbItem.used = false; pbItem.usedAi = {}; pbItem.armed = {}; btn.style.display = 'none'; return; }
+      btn.style.display = (pbIsNengajo() && !pbItem.used) ? 'block' : 'none';
+      if (pbAssignment) {
+        const t = GameEngine.raceTime || 0;
+        GameEngine.racers.forEach((r, i) => {
+          if (r.isPlayer) return;
+          const sl = pbAssignment[i];
+          if (!sl || !sl.nengajo || pbItem.usedAi[r.id]) return;
+          if (pbItem.armed[r.id] === undefined) pbItem.armed[r.id] = 120 + Math.random() * 210;
+          if (!r.finished && r.grounded && r.z > pbItem.armed[r.id] && t > 6) {
+            pbItem.usedAi[r.id] = true;
+            r.boostTimer = Math.max(r.boostTimer || 0, 0.95);
+            if (r.visual && r.visual.root) pbSpawnFukuFX(r.visual.root.position, 14);
+          }
+        });
+      }
+    }, 250);
+  })();
+
   // ================= スワイプ＆タップ操作 =================
   // スワイプ左右: 移動（倒している間） / フリック: その方向へ体当たり / タップ: ジャンプ
   (function setupGestureControls() {
@@ -8714,7 +8758,7 @@ function createMotionUniforms() {
     const roster = loadRoster();
     const sel = roster.list.find(e => String(e.id) === String(roster.selectedId)) || null;
     const pLook = playerLook();
-    const slots = [{ look: pLook, name: sel ? (sel.name || 'ななし大福') : (pLook.name || 'YOU'), charId: sel ? sel.id : null, aiProfile: null }];
+    const slots = [{ look: pLook, name: sel ? (sel.name || 'ななし大福') : (pLook.name || 'YOU'), charId: sel ? sel.id : null, aiProfile: null, nengajo: pbIsNengajo() }];
     const usedColors = new Set([pLook.color]);
     const usedNames = new Set([slots[0].name]);
     for (const e of roster.list) {
@@ -8722,7 +8766,7 @@ function createMotionUniforms() {
       if (sel && String(e.id) === String(sel.id)) continue;
       if (e.raceOk === false) continue;
       const nm = e.name || 'ななし大福';
-      slots.push({ look: { name: e.name, color: e.color, head: e.head, torso: e.torso, ears: e.ears, hair: pbHairOf(e), glasses: pbGlassesOf(e) }, name: nm, charId: e.id, aiProfile: profileToAI(e.profile) });
+      slots.push({ look: { name: e.name, color: e.color, head: e.head, torso: e.torso, ears: e.ears, hair: pbHairOf(e), glasses: pbGlassesOf(e) }, name: nm, charId: e.id, aiProfile: profileToAI(e.profile), nengajo: e.srcId ? (e.nengajo === true) : pbIsNengajo() });
       usedColors.add(e.color); usedNames.add(nm);
     }
     let fi = 0;
@@ -8927,7 +8971,7 @@ function createMotionUniforms() {
       h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl bg-white/5">' +
         '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + PB_COLORS[ch.color].css + '"></span>' +
         '<span class="text-sm font-bold">' + pbSanitizeName(ch.name) + '</span>' +
-        '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + prof + (ch.raceOk === false ? ' / 出馬なし' : '') + (ch.author ? ' / ' + pbSanitizeName(ch.author) + '作' : '') + '</span>' +
+        '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + prof + (ch.raceOk === false ? ' / 出馬なし' : '') + (ch.author ? ' / ' + pbSanitizeName(ch.author) + '作' : '') + (ch.nengajo ? ' / 🎍特典' : '') + '</span>' +
         (already ? '<span class="ml-auto text-[11px] font-black text-emerald-300 shrink-0">登録済み</span>'
                  : '<button data-act="lib-add" data-v="' + ch.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-300 text-slate-900 shrink-0">登録する</button>') +
         '</div>';
@@ -8956,7 +9000,7 @@ function createMotionUniforms() {
     const sel = rosterSelected();
     const c = loadCustom();
     const src = sel || { name: c.name, color: c.color, head: c.head, torso: c.torso, ears: c.ears, hair: pbHairOf(c), glasses: pbGlassesOf(c), profile: pbValidProfile(c.profile) ? c.profile : null, raceOk: true };
-    const payload = { name: pbSanitizeName(src.name) || 'ななし大福', author: st.name, authorId: st.uid, color: src.color, head: src.head, torso: src.torso, ears: pbEarsOf(src), hair: pbHairOf(src), glasses: pbGlassesOf(src), raceOk: src.raceOk !== false, profile: pbValidProfile(src.profile) ? src.profile : null };
+    const payload = { name: pbSanitizeName(src.name) || 'ななし大福', author: st.name, authorId: st.uid, color: src.color, head: src.head, torso: src.torso, ears: pbEarsOf(src), hair: pbHairOf(src), glasses: pbGlassesOf(src), raceOk: src.raceOk !== false, nengajo: pbIsNengajo(), profile: pbValidProfile(src.profile) ? src.profile : null };
     pbLibBusy = true;
     msg('キャラ庫へ公開中…');
     fetch(PB_LIB_API + '/chars', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -8994,13 +9038,13 @@ function createMotionUniforms() {
       const mine = pbMineCache || [];
       h = '<div class="flex items-center gap-2 mb-2"><span class="text-[11px] font-bold text-emerald-300">DORA-PASS連携中：' + pbSanitizeName(st.name) + ' さん（' + (st.coins || 0) + 'G）</span>' +
         '<button data-act="dora-logout" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200 shrink-0">連携を外す</button></div>';
-      if (st.nengajo) h += '<div class="text-[11px] font-bold text-amber-200 mb-1">🎍 お年賀カード特典 有効中（無料6回/日・1プレイ5G・金カラー）</div>';
+      if (st.nengajo) h += '<div class="text-[11px] font-bold text-amber-200 mb-1">🎍 お年賀カード特典 有効中（無料6回/日・1プレイ5G・金カラー・一番福ダッシュ）</div>';
       h += '<div class="text-[11px] text-slate-400 mb-1">あなたの公開キャラ（' + mine.length + ' / 3）</div>';
       for (const ch of mine) {
         h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl bg-white/5">' +
           '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + (PB_COLORS[ch.color] ? PB_COLORS[ch.color].css : '#fff') + '"></span>' +
           '<span class="text-sm font-bold">' + pbSanitizeName(ch.name) + '</span>' +
-          '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + (ch.raceOk === false ? ' / 出馬なし' : ' / 出馬OK') + '</span>' +
+          '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + (ch.raceOk === false ? ' / 出馬なし' : ' / 出馬OK') + (ch.nengajo ? ' / 🎍特典' : '') + '</span>' +
           '<button data-act="lib-del" data-v="' + ch.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200 shrink-0">削除</button></div>';
       }
       h += '<button data-act="lib-publish" class="w-full py-2 rounded-2xl text-sm font-black bg-rose-300 text-slate-900 mt-1">今のキャラを公開する</button>';
@@ -9055,7 +9099,7 @@ function createMotionUniforms() {
       h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl ' + (isSel ? 'bg-cyan-500/20 border border-cyan-300' : 'bg-white/5') + '">' +
         '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + PB_COLORS[e.color].css + '"></span>' +
         '<span class="text-sm font-bold">' + (pbSanitizeName(e.name) || 'ななし大福') + '</span>' +
-        '<span class="text-[11px] text-slate-400">' + PB_COLORS[e.color].label + ' / ' + PB_EARS[e.ears] + (pbHairOf(e) !== 'none' ? ' / ' + PB_HAIR[pbHairOf(e)] : '') + (pbGlassesOf(e) !== 'none' ? ' / ' + PB_GLASSES[pbGlassesOf(e)] : '') + prof + (e.author ? ' / ' + pbSanitizeName(e.author) + '作' : '') + '</span>' +
+        '<span class="text-[11px] text-slate-400">' + PB_COLORS[e.color].label + ' / ' + PB_EARS[e.ears] + (pbHairOf(e) !== 'none' ? ' / ' + PB_HAIR[pbHairOf(e)] : '') + (pbGlassesOf(e) !== 'none' ? ' / ' + PB_GLASSES[pbGlassesOf(e)] : '') + prof + (e.author ? ' / ' + pbSanitizeName(e.author) + '作' : '') + ((e.srcId ? e.nengajo : pbIsNengajo()) ? ' / 🎍特典' : '') + '</span>' +
         '<button data-act="roster-race" data-v="' + e.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ' + (e.raceOk === false ? 'bg-white/10 text-slate-400' : 'bg-emerald-400/80 text-slate-900') + '">' + (e.raceOk === false ? 'お休み' : '出馬中') + '</button>' +
         (isSel ? '<span class="text-[11px] font-black text-cyan-200 shrink-0">自分</span>'
                : '<button data-act="roster-select" data-v="' + e.id + '" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-300 text-slate-900 shrink-0">自分にする</button>') +
@@ -9181,7 +9225,7 @@ function createMotionUniforms() {
           const roster = loadRoster();
           if (roster.list.some(e => e.srcId === ch.id)) { msg('もう登録してあるよ'); return; }
           if (roster.list.length >= PB_ROSTER_MAX) { msg('キャラがいっぱいだよ（' + PB_ROSTER_MAX + '体まで）'); return; }
-          roster.list.push({ id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 999), name: pbSanitizeName(ch.name) || 'ななし大福', color: ch.color, head: ch.head, torso: ch.torso, ears: pbEarsOf(ch), hair: pbHairOf(ch), glasses: pbGlassesOf(ch), profile: pbValidProfile(ch.profile) ? ch.profile : null, raceOk: ch.raceOk !== false, srcId: ch.id, author: pbSanitizeName(ch.author || '') });
+          roster.list.push({ id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 999), name: pbSanitizeName(ch.name) || 'ななし大福', color: ch.color, head: ch.head, torso: ch.torso, ears: pbEarsOf(ch), hair: pbHairOf(ch), glasses: pbGlassesOf(ch), profile: pbValidProfile(ch.profile) ? ch.profile : null, raceOk: ch.raceOk !== false, nengajo: ch.nengajo === true, srcId: ch.id, author: pbSanitizeName(ch.author || '') });
           saveRoster(roster);
           applyAssignment();
           renderPbPanel();

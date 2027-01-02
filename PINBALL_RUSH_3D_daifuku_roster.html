@@ -6214,18 +6214,24 @@ function createMotionUniforms() {
   }
 
   const DAIFUKU_USE_GAME_LIGHT = true;
+  let pbFurTexShared = null;
+  let pbStrandTexBase = null;
   function buildDaifukuGroup(opts) {
     opts = opts || {};
     const U = opts.uniforms || motionU;
     const furImg = document.getElementById('daifuku-fur-img');
     const exprImg = document.getElementById('daifuku-expr-nofur-img');
-    const furTex = new THREE.Texture(furImg);
-    furTex.encoding = THREE.LinearEncoding;
-    furTex.wrapS = THREE.RepeatWrapping;
-    furTex.wrapT = THREE.RepeatWrapping;
-    furTex.repeat.set(3 * 0.8, 2.85 * 0.8);
-    furTex.offset.set(0.5, 0.5);
-    furTex.needsUpdate = true;
+    // 毛テクスチャは全モデル共通で不変なので使い回す（毎回作るとアップロードが無駄）
+    if (!pbFurTexShared) {
+      pbFurTexShared = new THREE.Texture(furImg);
+      pbFurTexShared.encoding = THREE.LinearEncoding;
+      pbFurTexShared.wrapS = THREE.RepeatWrapping;
+      pbFurTexShared.wrapT = THREE.RepeatWrapping;
+      pbFurTexShared.repeat.set(3 * 0.8, 2.85 * 0.8);
+      pbFurTexShared.offset.set(0.5, 0.5);
+      pbFurTexShared.needsUpdate = true;
+    }
+    const furTex = pbFurTexShared;
     const exprTex = new THREE.Texture(exprImg);
     exprTex.encoding = THREE.LinearEncoding;
     exprTex.wrapS = THREE.ClampToEdgeWrapping;
@@ -6333,7 +6339,7 @@ function createMotionUniforms() {
       group.add(baseMesh);
 
       // 立体毛並み（シェル式）: アプリ版と同じ層構造を軽量化して移植（18層）
-      const strandTexBase = makeStrandTexture();
+      const strandTexBase = pbStrandTexBase || (pbStrandTexBase = makeStrandTexture());
       const SHELL_N = opts.shellN || 28;
       const FUR_LEN = 0.038;
       const SHELL_ROOT = new THREE.Color(opts.shellRoot !== undefined ? opts.shellRoot : 0xc9b48c);
@@ -6683,7 +6689,7 @@ function createMotionUniforms() {
       if (o.material) {
         const ms = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of ms) {
-          if (m.map) m.map.dispose();
+          if (m.map && m.map !== pbFurTexShared) m.map.dispose();
           if (m.alphaMap) m.alphaMap.dispose();
           m.dispose();
         }
@@ -7477,6 +7483,13 @@ function createMotionUniforms() {
     pbPv.raf = 0;
   }
 
+  // パネル操作のたびの再構築をまとめる（連打しても最後の1回だけ作る）
+  let pbRebuildTimer = 0;
+  function pbScheduleRebuild(c) {
+    if (pbRebuildTimer) clearTimeout(pbRebuildTimer);
+    pbRebuildTimer = setTimeout(() => { pbRebuildTimer = 0; try { applyPlayerCustom(c); } catch (e) { console.error(e); } rebuildPreview(); }, 140);
+  }
+
   function pbSegBtn(act, v, label, selected) {
     return '<button data-act="' + act + '" data-v="' + v + '" class="px-3 py-1.5 rounded-full text-xs font-bold transition ' +
       (selected ? 'bg-cyan-300 text-slate-900' : 'bg-white/10 text-slate-100 hover:bg-white/20') + '">' + label + '</button>';
@@ -7581,8 +7594,7 @@ function createMotionUniforms() {
           saveCustom(c);
           const roster = loadRoster();
           if (roster.selectedId) { roster.selectedId = null; saveRoster(roster); }
-          applyPlayerCustom(c);
-          rebuildPreview();
+          pbScheduleRebuild(c);
           pbAssignDirty = true;
           renderPbPanel();
         } else if (act === 'color' || act === 'ears' || act === 'hair' || act === 'glasses' || act === 'head' || act === 'torso') {
@@ -7592,8 +7604,7 @@ function createMotionUniforms() {
           // 見た目を触ったら「自分のカスタム」として扱う（登録キャラの選択は解除）
           const roster = loadRoster();
           if (roster.selectedId) { roster.selectedId = null; saveRoster(roster); }
-          applyPlayerCustom(c);
-          rebuildPreview();
+          pbScheduleRebuild(c);
           pbAssignDirty = true;
           renderPbPanel();
         } else if (act === 'register') {

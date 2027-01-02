@@ -7209,7 +7209,7 @@ function createMotionUniforms() {
     { label: '♪', coins: 300, w: 3, fg: '#38bdf8' }
   ];
   const PB_ROULETTE_Z = 447;
-  const pbRoulette = { group: null, stage: null, drums: [], spinning: false, played: false, holding: false, raf: 0 };
+  const pbRoulette = { group: null, stage: null, drums: [], spinning: false, played: false, holding: false, raf: 0, pathMesh: null };
 
   function pbFaceAngle(k) { return k * (Math.PI / 3) - (2 * Math.PI / 3); }
   function pbAngleToFace(from, k, turns) {
@@ -7304,11 +7304,34 @@ function createMotionUniforms() {
       if (pbRoulette.group) { GameEngine.scene.remove(pbRoulette.group); pbDisposeGroup(pbRoulette.group); pbRoulette.group = null; }
       const isOsho = stage === 'oshogatsu';
       let baseY = 2.2;
-      if (GameEngine.course && GameEngine.course.platforms) {
+      if (!isOsho && GameEngine.course && GameEngine.course.platforms) {
         for (const p of GameEngine.course.platforms) if (PB_ROULETTE_Z >= p.minZ && PB_ROULETTE_Z <= p.maxZ) { baseY = p.y; break; }
       }
       const g = new THREE.Group();
-      g.position.set(0, baseY, PB_ROULETTE_Z);
+      // お正月: ルーレットは富士山の裏側(z=800)の聖域に置く。コースからは山に隠れて見えない
+      g.position.set(0, isOsho ? 0 : baseY, isOsho ? 800 : PB_ROULETTE_Z);
+      if (isOsho) {
+        const plaza = new THREE.Mesh(new THREE.CircleGeometry(21, 40), new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.95 }));
+        plaza.rotation.x = -Math.PI / 2;
+        plaza.position.y = -0.03;
+        g.add(plaza);
+        const plazaRing = new THREE.Mesh(new THREE.RingGeometry(19.6, 21, 40), new THREE.MeshBasicMaterial({ color: 0xd4af37, side: THREE.DoubleSide }));
+        plazaRing.rotation.x = -Math.PI / 2;
+        plazaRing.position.y = -0.015;
+        g.add(plazaRing);
+        const carpet = new THREE.Mesh(new THREE.PlaneGeometry(5, 15), new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.9 }));
+        carpet.rotation.x = -Math.PI / 2;
+        carpet.position.set(0, 0.01, -9.5);
+        g.add(carpet);
+        // ゴールから山の入口まで、演出中だけ現れる光の参道
+        if (pbRoulette.pathMesh) { GameEngine.scene.remove(pbRoulette.pathMesh); pbDisposeGroup(pbRoulette.pathMesh); pbRoulette.pathMesh = null; }
+        const path = new THREE.Mesh(new THREE.PlaneGeometry(6, 54), new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false }));
+        path.rotation.x = -Math.PI / 2;
+        path.position.set(0, 2.18, 457);
+        path.visible = false;
+        GameEngine.scene.add(path);
+        pbRoulette.pathMesh = path;
+      }
       const pillarMat = new THREE.MeshStandardMaterial({ color: isOsho ? 0xb91c1c : 0x1e2a44, roughness: 0.7, metalness: 0.1, emissive: isOsho ? 0x1a0000 : 0x06283d });
       const panelMat = new THREE.MeshStandardMaterial({ color: isOsho ? 0x450a0a : 0x020617, roughness: 0.9, metalness: 0 });
       const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.35, metalness: 0.7 });
@@ -7406,59 +7429,125 @@ function createMotionUniforms() {
     pbRouletteToast(labelHtml + (coins > 0 ? '<br><span style="color:#fde68a">+' + coins + ' コイン！</span>' : '<br><span style="color:#cbd5e1">コインはおあずけ…</span>'));
     setTimeout(() => { pbReleaseResults(); pbEndStaging(); }, 900);
   }
-  // ---- 1位ゴール後のステージング: 自機を壁の手前で止め、見上げるカメラワークでルーレットを見せる ----
-  const pbStage = { active: false, t0: 0, camFrom: null, camTo: null, lookFrom: null, lookTo: null, outcome: null, awarded: false, raf: 0, endAt: 0 };
-  function pbBeginStaging() {
+  // ---- 1位ゴール後のステージング ----
+  // ネオン: 壁の手前で止まって見上げる。お正月: 光の参道を走って富士山を潜り抜け、裏側の聖域で見上げる。
+  const pbStage = { active: false, t0: 0, mode: 'stop', phase: '', phaseT: 0, camFrom: null, camTo: null, lookFrom: null, lookTo: null, outcome: null, awarded: false, raf: 0, endAt: 0, onReady: null, readyFired: false, flashEl: null, pitch: 0, lastT: 0 };
+  function pbFlashEl() {
+    if (pbStage.flashEl) return pbStage.flashEl;
+    const el = document.createElement('div');
+    el.style.cssText = 'position:fixed;inset:0;z-index:60;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 45%, #fffbe8 0%, #fde68a 45%, #f59e0b 100%);';
+    document.body.appendChild(el);
+    pbStage.flashEl = el;
+    return el;
+  }
+  function pbFireReady() {
+    if (pbStage.readyFired) return;
+    pbStage.readyFired = true;
+    if (pbStage.onReady) { const f = pbStage.onReady; pbStage.onReady = null; f(); }
+  }
+  function pbBeginStaging(stage, onReady) {
     try {
       const cam = GameEngine.camera, p = GameEngine.player;
-      if (!cam || !p) return;
+      if (!cam || !p) { if (onReady) onReady(); return; }
       pbStage.active = true;
       pbStage.t0 = performance.now();
+      pbStage.lastT = pbStage.t0;
       pbStage.endAt = 0;
       pbStage.awarded = false;
-      pbStage.camFrom = cam.position.clone();
-      const dir = new THREE.Vector3();
-      cam.getWorldDirection(dir);
-      pbStage.lookFrom = cam.position.clone().add(dir.multiplyScalar(12));
-      pbStage.camTo = new THREE.Vector3((p.x || 0) * 0.5, 3.0, 429.5);
-      pbStage.lookTo = new THREE.Vector3(0, 6.9, 446.5);
+      pbStage.pitch = 0;
+      pbStage.mode = stage === 'oshogatsu' ? 'gate' : 'stop';
+      pbStage.phase = pbStage.mode === 'gate' ? 'approach' : 'glide';
+      pbStage.phaseT = pbStage.t0;
+      pbStage.onReady = onReady || null;
+      pbStage.readyFired = false;
+      if (pbStage.mode === 'stop') {
+        pbStage.camFrom = cam.position.clone();
+        const dir = new THREE.Vector3();
+        cam.getWorldDirection(dir);
+        pbStage.lookFrom = cam.position.clone().add(dir.multiplyScalar(12));
+        pbStage.camTo = new THREE.Vector3((p.x || 0) * 0.5, 3.0, 429.5);
+        pbStage.lookTo = new THREE.Vector3(0, 6.9, 446.5);
+      }
+      if (pbRoulette.pathMesh) pbRoulette.pathMesh.visible = pbStage.mode === 'gate';
       const loop = () => {
         if (!pbStage.active) return;
         pbStage.raf = requestAnimationFrame(loop);
         const now = performance.now();
-        const t = (now - pbStage.t0) / 1000;
+        const dt = Math.min(0.05, (now - pbStage.lastT) / 1000 || 0.016);
+        pbStage.lastT = now;
         try {
-          const pl = GameEngine.player;
-          // 自機は壁の手前(z=438)で止める。他のレーサーも壁に突っ込ませない
-          const zStop = 438;
-          if (pl.z > zStop - 5) {
-            const want = Math.max(0, (zStop - pl.z)) * 1.1;
-            if (pl.vz > want) pl.vz = want;
-          }
-          if (pl.z >= zStop) { pl.z = zStop; pl.vz = 0; }
+          const pl = GameEngine.player, cam2 = GameEngine.camera;
+          if (!pl || !cam2) return;
+          // 他のレーサーはコースの壁手前で止める（聖域には連れて行かない）
           if (GameEngine.racers) for (const r of GameEngine.racers) {
-            if (!r.isPlayer && r.z > 441.5) { r.z = 441.5; r.vz = 0; }
+            if (!r.isPlayer && r.z > 441.5 && r.z < 500) { r.z = 441.5; r.vz = 0; }
           }
-          // 見上げポーズ（体を反らして顔を上へ）
-          let pitch = -0.36 * Math.min(1, Math.max(0, (t - 0.5) / 0.9));
-          if (pbStage.endAt) {
-            const back = Math.min(1, (now - pbStage.endAt) / 450);
-            pitch = pitch * (1 - back);
-            if (back >= 1) { pbStage.active = false; if (pl.visual && pl.visual.root) pl.visual.root.rotation.x = 0; return; }
+          const ending = !!pbStage.endAt;
+          // 見上げピッチ（目標へなめらかに）
+          let pitchTarget = 0;
+          if (!ending && (pbStage.phase === 'watch' || (pbStage.mode === 'stop' && pbStage.phase === 'glide'))) pitchTarget = 1;
+          if (!ending && pbStage.mode === 'gate' && (pbStage.phase === 'glide' || pbStage.phase === 'flash-out')) pitchTarget = 0.6;
+          pbStage.pitch += (pitchTarget - pbStage.pitch) * Math.min(1, dt * 3.2);
+          if (pl.visual && pl.visual.root) pl.visual.root.rotation.x = -0.36 * pbStage.pitch;
+          if (ending) {
+            if (now - pbStage.endAt > 480) {
+              pbStage.active = false;
+              if (pl.visual && pl.visual.root) pl.visual.root.rotation.x = 0;
+              if (pbStage.flashEl) pbStage.flashEl.style.opacity = '0';
+              if (pbRoulette.pathMesh) pbRoulette.pathMesh.visible = false;
+            }
+            return;
           }
-          if (pl.visual && pl.visual.root) pl.visual.root.rotation.x = pitch;
-          // カメラ: 後方低めから自機越しにルーレットを見上げる
-          const e0 = Math.min(1, t / 1.3);
-          const e = e0 * e0 * (3 - 2 * e0);
-          if (pbStage.camFrom && pbStage.camTo) {
-            cam.position.lerpVectors(pbStage.camFrom, pbStage.camTo, e);
-            const lk = new THREE.Vector3().lerpVectors(pbStage.lookFrom, pbStage.lookTo, e);
-            cam.lookAt(lk);
+          const stopEase = (zStop) => {
+            if (pl.z > zStop - 5) { const want = Math.max(0, (zStop - pl.z)) * 1.1; if (pl.vz > want) pl.vz = want; }
+            if (pl.z >= zStop) { pl.z = zStop; pl.vz = 0; }
+          };
+          if (pbStage.mode === 'stop') {
+            stopEase(438);
+            const e0 = Math.min(1, (now - pbStage.phaseT) / 1300);
+            const e = e0 * e0 * (3 - 2 * e0);
+            cam2.position.lerpVectors(pbStage.camFrom, pbStage.camTo, e);
+            cam2.lookAt(new THREE.Vector3().lerpVectors(pbStage.lookFrom, pbStage.lookTo, e));
+            if (e0 >= 1 && pbStage.phase === 'glide') { pbStage.phase = 'watch'; pbFireReady(); }
+          } else if (pbStage.phase === 'approach') {
+            // 光の参道の上を走らせる（床が無くても落ちない）
+            if (pl.z > 428 && pl.y < 2.2) { pl.y = 2.2; pl.vy = 0; }
+            if (pl.z < 460 && pl.vz < 5.5) pl.vz = 5.5;
+            if (pl.z >= 460) { pbStage.phase = 'flash-in'; pbStage.phaseT = now; }
+          } else if (pbStage.phase === 'flash-in') {
+            const k = Math.min(1, (now - pbStage.phaseT) / 480);
+            pbFlashEl().style.opacity = String(k);
+            if (k >= 1) {
+              // 富士山を潜り抜けた: 聖域へ
+              pl.x = 0; pl.y = 0; pl.z = 784; pl.vx = 0; pl.vz = 2;
+              pbStage.camFrom = new THREE.Vector3(1.8, 3.8, 774);
+              pbStage.lookFrom = new THREE.Vector3(0, 5.2, 790);
+              pbStage.camTo = new THREE.Vector3(1.8, 2.5, 779.5);
+              pbStage.lookTo = new THREE.Vector3(0, 6.4, 799.5);
+              cam2.position.copy(pbStage.camFrom);
+              cam2.lookAt(pbStage.lookFrom);
+              pbStage.phase = 'flash-out'; pbStage.phaseT = now;
+            }
+          } else if (pbStage.phase === 'flash-out') {
+            const k = Math.min(1, (now - pbStage.phaseT) / 650);
+            pbFlashEl().style.opacity = String(1 - k);
+            if (pl.y !== 0) { pl.y = 0; pl.vy = 0; }
+            if (pl.z < 786 && pl.vz < 3) pl.vz = 3;
+            stopEase(789);
+            if (k >= 1) { pbStage.phase = 'glide'; pbStage.phaseT = now; pbFireReady(); }
+          } else if (pbStage.phase === 'glide' || pbStage.phase === 'watch') {
+            if (pl.y !== 0) { pl.y = 0; pl.vy = 0; }
+            stopEase(789);
+            const e0 = Math.min(1, (now - pbStage.phaseT) / 1200);
+            const e = e0 * e0 * (3 - 2 * e0);
+            cam2.position.lerpVectors(pbStage.camFrom, pbStage.camTo, e);
+            cam2.lookAt(new THREE.Vector3().lerpVectors(pbStage.lookFrom, pbStage.lookTo, e));
+            if (e0 >= 1) pbStage.phase = 'watch';
           }
         } catch (err) {}
       };
       pbStage.raf = requestAnimationFrame(loop);
-    } catch (e) {}
+    } catch (e) { if (onReady) onReady(); }
   }
   function pbEndStaging() {
     if (!pbStage.active) return;
@@ -7477,17 +7566,16 @@ function createMotionUniforms() {
     if (!pbRoulette.group || pbRoulette.stage !== stage) pbBuildRoulette(stage);
     if (!pbRoulette.drums.length) { pbReleaseResults(); return; }
     setTimeout(() => pbReleaseResults(), 12000); // 保険: 何があっても結果画面は出す
-    pbBeginStaging();
     if (stage === 'oshogatsu') {
       const fi = pbWeightedPick(PB_FORTUNES);
       const f = PB_FORTUNES[fi];
       pbStage.outcome = { coins: f.coins, labelHtml: '🎍 おみくじ『' + f.label + '』', faces: [fi] };
       pbRouletteToast('🎍 おみくじルーレット！', 2400);
-      setTimeout(() => {
+      pbBeginStaging(stage, () => {
         if (pbStage.awarded) return;
         const target = pbAngleToFace(pbRoulette.drums[0].rotation.x, fi, 5);
         pbSpinTo([target], [3.4], () => { if (!pbStage.awarded) pbAward(f.coins, '🎍 おみくじ『' + f.label + '』'); });
-      }, 1150);
+      });
     } else {
       const win = Math.random() < 0.3;
       let idx;
@@ -7500,11 +7588,11 @@ function createMotionUniforms() {
         ? { coins: s.coins, labelHtml: '🎰 『' + s.label + '』が揃った！', faces: idx }
         : { coins: 0, labelHtml: '🎰 ハズレ…', faces: idx };
       pbRouletteToast('🎰 スロットルーレット！', 2400);
-      setTimeout(() => {
+      pbBeginStaging(stage, () => {
         if (pbStage.awarded) return;
         const targets = pbRoulette.drums.map((d, i) => pbAngleToFace(d.rotation.x, idx[i], 4 + i));
         pbSpinTo(targets, [2.3, 3.0, 3.7], () => { if (!pbStage.awarded) pbAward(pbStage.outcome.coins, pbStage.outcome.labelHtml); });
-      }, 1150);
+      });
     }
   }
   // 結果画面をルーレット中だけ遅らせる（1位の時だけ）

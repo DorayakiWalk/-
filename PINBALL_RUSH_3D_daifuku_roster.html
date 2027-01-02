@@ -6393,6 +6393,51 @@ function createMotionUniforms() {
       }
     }
 
+    // 髪・メガネ（カスタマイズ追加パーツ）
+    if ((opts.hair && opts.hair !== 'none') || (opts.glasses && opts.glasses !== 'none')) {
+      const P2 = { ...DEFAULT_PARAMS, ...DAIFUKU_USER_PARAMS, ...(opts.params || {}) };
+      let topY2 = -Infinity;
+      for (const v of qmesh.verts) if (v.y > topY2) topY2 = v.y;
+      let headHalf2 = 0.3;
+      { let mx = 0; for (const v of qmesh.verts) if (v.y > topY2 - 0.45 && Math.abs(v.x) > mx) mx = Math.abs(v.x); if (mx > 0.05) headHalf2 = mx; }
+      const hs2 = (P2.headWidth || 0.5) / 0.5;
+      if (opts.hair === 'twin') {
+        const hairMat = new THREE.MeshStandardMaterial({ color: 0xf78fb8, roughness: 0.75, metalness: 0 });
+        const tieMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.6, metalness: 0 });
+        for (const sx of [-1, 1]) {
+          const knot = new THREE.Mesh(new THREE.SphereGeometry(0.088 * hs2, 12, 10), tieMat);
+          knot.position.set(sx * headHalf2 * 0.74, topY2 + 0.03, -0.02);
+          knot.castShadow = true;
+          group.add(knot);
+          const tail = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 12), hairMat);
+          tail.scale.set(0.105 * hs2, 0.36 * hs2, 0.105 * hs2);
+          tail.position.set(sx * (headHalf2 + 0.07), topY2 - 0.34 * hs2, -0.03);
+          tail.rotation.z = -sx * 0.10;
+          tail.castShadow = true;
+          group.add(tail);
+        }
+      }
+      if (opts.glasses === 'round') {
+        let faceZ = 0.3;
+        { let mz = 0; for (const v of qmesh.verts) if (v.y > topY2 - 0.55 && v.y < topY2 - 0.08 && Math.abs(v.x) < headHalf2 * 0.7 && v.z > mz) mz = v.z; if (mz > 0.05) faceZ = mz; }
+        const eyeY = topY2 - 0.34 * hs2;
+        const gz = faceZ + 0.035;
+        const frameMat = new THREE.MeshStandardMaterial({ color: 0xf0567f, roughness: 0.35, metalness: 0.1 });
+        const lensMat = new THREE.MeshStandardMaterial({ color: 0xf8a5c2, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.5 });
+        for (const sx of [-1, 1]) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.115 * hs2, 0.02 * hs2, 10, 24), frameMat);
+          ring.position.set(sx * 0.148 * hs2, eyeY, gz);
+          group.add(ring);
+          const lens = new THREE.Mesh(new THREE.CircleGeometry(0.108 * hs2, 24), lensMat);
+          lens.position.set(sx * 0.148 * hs2, eyeY, gz - 0.004);
+          group.add(lens);
+        }
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.075 * hs2, 0.02 * hs2, 0.018 * hs2), frameMat);
+        bridge.position.set(0, eyeY + 0.02 * hs2, gz);
+        group.add(bridge);
+      }
+    }
+
     group.userData.exprTex = exprTex;
     return group;
   }
@@ -6570,7 +6615,7 @@ function createMotionUniforms() {
     const group = buildDaifukuGroup({
       uniforms, shellN: aiShellN(), withLight: false,
       baseColor: v.baseColor, shellRoot: v.shellRoot, shellTip: v.shellTip,
-      exprIndex: v.expr, params: v.params, ears: v.ears, earColor: v.shellTip
+      exprIndex: v.expr, params: v.params, ears: v.ears, earColor: v.shellTip, hair: v.hair, glasses: v.glasses
     });
     const inst = {
       index: idx, group, uniforms,
@@ -6981,6 +7026,10 @@ function createMotionUniforms() {
   };
   const PB_HEAD_W = [0.46, 0.50, 0.545], PB_HEAD_R = [1.50, 1.40, 1.31], PB_TORSO_W = [0.49, 0.54, 0.595];
   const PB_EARS = { none: 'なし', cat: 'ねこ耳', dog: 'いぬ耳', tare: 'たれ耳' };
+  const PB_HAIR = { none: 'なし', twin: 'ピンクツインテイル' };
+  const PB_GLASSES = { none: 'なし', round: '丸サングラス（ピンク）' };
+  function pbHairOf(o) { return o && PB_HAIR[o.hair] !== undefined ? o.hair : 'none'; }
+  function pbGlassesOf(o) { return o && PB_GLASSES[o.glasses] !== undefined ? o.glasses : 'none'; }
   const PB_CUSTOM_KEY = 'pb-custom-v1', PB_ROSTER_KEY = 'pb-roster-v1', PB_POOL_KEY_OLD = 'pb-pool-v1';
   const PB_FIELD_SIZE = 10;   // プレイヤー＋最大9ライバル
   const PB_ROSTER_MAX = 10;   // 登録キャラ上限
@@ -7000,13 +7049,15 @@ function createMotionUniforms() {
   function pbSanitizeName(s) { return String(s || '').replace(/[<>&"']/g, '').slice(0, 12); }
   function pbValidLook(o) {
     return !!o && !!PB_COLORS[o.color] && PB_EARS[o.ears] !== undefined &&
+      (o.hair === undefined || PB_HAIR[o.hair] !== undefined) &&
+      (o.glasses === undefined || PB_GLASSES[o.glasses] !== undefined) &&
       [0, 1, 2].indexOf(o.head) >= 0 && [0, 1, 2].indexOf(o.torso) >= 0;
   }
   function pbValidProfile(p) { return !!p && typeof p === 'object' && isFinite(p.races); }
   function loadCustom() {
     const c = pbLoad(PB_CUSTOM_KEY, null);
-    if (pbValidLook(c)) return { name: pbSanitizeName(c.name), color: c.color, head: c.head, torso: c.torso, ears: c.ears, profile: pbValidProfile(c.profile) ? c.profile : null };
-    return { name: '', color: 'cream', head: 1, torso: 1, ears: 'none', profile: null };
+    if (pbValidLook(c)) return { name: pbSanitizeName(c.name), color: c.color, head: c.head, torso: c.torso, ears: c.ears, hair: pbHairOf(c), glasses: pbGlassesOf(c), profile: pbValidProfile(c.profile) ? c.profile : null };
+    return { name: '', color: 'cream', head: 1, torso: 1, ears: 'none', hair: 'none', glasses: 'none', profile: null };
   }
   function saveCustom(c) { pbSave(PB_CUSTOM_KEY, c); }
   function loadRoster() {
@@ -7022,9 +7073,9 @@ function createMotionUniforms() {
   // プレイヤーの現在の見た目（選択中キャラ優先、なければカスタム）
   function playerLook() {
     const sel = rosterSelected();
-    if (sel) return { name: sel.name, color: sel.color, head: sel.head, torso: sel.torso, ears: sel.ears };
+    if (sel) return { name: sel.name, color: sel.color, head: sel.head, torso: sel.torso, ears: sel.ears, hair: pbHairOf(sel), glasses: pbGlassesOf(sel) };
     const c = loadCustom();
-    return { name: c.name, color: c.color, head: c.head, torso: c.torso, ears: c.ears };
+    return { name: c.name, color: c.color, head: c.head, torso: c.torso, ears: c.ears, hair: c.hair, glasses: c.glasses };
   }
   function pbLookParams(c) { return { headWidth: PB_HEAD_W[c.head], headRoundness: PB_HEAD_R[c.head], torsoWidth: PB_TORSO_W[c.torso] }; }
 
@@ -7062,7 +7113,9 @@ function createMotionUniforms() {
     const ck = keys.length ? keys[Math.floor(Math.random() * keys.length)] : 'cream';
     usedColors.add(ck);
     const earBag = ['none', 'none', 'cat', 'cat', 'dog', 'tare'];
-    return { name: '', color: ck, head: Math.floor(Math.random() * 3), torso: Math.floor(Math.random() * 3), ears: earBag[Math.floor(Math.random() * earBag.length)] };
+    const hairBag = ['none', 'none', 'none', 'twin'];
+    const glassBag = ['none', 'none', 'none', 'none', 'round'];
+    return { name: '', color: ck, head: Math.floor(Math.random() * 3), torso: Math.floor(Math.random() * 3), ears: earBag[Math.floor(Math.random() * earBag.length)], hair: hairBag[Math.floor(Math.random() * hairBag.length)], glasses: glassBag[Math.floor(Math.random() * glassBag.length)] };
   }
   function buildAssignment() {
     const roster = loadRoster();
@@ -7075,7 +7128,7 @@ function createMotionUniforms() {
       if (slots.length >= PB_FIELD_SIZE) break;
       if (sel && String(e.id) === String(sel.id)) continue;
       const nm = e.name || 'ななし大福';
-      slots.push({ look: { name: e.name, color: e.color, head: e.head, torso: e.torso, ears: e.ears }, name: nm, charId: e.id, aiProfile: profileToAI(e.profile) });
+      slots.push({ look: { name: e.name, color: e.color, head: e.head, torso: e.torso, ears: e.ears, hair: pbHairOf(e), glasses: pbGlassesOf(e) }, name: nm, charId: e.id, aiProfile: profileToAI(e.profile) });
       usedColors.add(e.color); usedNames.add(nm);
     }
     let fi = 0;
@@ -7102,7 +7155,7 @@ function createMotionUniforms() {
   function applyPlayerCustom(lookOverride) {
     const look = lookOverride || playerLook();
     const pr = PB_COLORS[look.color] || PB_COLORS.cream;
-    daifukuGroup = buildDaifukuGroup({ isPlayer: true, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, params: pbLookParams(look) });
+    daifukuGroup = buildDaifukuGroup({ isPlayer: true, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, params: pbLookParams(look) });
     if (typeof GameEngine !== 'undefined' && GameEngine.player && GameEngine.player.visual) GameEngine.player.visual.isExternalModel = false;
     tryAttachDaifuku();
   }
@@ -7130,7 +7183,7 @@ function createMotionUniforms() {
         baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip,
         expr: PB_FILL_EXPRS[idx % PB_FILL_EXPRS.length],
         params: { ...(((DAIFUKU_AI_VARIANTS[idx] || {}).params) || {}), ...pbLookParams(sl.look) },
-        ears: sl.look.ears
+        ears: sl.look.ears, hair: sl.look.hair, glasses: sl.look.glasses
       });
     }
     tryAttachDaifuku();
@@ -7218,7 +7271,7 @@ function createMotionUniforms() {
     const pr = PB_COLORS[look.color] || PB_COLORS.cream;
     if (pbPv.group) pbPv.scene.remove(pbPv.group);
     try {
-      pbPv.group = buildDaifukuGroup({ uniforms: pbPv.uniforms, shellN: 28, withLight: false, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, params: pbLookParams(look), exprIndex: 1 });
+      pbPv.group = buildDaifukuGroup({ uniforms: pbPv.uniforms, shellN: 28, withLight: false, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, params: pbLookParams(look), exprIndex: 1 });
       pbPv.scene.add(pbPv.group);
     } catch (e) { console.error('preview build failed:', e); }
   }
@@ -7275,6 +7328,10 @@ function createMotionUniforms() {
       pbSegBtn('torso', 0, 'ほそめ', c.torso === 0) + pbSegBtn('torso', 1, 'ふつう', c.torso === 1) + pbSegBtn('torso', 2, 'ふっくら', c.torso === 2) + '</div>';
     h += '<div class="mb-1 text-xs font-bold text-slate-300">みみ</div><div class="flex flex-wrap gap-2 mb-3">' +
       Object.keys(PB_EARS).map(k => pbSegBtn('ears', k, PB_EARS[k], c.ears === k)).join('') + '</div>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">かみ</div><div class="flex flex-wrap gap-2 mb-3">' +
+      Object.keys(PB_HAIR).map(k => pbSegBtn('hair', k, PB_HAIR[k], pbHairOf(c) === k)).join('') + '</div>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">メガネ</div><div class="flex flex-wrap gap-2 mb-3">' +
+      Object.keys(PB_GLASSES).map(k => pbSegBtn('glasses', k, PB_GLASSES[k], pbGlassesOf(c) === k)).join('') + '</div>';
     h += '<div class="text-[11px] text-slate-400 mb-3">※ 表情はレース中のアクションで変わるので、ここでは決めないよ</div>';
     h += '<button data-act="register" class="w-full py-2.5 rounded-2xl text-sm font-black bg-amber-300 text-slate-900 mb-2">この見た目でキャラ登録</button>';
     h += '<div id="pb-msg" class="text-xs font-bold text-emerald-300 mb-3"></div>';
@@ -7287,7 +7344,7 @@ function createMotionUniforms() {
       h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl ' + (isSel ? 'bg-cyan-500/20 border border-cyan-300' : 'bg-white/5') + '">' +
         '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + PB_COLORS[e.color].css + '"></span>' +
         '<span class="text-sm font-bold">' + (pbSanitizeName(e.name) || 'ななし大福') + '</span>' +
-        '<span class="text-[11px] text-slate-400">' + PB_COLORS[e.color].label + ' / ' + PB_EARS[e.ears] + prof + '</span>' +
+        '<span class="text-[11px] text-slate-400">' + PB_COLORS[e.color].label + ' / ' + PB_EARS[e.ears] + (pbHairOf(e) !== 'none' ? ' / ' + PB_HAIR[pbHairOf(e)] : '') + (pbGlassesOf(e) !== 'none' ? ' / ' + PB_GLASSES[pbGlassesOf(e)] : '') + prof + '</span>' +
         (isSel ? '<span class="ml-auto text-[11px] font-black text-cyan-200">自分</span>'
                : '<button data-act="roster-select" data-v="' + e.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-300 text-slate-900">自分にする</button>') +
         '<button data-act="roster-del" data-v="' + e.id + '" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200">✕</button></div>';
@@ -7332,7 +7389,7 @@ function createMotionUniforms() {
         if (!btn) return;
         const act = btn.dataset.act, v = btn.dataset.v;
         const msg = (t) => { const el = document.getElementById('pb-msg'); if (el) el.textContent = t; };
-        if (act === 'color' || act === 'ears' || act === 'head' || act === 'torso') {
+        if (act === 'color' || act === 'ears' || act === 'hair' || act === 'glasses' || act === 'head' || act === 'torso') {
           const c = loadCustom();
           c[act] = (act === 'head' || act === 'torso') ? parseInt(v, 10) : v;
           saveCustom(c);
@@ -7357,7 +7414,7 @@ function createMotionUniforms() {
           } else if (roster.list.length >= PB_ROSTER_MAX) {
             msg('キャラがいっぱいだよ（' + PB_ROSTER_MAX + '体まで）');
           } else {
-            const entry = { id: 'c' + Date.now().toString(36) + Math.floor(Math.random() * 999), name, color: c.color, head: c.head, torso: c.torso, ears: c.ears, profile: null };
+            const entry = { id: 'c' + Date.now().toString(36) + Math.floor(Math.random() * 999), name, color: c.color, head: c.head, torso: c.torso, ears: c.ears, hair: pbHairOf(c), glasses: pbGlassesOf(c), profile: null };
             roster.list.push(entry);
             roster.selectedId = entry.id;
             saveRoster(roster);
@@ -7372,7 +7429,7 @@ function createMotionUniforms() {
           roster.selectedId = e2.id;
           saveRoster(roster);
           const cur = loadCustom();
-          saveCustom({ name: e2.name, color: e2.color, head: e2.head, torso: e2.torso, ears: e2.ears, profile: cur.profile });
+          saveCustom({ name: e2.name, color: e2.color, head: e2.head, torso: e2.torso, ears: e2.ears, hair: pbHairOf(e2), glasses: pbGlassesOf(e2), profile: cur.profile });
           applyAssignment();
           rebuildPreview();
           renderPbPanel();
@@ -7396,7 +7453,7 @@ function createMotionUniforms() {
         const roster = loadRoster();
         for (const e of old) {
           if (roster.list.length >= PB_ROSTER_MAX) break;
-          if (pbValidLook(e)) roster.list.push({ id: 'm' + Date.now().toString(36) + roster.list.length, name: pbSanitizeName(e.name) || 'ななし大福', color: e.color, head: e.head, torso: e.torso, ears: e.ears, profile: null });
+          if (pbValidLook(e)) roster.list.push({ id: 'm' + Date.now().toString(36) + roster.list.length, name: pbSanitizeName(e.name) || 'ななし大福', color: e.color, head: e.head, torso: e.torso, ears: e.ears, hair: pbHairOf(e), glasses: pbGlassesOf(e), profile: null });
         }
         saveRoster(roster);
       }

@@ -6646,6 +6646,22 @@ function createMotionUniforms() {
     return n >= 8 ? 5 : (n >= 5 ? 8 : 12);
   }
 
+  // 古いキャラモデルのGPU資源を解放する（作り直しのたびに溜まると全体が重くなる）
+  function pbDisposeGroup(g) {
+    if (!g) return;
+    g.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of ms) {
+          if (m.map) m.map.dispose();
+          if (m.alphaMap) m.alphaMap.dispose();
+          m.dispose();
+        }
+      }
+    });
+  }
+
   function buildDaifukuSlot(idx, v) {
     const uniforms = createMotionUniforms();
     const group = buildDaifukuGroup({
@@ -6661,7 +6677,7 @@ function createMotionUniforms() {
       pose: { armS: [0, 0], armR: [0, 0], legS: [0, 0] }, walkPhase: idx * 2.1
     };
     const pos = daifukuAI.findIndex(x => x.index === idx);
-    if (pos >= 0) daifukuAI[pos] = inst; else daifukuAI.push(inst);
+    if (pos >= 0) { pbDisposeGroup(daifukuAI[pos].group); daifukuAI[pos] = inst; } else daifukuAI.push(inst);
     const r = (typeof GameEngine !== 'undefined' && GameEngine.racers) ? GameEngine.racers[idx] : null;
     if (r && r.visual) r.visual.isExternalModel = false;
     return inst;
@@ -7240,9 +7256,11 @@ function createMotionUniforms() {
   function applyPlayerCustom(lookOverride) {
     const look = lookOverride || playerLook();
     const pr = PB_COLORS[look.color] || PB_COLORS.cream;
+    const oldGroup = daifukuGroup;
     daifukuGroup = buildDaifukuGroup({ isPlayer: true, shellN: 22, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, params: pbLookParams(look) });
     if (typeof GameEngine !== 'undefined' && GameEngine.player && GameEngine.player.visual) GameEngine.player.visual.isExternalModel = false;
     tryAttachDaifuku();
+    if (oldGroup && oldGroup !== daifukuGroup) pbDisposeGroup(oldGroup);
   }
   function applyAssignment() {
     pbAssignment = buildAssignment();
@@ -7329,7 +7347,7 @@ function createMotionUniforms() {
     if (!wrap || pbPv) return;
     try {
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.setSize(300, 300);
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = 'auto';
@@ -7354,9 +7372,9 @@ function createMotionUniforms() {
     if (!pbPv) return;
     const look = loadCustom();
     const pr = PB_COLORS[look.color] || PB_COLORS.cream;
-    if (pbPv.group) pbPv.scene.remove(pbPv.group);
+    if (pbPv.group) { pbPv.scene.remove(pbPv.group); pbDisposeGroup(pbPv.group); pbPv.group = null; }
     try {
-      pbPv.group = buildDaifukuGroup({ uniforms: pbPv.uniforms, shellN: 28, withLight: false, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, params: pbLookParams(look), exprIndex: 1 });
+      pbPv.group = buildDaifukuGroup({ uniforms: pbPv.uniforms, shellN: 16, withLight: false, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, params: pbLookParams(look), exprIndex: 1 });
       pbPv.scene.add(pbPv.group);
     } catch (e) { console.error('preview build failed:', e); }
   }

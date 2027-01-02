@@ -7849,6 +7849,99 @@ function createMotionUniforms() {
     pbStage.readyFired = true;
     if (pbStage.onReady) { const f = pbStage.onReady; pbStage.onReady = null; f(); }
   }
+  function pbAcquireFuji() {
+    try {
+      if (pbStage.fuji || typeof GameEngine === 'undefined' || !GameEngine.scene) return;
+      let found = null;
+      GameEngine.scene.traverse(o => {
+        if (!found && o.isMesh && o.geometry && o.geometry.type === 'ConeGeometry' && o.geometry.parameters && o.geometry.parameters.radius > 100) found = o.parent;
+      });
+      if (found) {
+        pbStage.fuji = found;
+        pbStage.fujiMats = [];
+        found.traverse(o => {
+          if (o.isMesh && o.material) { o.material.transparent = true; pbStage.fujiMats.push(o.material); }
+        });
+      }
+    } catch (e) {}
+  }
+  function pbSetFujiFade(k) {
+    if (!pbStage.fuji) return;
+    const kk = Math.max(0, Math.min(1, k));
+    pbStage.fuji.visible = kk < 1;
+    (pbStage.fujiMats || []).forEach(m => { m.opacity = 1 - kk; m.depthWrite = kk < 0.5; });
+  }
+  function pbRestoreFuji() {
+    if (!pbStage.fuji) return;
+    pbStage.fuji.visible = true;
+    (pbStage.fujiMats || []).forEach(m => { m.opacity = 1; m.transparent = false; m.depthWrite = true; });
+    pbStage.fuji = null;
+    pbStage.fujiMats = [];
+  }
+  function pbSparkleTexture() {
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    const ctx = cv.getContext('2d');
+    const grd = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grd.addColorStop(0, 'rgba(255,255,255,1)');
+    grd.addColorStop(0.35, 'rgba(255,230,160,0.9)');
+    grd.addColorStop(1, 'rgba(255,200,80,0)');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath();
+    ctx.moveTo(32, 2); ctx.lineTo(36, 28); ctx.lineTo(62, 32); ctx.lineTo(36, 36); ctx.lineTo(32, 62); ctx.lineTo(28, 36); ctx.lineTo(2, 32); ctx.lineTo(28, 28);
+    ctx.closePath();
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(cv);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+  function pbSpawnSparkles() {
+    try {
+      if (pbStage.sparkles || typeof GameEngine === 'undefined' || !GameEngine.scene) return;
+      const N = 130;
+      const pos = new Float32Array(N * 3);
+      const base = new Float32Array(N * 3);
+      const phase = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 2 + Math.random() * 9;
+        base[i * 3] = Math.cos(a) * r;
+        base[i * 3 + 1] = 1.5 + Math.random() * 11;
+        base[i * 3 + 2] = 450 + Math.sin(a) * r * 0.7 + (Math.random() - 0.5) * 4;
+        phase[i] = Math.random() * Math.PI * 2;
+      }
+      pos.set(base);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mat = new THREE.PointsMaterial({ size: 1.15, map: pbSparkleTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffe9a8 });
+      const points = new THREE.Points(geo, mat);
+      GameEngine.scene.add(points);
+      pbStage.sparkles = { points, base, phase, t0: performance.now() };
+    } catch (e) {}
+  }
+  function pbTickSparkles(now, strength) {
+    const sp = pbStage.sparkles;
+    if (!sp) return;
+    const t = (now - sp.t0) / 1000;
+    const posAttr = sp.points.geometry.getAttribute('position');
+    for (let i = 0; i < sp.phase.length; i++) {
+      posAttr.array[i * 3] = sp.base[i * 3] + Math.sin(t * 0.9 + sp.phase[i]) * 0.7;
+      posAttr.array[i * 3 + 1] = sp.base[i * 3 + 1] + ((t * 0.55 + sp.phase[i]) % 3.2);
+      posAttr.array[i * 3 + 2] = sp.base[i * 3 + 2] + Math.cos(t * 0.7 + sp.phase[i]) * 0.5;
+    }
+    posAttr.needsUpdate = true;
+    sp.points.material.opacity = Math.max(0, Math.min(1, strength)) * (0.75 + 0.25 * Math.sin(t * 5.2));
+  }
+  function pbRemoveSparkles() {
+    if (!pbStage.sparkles) return;
+    try {
+      GameEngine.scene.remove(pbStage.sparkles.points);
+      pbDisposeGroup(pbStage.sparkles.points);
+    } catch (e) {}
+    pbStage.sparkles = null;
+  }
   function pbBeginStaging(stage, onReady) {
     try {
       const cam = GameEngine.camera, p = GameEngine.player;
@@ -7899,6 +7992,8 @@ function createMotionUniforms() {
               if (pl.visual && pl.visual.root) pl.visual.root.rotation.x = 0;
               if (pbStage.flashEl) pbStage.flashEl.style.opacity = '0';
               if (pbRoulette.pathMesh) pbRoulette.pathMesh.visible = false;
+              pbRestoreFuji();
+              pbRemoveSparkles();
             }
             return;
           }
@@ -7919,12 +8014,20 @@ function createMotionUniforms() {
             // 光の参道の上を走らせる（床が無くても落ちない）
             if (pl.z > 428 && pl.y < 2.2) { pl.y = 2.2; pl.vy = 0; }
             if (pl.z < 449 && pl.vz < 5.5) pl.vz = 5.5;
+            // 富士山が透明になって消えていく＋キラキラ
+            pbAcquireFuji();
+            const fadeK = Math.max(0, Math.min(1, (pl.z - 436) / 12));
+            pbSetFujiFade(fadeK * fadeK * (3 - 2 * fadeK));
+            if (pl.z > 439) { pbSpawnSparkles(); pbTickSparkles(now, fadeK + 0.25); }
             if (pl.z >= 449) { pbStage.phase = 'flash-in'; pbStage.phaseT = now; }
           } else if (pbStage.phase === 'flash-in') {
             const k0 = Math.min(1, (now - pbStage.phaseT) / 950);
             const k = k0 * k0 * (3 - 2 * k0);
             pbFlashEl().style.opacity = String(k);
+            pbSetFujiFade(Math.max(0.9, k));
+            pbTickSparkles(now, 1);
             if (k0 >= 1) {
+              pbRemoveSparkles();
               // 富士山を潜り抜けた: 聖域へ
               pl.x = 0; pl.y = 0; pl.z = 784; pl.vx = 0; pl.vz = 2;
               pbStage.camFrom = new THREE.Vector3(1.2, 2.6, 772);

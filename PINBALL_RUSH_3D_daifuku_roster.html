@@ -6358,7 +6358,8 @@ function createMotionUniforms() {
       const baseMat = new THREE.MeshStandardMaterial({
         color: (opts.baseColor !== undefined ? opts.baseColor : 0xefe3c2), roughness: 0.94, metalness: 0.0,
         emissive: 0x14100a,
-        map: furTex, bumpMap: furTex, bumpScale: 0.15, side: THREE.DoubleSide
+        map: furTex, bumpMap: furTex, bumpScale: 0.15, side: THREE.DoubleSide,
+        transparent: !!opts.warabi, opacity: opts.warabi ? 0.55 : 1.0
       });
       patchMotionMaterial(baseMat, U);
       const baseMesh = new THREE.Mesh(buildBodyGeom(0), baseMat);
@@ -6466,6 +6467,24 @@ function createMotionUniforms() {
     }
 
     // 髪・メガネ（カスタマイズ追加パーツ）
+    // わらび餅デザイン: 黒蜜キャップ＋垂れ（半透明ボディはbaseMat側、きな粉は毛色で再現）
+    if (opts.warabi) {
+      let topY3 = -Infinity;
+      for (const v of qmesh.verts) if (v.y > topY3) topY3 = v.y;
+      let headHalf3 = 0.3;
+      { let mx = 0; for (const v of qmesh.verts) if (v.y > topY3 - 0.45 && Math.abs(v.x) > mx) mx = Math.abs(v.x); if (mx > 0.05) headHalf3 = mx; }
+      const kuroMat = new THREE.MeshStandardMaterial({ color: 0x2e1a0c, roughness: 0.16, metalness: 0.05, emissive: 0x0d0602 });
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(headHalf3 * 1.05, 18, 10, 0, Math.PI * 2, 0, 1.25), kuroMat);
+      cap.scale.y = 0.66;
+      cap.position.y = topY3 - headHalf3 * 0.52;
+      group.add(cap);
+      [[-0.42, 1.7], [0.03, 2.2], [0.47, 1.5]].forEach(([fx, sy]) => {
+        const drip = new THREE.Mesh(new THREE.SphereGeometry(headHalf3 * 0.12, 8, 8), kuroMat);
+        drip.scale.set(0.8, sy, 0.55);
+        drip.position.set(fx * headHalf3, topY3 - headHalf3 * 0.88, headHalf3 * 0.84);
+        group.add(drip);
+      });
+    }
     if ((opts.hair && opts.hair !== 'none') || (opts.glasses && opts.glasses !== 'none')) {
       const P2 = { ...DEFAULT_PARAMS, ...DAIFUKU_USER_PARAMS, ...(opts.params || {}) };
       let topY2 = -Infinity;
@@ -6722,7 +6741,7 @@ function createMotionUniforms() {
     const group = buildDaifukuGroup({
       uniforms, shellN: aiShellN(), withLight: false,
       baseColor: v.baseColor, shellRoot: v.shellRoot, shellTip: v.shellTip,
-      exprIndex: v.expr, params: v.params, ears: v.ears, earColor: v.shellTip, hair: v.hair, glasses: v.glasses
+      exprIndex: v.expr, params: v.params, ears: v.ears, earColor: v.shellTip, hair: v.hair, glasses: v.glasses, warabi: !!v.warabi
     });
     group.traverse(o => { if (o.isMesh) o.castShadow = false; });
     const inst = {
@@ -7189,6 +7208,87 @@ function createMotionUniforms() {
     const btn = document.getElementById('btn-replay');
     if (btn) btn.addEventListener('click', startReplay);
   });
+
+  // ===== プレイ料金: 1日3回無料、以降はDORA-PASSコイン10G/プレイ =====
+  function pbTodayJST() { try { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }); } catch (e) { return new Date().toISOString().slice(0, 10); } }
+  function pbLocalPlays() {
+    const t = pbTodayJST();
+    let rec = pbLoad('pb-plays-v1', null);
+    if (!rec || rec.date !== t) rec = { date: t, count: 0 };
+    return rec;
+  }
+  function pbToastTitle(text) {
+    let el = document.getElementById('pb-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'pb-toast';
+      el.style.cssText = 'position:fixed;top:14%;left:50%;transform:translateX(-50%);z-index:120;background:rgba(10,10,24,0.92);border:1px solid rgba(255,217,106,0.7);color:#ffe9a8;font-weight:800;font-size:14px;padding:10px 18px;border-radius:999px;max-width:88vw;text-align:center;opacity:0;transition:opacity .3s;pointer-events:none;';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.style.opacity = '1';
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.opacity = '0'; }, 2800);
+  }
+  function pbUpdatePlayStatus() {
+    const el = document.getElementById('pb-play-status');
+    if (!el) return;
+    const st = pbDoraState();
+    if (st.status === 'in') {
+      const t = pbTodayJST();
+      const used = (st.plays && st.plays.date === t) ? (st.plays.count || 0) : 0;
+      const free = Math.max(0, 3 - used);
+      el.textContent = free > 0 ? '今日はあと' + free + '回無料 ・ コイン ' + (st.coins || 0) + 'G' : '無料分は終了 ・ 1プレイ10G（コイン ' + (st.coins || 0) + 'G）';
+    } else {
+      const rec = pbLocalPlays();
+      const free = Math.max(0, 3 - rec.count);
+      el.textContent = free > 0 ? '今日はあと' + free + '回無料（DORA-PASS連携でコイン払いも可）' : '今日の無料分は終了（DORA-PASS連携で1プレイ10G）';
+    }
+  }
+  (function setupPlayGate() {
+    const startBtn = document.getElementById('btn-start');
+    if (startBtn && !document.getElementById('pb-play-status')) {
+      const d = document.createElement('div');
+      d.id = 'pb-play-status';
+      d.className = 'text-center text-[11px] font-bold text-amber-100/90 mt-2';
+      startBtn.after(d);
+    }
+    pbUpdatePlayStatus();
+    let busy = false, pass = false;
+    document.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('#btn-start, #btn-retry') : null;
+      if (!btn) return;
+      if (pass) { pass = false; return; }
+      if (busy) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      const st = pbDoraState();
+      if (st.status === 'in' && window.PBDora) {
+        busy = true;
+        e.preventDefault(); e.stopImmediatePropagation();
+        window.PBDora.recordPlay().then(r => {
+          busy = false;
+          if (r && r.ok) { pbUpdatePlayStatus(); pass = true; btn.click(); }
+          else pbToastTitle(r && r.reason === 'no_coins' ? 'コインが足りないよ（1プレイ10G）' : '記録できなかった…もう一度試してね');
+        }).catch(() => {
+          busy = false;
+          const rec = pbLocalPlays();
+          if (rec.count >= 3) { pbToastTitle('通信エラー…無料分も終わっているよ'); return; }
+          rec.count++; pbSave('pb-plays-v1', rec); pbUpdatePlayStatus(); pass = true; btn.click();
+        });
+      } else {
+        const rec = pbLocalPlays();
+        if (rec.count >= 3) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          pbToastTitle('今日の無料プレイは終わりだよ。カスタマイズ画面からDORA-PASSと連携すると、1プレイ10Gで続けられるよ');
+          return;
+        }
+        rec.count++; pbSave('pb-plays-v1', rec); pbUpdatePlayStatus();
+      }
+    }, true);
+    window.addEventListener('pb-dora', () => {
+      pbUpdatePlayStatus();
+      if (document.getElementById('pb-dora')) { pbMineCache = null; pbRenderDora(); pbFetchMine(); }
+    });
+  })();
 
   // ================= スワイプ＆タップ操作 =================
   // スワイプ左右: 移動（倒している間） / フリック: その方向へ体当たり / タップ: ジャンプ
@@ -8474,7 +8574,8 @@ function createMotionUniforms() {
     cocoa:  { label: 'ココア', css: '#d9ae7e', base: 0xd9ae7e, root: 0x99682f, tip: 0xf2ddba },
     budou:  { label: 'ぶどう', css: '#d9c2e8', base: 0xd9c2e8, root: 0x8a63b8, tip: 0xead9ff },
     soda:   { label: 'ソーダ', css: '#aedcf0', base: 0xaedcf0, root: 0x4a86c8, tip: 0xd3ecff },
-    mikan:  { label: 'みかん', css: '#f5cf9a', base: 0xf5cf9a, root: 0xd98a2e, tip: 0xffe3b3 }
+    mikan:  { label: 'みかん', css: '#f5cf9a', base: 0xf5cf9a, root: 0xd98a2e, tip: 0xffe3b3 },
+    warabi: { label: 'わらび餅', css: '#e6cf9a', base: 0xf3e5c0, root: 0xc9ab63, tip: 0xead9ae }
   };
   const PB_HEAD_W = [0.46, 0.50, 0.545], PB_HEAD_R = [1.50, 1.40, 1.31], PB_TORSO_W = [0.49, 0.54, 0.595];
   const PB_EARS = { none: 'なし', cat: 'ねこ耳', dog: 'いぬ耳' };
@@ -8580,6 +8681,7 @@ function createMotionUniforms() {
     for (const e of roster.list) {
       if (slots.length >= PB_FIELD_SIZE) break;
       if (sel && String(e.id) === String(sel.id)) continue;
+      if (e.raceOk === false) continue;
       const nm = e.name || 'ななし大福';
       slots.push({ look: { name: e.name, color: e.color, head: e.head, torso: e.torso, ears: e.ears, hair: pbHairOf(e), glasses: pbGlassesOf(e) }, name: nm, charId: e.id, aiProfile: profileToAI(e.profile) });
       usedColors.add(e.color); usedNames.add(nm);
@@ -8609,7 +8711,7 @@ function createMotionUniforms() {
     const look = lookOverride || playerLook();
     const pr = PB_COLORS[look.color] || PB_COLORS.cream;
     const oldGroup = daifukuGroup;
-    daifukuGroup = buildDaifukuGroup({ isPlayer: true, shellN: 22, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, params: pbLookParams(look) });
+    daifukuGroup = buildDaifukuGroup({ isPlayer: true, shellN: 22, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, warabi: look.color === 'warabi', params: pbLookParams(look) });
     if (typeof GameEngine !== 'undefined' && GameEngine.player && GameEngine.player.visual) GameEngine.player.visual.isExternalModel = false;
     tryAttachDaifuku();
     if (oldGroup && oldGroup !== daifukuGroup) pbDisposeGroup(oldGroup);
@@ -8638,7 +8740,7 @@ function createMotionUniforms() {
         baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip,
         expr: PB_FILL_EXPRS[idx % PB_FILL_EXPRS.length],
         params: { ...(((DAIFUKU_AI_VARIANTS[idx] || {}).params) || {}), ...pbLookParams(sl.look) },
-        ears: sl.look.ears, hair: sl.look.hair, glasses: sl.look.glasses
+        ears: sl.look.ears, hair: sl.look.hair, glasses: sl.look.glasses, warabi: sl.look.color === 'warabi'
       });
     }
     tryAttachDaifuku();
@@ -8726,7 +8828,7 @@ function createMotionUniforms() {
     const pr = PB_COLORS[look.color] || PB_COLORS.cream;
     if (pbPv.group) { pbPv.scene.remove(pbPv.group); pbDisposeGroup(pbPv.group); pbPv.group = null; }
     try {
-      pbPv.group = buildDaifukuGroup({ uniforms: pbPv.uniforms, shellN: 16, withLight: false, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, params: pbLookParams(look), exprIndex: 1 });
+      pbPv.group = buildDaifukuGroup({ uniforms: pbPv.uniforms, shellN: 16, withLight: false, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, warabi: look.color === 'warabi', params: pbLookParams(look), exprIndex: 1 });
       pbPv.scene.add(pbPv.group);
     } catch (e) { console.error('preview build failed:', e); }
   }
@@ -8786,7 +8888,7 @@ function createMotionUniforms() {
       h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl bg-white/5">' +
         '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + PB_COLORS[ch.color].css + '"></span>' +
         '<span class="text-sm font-bold">' + pbSanitizeName(ch.name) + '</span>' +
-        '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + prof + (ch.author ? ' / ' + pbSanitizeName(ch.author) + '作' : '') + '</span>' +
+        '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + prof + (ch.raceOk === false ? ' / 出馬なし' : '') + (ch.author ? ' / ' + pbSanitizeName(ch.author) + '作' : '') + '</span>' +
         (already ? '<span class="ml-auto text-[11px] font-black text-emerald-300 shrink-0">登録済み</span>'
                  : '<button data-act="lib-add" data-v="' + ch.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-300 text-slate-900 shrink-0">登録する</button>') +
         '</div>';
@@ -8808,24 +8910,68 @@ function createMotionUniforms() {
   }
   function pbLibPublish(msg) {
     if (pbLibBusy) return;
+    const st = pbDoraState();
+    if (st.status !== 'in') { msg('先にDORA-PASSと連携してね'); return; }
+    if (st.isDefault) { msg('先に名前を登録してね'); return; }
+    if (pbMineCache && pbMineCache.length >= 3) { msg('公開は1人3体までだよ。どれか削除してね'); return; }
     const sel = rosterSelected();
     const c = loadCustom();
-    const src = sel || { name: c.name, color: c.color, head: c.head, torso: c.torso, ears: c.ears, hair: pbHairOf(c), glasses: pbGlassesOf(c), profile: pbValidProfile(c.profile) ? c.profile : null };
-    const authorInput = document.getElementById('pb-author');
-    const author = pbSanitizeName(authorInput ? authorInput.value : (pbLoad('pb-author-v1', '') || ''));
-    pbSave('pb-author-v1', author);
-    const payload = { name: pbSanitizeName(src.name) || 'ななし大福', author, color: src.color, head: src.head, torso: src.torso, ears: pbEarsOf(src), hair: pbHairOf(src), glasses: pbGlassesOf(src), profile: pbValidProfile(src.profile) ? src.profile : null };
+    const src = sel || { name: c.name, color: c.color, head: c.head, torso: c.torso, ears: c.ears, hair: pbHairOf(c), glasses: pbGlassesOf(c), profile: pbValidProfile(c.profile) ? c.profile : null, raceOk: true };
+    const payload = { name: pbSanitizeName(src.name) || 'ななし大福', author: st.name, authorId: st.uid, color: src.color, head: src.head, torso: src.torso, ears: pbEarsOf(src), hair: pbHairOf(src), glasses: pbGlassesOf(src), raceOk: src.raceOk !== false, profile: pbValidProfile(src.profile) ? src.profile : null };
     pbLibBusy = true;
     msg('キャラ庫へ公開中…');
     fetch(PB_LIB_API + '/chars', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       .then(async r => {
         pbLibBusy = false;
         if (r.status === 429) { msg('少し待ってからもう一度押してね'); return; }
+        if (r.status === 409) { msg('公開は1人3体までだよ'); return; }
         const j = await r.json().catch(() => null);
-        if (r.ok && j && j.char) { msg('「' + payload.name + '」をキャラ庫に公開したよ！'); if (pbLibOpen) pbLibFetch(); }
+        if (r.ok && j && j.char) { msg('「' + payload.name + '」を公開したよ！'); pbMineCache = null; pbFetchMine(); if (pbLibOpen) pbLibFetch(); }
         else msg('公開できなかった…');
       })
       .catch(() => { pbLibBusy = false; msg('キャラ庫につながらなかった…'); });
+  }
+
+  // ===== DORA-PASS連携パネル =====
+  let pbMineCache = null;
+  function pbDoraState() { return (window.PBDora && window.PBDora.state) || { status: 'loading' }; }
+  function pbRenderDora() {
+    const box = document.getElementById('pb-dora');
+    if (!box) return;
+    const st = pbDoraState();
+    let h = '';
+    if (st.status === 'loading') {
+      h = '<div class="text-[11px] text-slate-400">DORA-PASS連携を確認中…</div>';
+    } else if (st.status === 'out') {
+      h = '<div class="text-[11px] text-slate-400 mb-2">DORA-PASSと連携すると、名前と結びつけてキャラ庫に公開できるよ（1人3体まで）。</div>' +
+        '<button data-act="dora-login" class="w-full py-2 rounded-2xl text-sm font-black bg-indigo-400 text-slate-900">Googleでログインして連携</button>';
+    } else if (st.isDefault) {
+      h = '<div class="text-[11px] text-amber-200 mb-2">DORA-PASS連携中。でも名前がまだ未登録（デフォルト名）だよ。公開するには名前を登録してね。</div>' +
+        '<div class="flex gap-2"><input id="pb-dora-name" type="text" maxlength="12" placeholder="名前を入力" class="flex-1 px-3 py-2 rounded-xl bg-white/10 text-sm font-bold text-white placeholder:text-slate-400 outline-none" />' +
+        '<button data-act="dora-setname" class="px-4 py-2 rounded-2xl text-sm font-black bg-amber-300 text-slate-900 shrink-0">登録</button></div>';
+    } else {
+      const mine = pbMineCache || [];
+      h = '<div class="flex items-center gap-2 mb-2"><span class="text-[11px] font-bold text-emerald-300">DORA-PASS連携中：' + pbSanitizeName(st.name) + ' さん（' + (st.coins || 0) + 'G）</span>' +
+        '<button data-act="dora-logout" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200 shrink-0">連携を外す</button></div>';
+      h += '<div class="text-[11px] text-slate-400 mb-1">あなたの公開キャラ（' + mine.length + ' / 3）</div>';
+      for (const ch of mine) {
+        h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl bg-white/5">' +
+          '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + (PB_COLORS[ch.color] ? PB_COLORS[ch.color].css : '#fff') + '"></span>' +
+          '<span class="text-sm font-bold">' + pbSanitizeName(ch.name) + '</span>' +
+          '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + (ch.raceOk === false ? ' / 出馬なし' : ' / 出馬OK') + '</span>' +
+          '<button data-act="lib-del" data-v="' + ch.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200 shrink-0">削除</button></div>';
+      }
+      h += '<button data-act="lib-publish" class="w-full py-2 rounded-2xl text-sm font-black bg-rose-300 text-slate-900 mt-1">今のキャラを公開する</button>';
+    }
+    box.innerHTML = h;
+  }
+  function pbFetchMine() {
+    const st = pbDoraState();
+    if (st.status !== 'in' || !st.uid) { pbMineCache = null; return; }
+    fetch(PB_LIB_API + '/chars?mine=' + encodeURIComponent(st.uid)).then(r => r.json()).then(j => {
+      pbMineCache = (j && Array.isArray(j.chars)) ? j.chars : [];
+      pbRenderDora();
+    }).catch(() => {});
   }
 
   function renderPbPanel() {
@@ -8867,23 +9013,23 @@ function createMotionUniforms() {
         '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + PB_COLORS[e.color].css + '"></span>' +
         '<span class="text-sm font-bold">' + (pbSanitizeName(e.name) || 'ななし大福') + '</span>' +
         '<span class="text-[11px] text-slate-400">' + PB_COLORS[e.color].label + ' / ' + PB_EARS[e.ears] + (pbHairOf(e) !== 'none' ? ' / ' + PB_HAIR[pbHairOf(e)] : '') + (pbGlassesOf(e) !== 'none' ? ' / ' + PB_GLASSES[pbGlassesOf(e)] : '') + prof + (e.author ? ' / ' + pbSanitizeName(e.author) + '作' : '') + '</span>' +
-        (isSel ? '<span class="ml-auto text-[11px] font-black text-cyan-200">自分</span>'
-               : '<button data-act="roster-select" data-v="' + e.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-300 text-slate-900">自分にする</button>') +
+        '<button data-act="roster-race" data-v="' + e.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ' + (e.raceOk === false ? 'bg-white/10 text-slate-400' : 'bg-emerald-400/80 text-slate-900') + '">' + (e.raceOk === false ? 'お休み' : '出馬中') + '</button>' +
+        (isSel ? '<span class="text-[11px] font-black text-cyan-200 shrink-0">自分</span>'
+               : '<button data-act="roster-select" data-v="' + e.id + '" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-300 text-slate-900 shrink-0">自分にする</button>') +
         '<button data-act="roster-del" data-v="' + e.id + '" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200">✕</button></div>';
     }
-    h += '<div class="mt-4 mb-1 text-xs font-bold text-slate-300">🌐 みんなのキャラ庫</div>';
+    h += '<div class="mt-4 mb-1 text-xs font-bold text-slate-300">🌐 みんなのキャラ庫（DORA-PASS連動）</div>';
     h += '<div class="text-[11px] text-slate-400 mb-2">みんなが公開したキャラを取り込めるよ。取り込んだキャラは、その人のプレイの癖を受け継いで分身が走るよ。</div>';
-    h += '<input id="pb-author" type="text" maxlength="12" value="' + pbSanitizeName(pbLoad('pb-author-v1', '')) + '" placeholder="投稿者名（任意）" class="w-full mb-2 px-3 py-2 rounded-xl bg-white/10 text-sm font-bold text-white placeholder:text-slate-400 outline-none" />';
-    h += '<div class="flex gap-2 mb-2"><button data-act="lib-open" class="flex-1 py-2 rounded-2xl text-sm font-black bg-cyan-400 text-slate-900">キャラ庫を見る</button>' +
-      '<button data-act="lib-publish" class="flex-1 py-2 rounded-2xl text-sm font-black bg-rose-300 text-slate-900">今のキャラを公開</button></div>';
+    h += '<div id="pb-dora" class="mb-2"></div>';
+    h += '<button data-act="lib-open" class="w-full py-2 rounded-2xl text-sm font-black bg-cyan-400 text-slate-900 mb-2">キャラ庫を見る</button>';
     h += '<div id="pb-lib"></div>';
     body.innerHTML = h;
     const nameInput = document.getElementById('pb-name');
     if (nameInput) nameInput.addEventListener('change', () => {
       const cur = loadCustom(); cur.name = pbSanitizeName(nameInput.value); saveCustom(cur);
     });
-    const authorInput = document.getElementById('pb-author');
-    if (authorInput) authorInput.addEventListener('change', () => { pbSave('pb-author-v1', pbSanitizeName(authorInput.value)); });
+    pbRenderDora();
+    if (pbDoraState().status === 'in' && pbMineCache === null) pbFetchMine();
     if (pbLibOpen) pbRenderLibList();
   }
 
@@ -8990,11 +9136,38 @@ function createMotionUniforms() {
           const roster = loadRoster();
           if (roster.list.some(e => e.srcId === ch.id)) { msg('もう登録してあるよ'); return; }
           if (roster.list.length >= PB_ROSTER_MAX) { msg('キャラがいっぱいだよ（' + PB_ROSTER_MAX + '体まで）'); return; }
-          roster.list.push({ id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 999), name: pbSanitizeName(ch.name) || 'ななし大福', color: ch.color, head: ch.head, torso: ch.torso, ears: pbEarsOf(ch), hair: pbHairOf(ch), glasses: pbGlassesOf(ch), profile: pbValidProfile(ch.profile) ? ch.profile : null, srcId: ch.id, author: pbSanitizeName(ch.author || '') });
+          roster.list.push({ id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 999), name: pbSanitizeName(ch.name) || 'ななし大福', color: ch.color, head: ch.head, torso: ch.torso, ears: pbEarsOf(ch), hair: pbHairOf(ch), glasses: pbGlassesOf(ch), profile: pbValidProfile(ch.profile) ? ch.profile : null, raceOk: ch.raceOk !== false, srcId: ch.id, author: pbSanitizeName(ch.author || '') });
           saveRoster(roster);
           applyAssignment();
           renderPbPanel();
           msg('「' + pbSanitizeName(ch.name) + '」を取り込んだよ！');
+        } else if (act === 'roster-race') {
+          const roster = loadRoster();
+          const e3 = roster.list.find(x => String(x.id) === String(v));
+          if (!e3) return;
+          e3.raceOk = e3.raceOk === false ? true : false;
+          saveRoster(roster);
+          applyAssignment();
+          renderPbPanel();
+          msg('「' + (e3.name || 'ななし大福') + '」を' + (e3.raceOk ? '出馬させる' : 'お休みさせる') + '設定にしたよ');
+        } else if (act === 'dora-login') {
+          if (window.PBDora) window.PBDora.signIn().catch(() => msg('ログインできなかった…（アプリ内ブラウザだと失敗することがあるよ）'));
+          else msg('連携の準備中だよ。少し待ってね');
+        } else if (act === 'dora-logout') {
+          if (window.PBDora) window.PBDora.signOut();
+        } else if (act === 'dora-setname') {
+          const inp = document.getElementById('pb-dora-name');
+          const nm = pbSanitizeName(inp ? inp.value : '');
+          if (!nm) { msg('名前を入力してね'); return; }
+          if (!window.PBDora) { msg('連携の準備中だよ'); return; }
+          msg('名前を登録中…');
+          window.PBDora.setName(nm).then(() => msg('名前を「' + nm + '」で登録したよ')).catch(() => msg('登録できなかった…'));
+        } else if (act === 'lib-del') {
+          const st = pbDoraState();
+          if (st.status !== 'in' || !st.uid) return;
+          fetch(PB_LIB_API + '/chars/' + v + '/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ authorId: st.uid }) })
+            .then(r => { if (r.ok) { msg('公開キャラを削除したよ'); pbMineCache = null; pbFetchMine(); if (pbLibOpen) pbLibFetch(); } else msg('削除できなかった…'); })
+            .catch(() => msg('キャラ庫につながらなかった…'));
         }
       });
     }
@@ -9059,5 +9232,105 @@ function createMotionUniforms() {
   else window.addEventListener('load', initDaifukuAvatar);
   })();
   </script>
+<script type="module">
+// ===== DORA-PASS連携ブリッジ (PINBALL RUSH 3D) =====
+// CollectionBoxと同じFirebaseプロジェクト・アカウント台帳を共有する。
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, increment } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+const firebaseConfig = { apiKey: "AIzaSyB0WCtYTz2ychi5K7WaE1iXjN65VpLwWac", authDomain: "voice-chat-streamer.firebaseapp.com", projectId: "voice-chat-streamer", storageBucket: "voice-chat-streamer.firebasestorage.app", messagingSenderId: "403894004803", appId: "1:403894004803:web:c75b2d63b57f5f4ab978f6" };
+const appIdStr = 'streamer-card-game';
+const DEFAULT_NAMES = ['', 'ゲスト', '名無しのリスナー'];
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const state = { status: 'loading', uid: null, name: '', isDefault: true, coins: 0, plays: { date: '', count: 0 }, accountMissing: false };
+function emit() { try { window.dispatchEvent(new CustomEvent('pb-dora')); } catch (e) {} }
+function todayJST() { try { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }); } catch (e) { return new Date().toISOString().slice(0, 10); } }
+function accRef(uid) { return doc(db, 'artifacts', appIdStr, 'public', 'data', 'accounts', uid); }
+function cleanName(s) { return String(s || '').replace(/[<>&"']/g, '').trim().slice(0, 12); }
+
+async function loadAccount(user) {
+  state.uid = user.uid;
+  try {
+    const snap = await getDoc(accRef(user.uid));
+    if (!snap.exists()) {
+      state.accountMissing = true;
+      state.name = '';
+      state.isDefault = true;
+      state.coins = 0;
+      state.plays = { date: '', count: 0 };
+    } else {
+      const d = snap.data() || {};
+      state.accountMissing = false;
+      state.name = d.name || '';
+      state.isDefault = DEFAULT_NAMES.indexOf(state.name) >= 0;
+      state.coins = d.coins || 0;
+      state.plays = (d.pinballPlays && typeof d.pinballPlays.count === 'number') ? d.pinballPlays : { date: '', count: 0 };
+    }
+  } catch (e) {
+    state.accountMissing = false;
+    state.isDefault = true;
+  }
+  state.status = 'in';
+  emit();
+}
+
+async function signIn() {
+  const provider = new GoogleAuthProvider();
+  await signInWithPopup(auth, provider);
+}
+async function doSignOut() { await signOut(auth); }
+
+async function setName(n) {
+  const name = cleanName(n);
+  if (!name || !state.uid) throw new Error('bad name');
+  if (state.accountMissing) {
+    await setDoc(accRef(state.uid), {
+      name, coins: 0, stamps: 0, deckIds: [], cardCount: 0, claimedGifts: [],
+      createdAt: new Date().toISOString()
+    });
+    state.accountMissing = false;
+  } else {
+    await updateDoc(accRef(state.uid), { name });
+  }
+  state.name = name;
+  state.isDefault = false;
+  emit();
+}
+
+// 1日3回無料、それ以降は1プレイ10G。戻り値 {ok, charged} / {ok:false, reason}
+async function recordPlay() {
+  if (!state.uid) return { ok: false, reason: 'signed_out' };
+  const today = todayJST();
+  const used = (state.plays && state.plays.date === today) ? (state.plays.count || 0) : 0;
+  const next = { date: today, count: used + 1 };
+  if (used < 3) {
+    await updateDoc(accRef(state.uid), { pinballPlays: next });
+    state.plays = next;
+    emit();
+    return { ok: true, charged: false };
+  }
+  if ((state.coins || 0) < 10) return { ok: false, reason: 'no_coins' };
+  await updateDoc(accRef(state.uid), { pinballPlays: next, coins: increment(-10) });
+  state.plays = next;
+  state.coins = (state.coins || 0) - 10;
+  emit();
+  return { ok: true, charged: true };
+}
+
+window.PBDora = { state, signIn, signOut: doSignOut, setName, recordPlay };
+onAuthStateChanged(auth, (user) => {
+  if (user) { loadAccount(user); }
+  else {
+    state.status = 'out'; state.uid = null; state.name = ''; state.isDefault = true;
+    state.coins = 0; state.plays = { date: '', count: 0 }; state.accountMissing = false;
+    emit();
+  }
+});
+</script>
+
 </body>
 </html>

@@ -236,7 +236,7 @@
     @keyframes pbGround { from { background-position-x: 0; } to { background-position-x: -60px; } }
   </style>
   <div id="pb-loading" style="position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 32%, #2b3a67 0%, #131a3d 55%, #0a0e26 100%);transition:opacity .45s ease;">
-    <div style="position:relative;width:150px;height:104px;">
+    <div id="pb-load-runner" style="position:relative;width:150px;height:104px;">
       <div style="position:absolute;left:0;top:24px;width:26px;height:4px;border-radius:99px;background:rgba(255,255,255,0.5);animation:pbSpeed .45s linear infinite;"></div>
       <div style="position:absolute;left:6px;top:44px;width:18px;height:4px;border-radius:99px;background:rgba(255,255,255,0.35);animation:pbSpeed .45s linear infinite .15s;"></div>
       <div style="position:absolute;left:2px;top:62px;width:22px;height:4px;border-radius:99px;background:rgba(255,255,255,0.42);animation:pbSpeed .45s linear infinite .3s;"></div>
@@ -7493,6 +7493,63 @@ function createMotionUniforms() {
         }
       } catch (e) {}
     }, 150);
+  })();
+
+  // ローディング画面: アバターの準備ができたら、本物の3D大福が走る姿に差し替える
+  (function setupLoading3D() {
+    let built = false;
+    const iv = setInterval(() => {
+      const host = document.getElementById('pb-loading');
+      if (!host) { clearInterval(iv); return; }
+      if (built) return;
+      let ready = false;
+      try { ready = typeof daifukuReady !== 'undefined' && daifukuReady && typeof buildDaifukuGroup === 'function' && typeof THREE !== 'undefined'; } catch (e) {}
+      if (!ready) return;
+      built = true;
+      clearInterval(iv);
+      try {
+        const look = playerLook();
+        const pr = PB_COLORS[look.color] || PB_COLORS.cream;
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(190, 150);
+        const scene = new THREE.Scene();
+        scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+        const dl = new THREE.DirectionalLight(0xffffff, 0.85);
+        dl.position.set(3, 6, 5);
+        scene.add(dl);
+        const camera = new THREE.PerspectiveCamera(40, 190 / 150, 0.1, 50);
+        camera.position.set(0.7, 1.5, 4.7);
+        camera.lookAt(0, 1.0, 0);
+        const uniforms = createMotionUniforms();
+        const group = buildDaifukuGroup({ uniforms, shellN: 14, withLight: false, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: look.ears, earColor: pr.tip, hair: look.hair, glasses: look.glasses, warabi: look.color === 'warabi', params: pbLookParams(look), exprIndex: 1 });
+        group.rotation.y = 0.32;
+        scene.add(group);
+        const holder = document.createElement('div');
+        holder.id = 'pb-load-3d';
+        holder.appendChild(renderer.domElement);
+        const cssRunner = document.getElementById('pb-load-runner');
+        if (cssRunner) { cssRunner.style.display = 'none'; cssRunner.after(holder); }
+        else host.appendChild(holder);
+        let phase = 0, last = performance.now();
+        const speed = 10, amp = 0.35 + Math.min(1, speed / 16) * 0.75;
+        const loop = (now) => {
+          if (!document.getElementById('pb-loading')) {
+            try { pbDisposeGroup(group); renderer.dispose(); } catch (e) {}
+            return;
+          }
+          const dt = Math.min(0.05, (now - last) / 1000); last = now;
+          phase += dt * (5 + speed * 0.85);
+          const s = Math.sin(phase);
+          uniforms.uLegSwing.value.set(s * amp, -s * amp);
+          uniforms.uArmSwing.value.set(-s * amp, s * amp);
+          group.position.y = Math.abs(Math.sin(phase)) * 0.06;
+          renderer.render(scene, camera);
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      } catch (e) { /* 失敗したらCSSランナーのまま */ }
+    }, 200);
   })();
 
   const PB_ROULETTE_Z = 447;

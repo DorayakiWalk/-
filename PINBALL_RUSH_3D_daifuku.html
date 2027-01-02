@@ -4941,6 +4941,50 @@ function createMotionUniforms() {
       heroLight.position.set(2.4, 2.7, -3.4);
       group.add(heroLight);
     }
+    // 耳パーツ（カスタマイズ）: 頭の実寸から位置を決める
+    if (opts.ears && opts.ears !== 'none') {
+      const P = { ...DEFAULT_PARAMS, ...DAIFUKU_USER_PARAMS, ...(opts.params || {}) };
+      let topY = -Infinity;
+      for (const v of qmesh.verts) if (v.y > topY) topY = v.y;
+      let headHalf = 0.3;
+      { let mx = 0; for (const v of qmesh.verts) if (v.y > topY - 0.45 && Math.abs(v.x) > mx) mx = Math.abs(v.x); if (mx > 0.05) headHalf = mx; }
+      const earMat = new THREE.MeshStandardMaterial({ color: (opts.earColor !== undefined ? opts.earColor : (opts.shellTip !== undefined ? opts.shellTip : 0xf3e8cc)), roughness: 0.9, metalness: 0 });
+      const hs = (P.headWidth || 0.5) / 0.5;
+      if (opts.ears === 'cat') {
+        for (const sx of [-1, 1]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.13 * hs, 0.30 * hs, 6), earMat);
+          ear.scale.z = 0.5;
+          ear.position.set(sx * headHalf * 0.58, topY + 0.09 * hs, 0);
+          ear.rotation.z = -sx * 0.18;
+          ear.castShadow = true;
+          group.add(ear);
+          const inner = new THREE.Mesh(new THREE.ConeGeometry(0.065 * hs, 0.16 * hs, 6), new THREE.MeshStandardMaterial({ color: 0xf7a8b8, roughness: 0.8, metalness: 0 }));
+          inner.scale.z = 0.4;
+          inner.position.set(sx * headHalf * 0.58, topY + 0.07 * hs, 0.055 * hs);
+          inner.rotation.z = -sx * 0.18;
+          group.add(inner);
+        }
+      } else if (opts.ears === 'dog') {
+        for (const sx of [-1, 1]) {
+          const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), earMat);
+          ear.scale.set(0.105 * hs, 0.235 * hs, 0.055 * hs);
+          ear.position.set(sx * headHalf * 0.92, topY - 0.15 * hs, 0);
+          ear.rotation.z = -sx * 0.45;
+          ear.castShadow = true;
+          group.add(ear);
+        }
+      } else if (opts.ears === 'tare') {
+        for (const sx of [-1, 1]) {
+          const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), earMat);
+          ear.scale.set(0.095 * hs, 0.335 * hs, 0.05 * hs);
+          ear.position.set(sx * (headHalf + 0.015), topY - 0.31 * hs, 0);
+          ear.rotation.z = sx * 0.08;
+          ear.castShadow = true;
+          group.add(ear);
+        }
+      }
+    }
+
     group.userData.exprTex = exprTex;
     return group;
   }
@@ -5107,15 +5151,15 @@ function createMotionUniforms() {
     }
   };
 
-  function buildDaifukuAI() {
+  function buildDaifukuAI(variantMap) {
     daifukuAI.length = 0;
     for (const idx of [1, 2, 3]) {
-      const v = DAIFUKU_AI_VARIANTS[idx];
+      const v = (variantMap && variantMap[idx]) || DAIFUKU_AI_VARIANTS[idx];
       const uniforms = createMotionUniforms();
       const group = buildDaifukuGroup({
         uniforms, shellN: 14, withLight: false,
         baseColor: v.baseColor, shellRoot: v.shellRoot, shellTip: v.shellTip,
-        exprIndex: v.expr, params: v.params
+        exprIndex: v.expr, params: v.params, ears: v.ears, earColor: v.shellTip
       });
       daifukuAI.push({
         index: idx, group, uniforms,
@@ -5234,7 +5278,7 @@ function createMotionUniforms() {
       else if (a[7] <= 0 && b[7] > 0.05) events.push({ t, label: 'CRASH!', cam: 'rear' });
       else if (a[9] > 0 && b[9] > 0 && b[9] < a[9]) events.push({ t, label: 'OVERTAKE!', cam: 'front' });
     }
-    const segs = [{ from: 0, to: Math.min(3.4, Math.max(1.2, finT - 0.5)), label: 'START!', cam: 'front' }];
+    const segs = [{ from: 0, to: Math.min(3.4, Math.max(1.2, finT - 0.5)), label: 'START!', cam: 'wide' }];
     const picked = [];
     for (const ev of events) {
       if (ev.t < 3.2 || ev.t > finT - 1.2) continue;
@@ -5242,6 +5286,7 @@ function createMotionUniforms() {
       picked.push(ev);
       if (picked.length >= 5) break;
     }
+    picked.forEach((ev, i) => { if (i % 2 === 1) ev.cam = 'pan'; });
     for (const ev of picked) segs.push({ from: Math.max(0, ev.t - 1.1), to: Math.min(lastT, ev.t + 2.1), label: ev.label, cam: ev.cam, evT: ev.t });
     segs.push({ from: Math.max(0, finT - 3.2), to: lastT, label: 'FINISH!', cam: 'orbit', evT: finT });
     RP.edit = segs;
@@ -5388,8 +5433,30 @@ function createMotionUniforms() {
     const p = GameEngine.player;
     const cam = GameEngine.camera;
     const px = p.x, py = Math.max(p.y, 0), pz = p.z;
+    // 全員の重心（ワイド＆見渡しカメラ用）
+    const rs = GameEngine.racers || [p];
+    let cx = 0, cy = 0, cz = 0;
+    for (const r of rs) { cx += r.x; cy += Math.max(r.y, 0); cz += r.z; }
+    cx /= rs.length; cy /= rs.length; cz /= rs.length;
     let tx, ty, tz, lx, ly, lz, fov = 58;
     switch (seg.cam) {
+      case 'wide':
+        // スタート: 全員が一斉に飛び出すのを斜め前上方から一望
+        tx = cx + 10.5; ty = cy + 5.5; tz = cz + 9.0; lx = cx; ly = cy + 1.1; lz = cz + 2.5; fov = 60; break;
+      case 'pan': {
+        // 見渡し: 重心の周りをゆっくり弧を描き、視線は各キャラを順に巡る
+        const prog = Math.min(1, RP.segTime / Math.max(0.001, seg.to - seg.from));
+        const a = -0.75 + prog * 1.5;
+        tx = cx + Math.sin(a) * 13; ty = cy + 6.5; tz = cz + Math.cos(a) * 13 - 2.5;
+        const ti = Math.min(rs.length - 1, Math.floor(prog * rs.length));
+        const tr = rs[ti];
+        if (!RP.lookSm || RP.camSnap) RP.lookSm = { x: tr.x, y: Math.max(tr.y, 0) + 1.2, z: tr.z };
+        const lk = Math.min(1, dt * 2.6);
+        RP.lookSm.x += (tr.x - RP.lookSm.x) * lk;
+        RP.lookSm.y += ((Math.max(tr.y, 0) + 1.2) - RP.lookSm.y) * lk;
+        RP.lookSm.z += (tr.z - RP.lookSm.z) * lk;
+        lx = RP.lookSm.x; ly = RP.lookSm.y; lz = RP.lookSm.z; fov = 57; break;
+      }
       case 'front':
         tx = px * 0.7; ty = py + 2.1; tz = pz + 9.5; lx = px; ly = py + 1.4; lz = pz - 4; fov = 55; break;
       case 'side':
@@ -5474,6 +5541,223 @@ function createMotionUniforms() {
     else attach();
   })();
 
+
+  // ================= カスタマイズ（自機）＆ランダムライバル＆キャラ持ち込み =================
+  // 表情はレース中のアクションで全員変わるので、カスタム対象にしない（本人の決め）
+  const PB_COLORS = {
+    cream:  { label: 'クリーム', css: '#efe3c2', base: 0xefe3c2, root: 0xc9b48c, tip: 0xf3e8cc },
+    ichigo: { label: 'いちご', css: '#f0aec0', base: 0xf0aec0, root: 0xd96e8a, tip: 0xffd3de },
+    matcha: { label: '抹茶', css: '#c4dc9a', base: 0xc4dc9a, root: 0x86a852, tip: 0xe4f2c4 },
+    cocoa:  { label: 'ココア', css: '#d9ae7e', base: 0xd9ae7e, root: 0x99682f, tip: 0xf2ddba },
+    budou:  { label: 'ぶどう', css: '#d9c2e8', base: 0xd9c2e8, root: 0x8a63b8, tip: 0xead9ff },
+    soda:   { label: 'ソーダ', css: '#aedcf0', base: 0xaedcf0, root: 0x4a86c8, tip: 0xd3ecff },
+    mikan:  { label: 'みかん', css: '#f5cf9a', base: 0xf5cf9a, root: 0xd98a2e, tip: 0xffe3b3 }
+  };
+  const PB_HEAD_W = [0.46, 0.50, 0.545], PB_HEAD_R = [1.50, 1.40, 1.31], PB_TORSO_W = [0.49, 0.54, 0.595];
+  const PB_EARS = { none: 'なし', cat: 'ねこ耳', dog: 'いぬ耳', tare: 'たれ耳' };
+  const PB_CUSTOM_KEY = 'pb-custom-v1', PB_POOL_KEY = 'pb-pool-v1';
+
+  function pbLoad(key, fallback) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
+  function pbSave(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+  function pbSanitizeName(s) { return String(s || '').replace(/[<>&"']/g, '').slice(0, 12); }
+  function pbValidLook(o) {
+    return !!o && !!PB_COLORS[o.color] && PB_EARS[o.ears] !== undefined &&
+      [0, 1, 2].indexOf(o.head) >= 0 && [0, 1, 2].indexOf(o.torso) >= 0;
+  }
+  function loadCustom() {
+    const c = pbLoad(PB_CUSTOM_KEY, null);
+    if (pbValidLook(c)) return { name: pbSanitizeName(c.name), color: c.color, head: c.head, torso: c.torso, ears: c.ears };
+    return { name: '', color: 'cream', head: 1, torso: 1, ears: 'none' };
+  }
+  function loadPool() { const p = pbLoad(PB_POOL_KEY, []); return Array.isArray(p) ? p.filter(pbValidLook) : []; }
+  function pbLookParams(c) { return { headWidth: PB_HEAD_W[c.head], headRoundness: PB_HEAD_R[c.head], torsoWidth: PB_TORSO_W[c.torso] }; }
+
+  function applyPlayerCustom() {
+    const c = loadCustom();
+    const pr = PB_COLORS[c.color];
+    daifukuGroup = buildDaifukuGroup({ isPlayer: true, baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, ears: c.ears, earColor: pr.tip, params: pbLookParams(c) });
+    if (typeof GameEngine !== 'undefined' && GameEngine.player && GameEngine.player.visual) GameEngine.player.visual.isExternalModel = false;
+    tryAttachDaifuku();
+  }
+
+  function randomizeAI() {
+    if (typeof GameEngine === 'undefined' || !GameEngine.racers) return;
+    const pool = loadPool();
+    const usedColors = new Set([loadCustom().color]);
+    const usedPool = new Set();
+    const slotExpr = { 1: 1, 2: 12, 3: 3 };
+    const slotNames = { 1: 'BLAZE', 2: 'VOLT', 3: 'NOVA' };
+    const earBag = ['none', 'none', 'cat', 'cat', 'dog', 'tare'];
+    const map = {};
+    const order = [1, 2, 3].sort(() => Math.random() - 0.5);
+    let poolSlots = 0;
+    for (const idx of order) {
+      let placed = false;
+      if (pool.length && poolSlots < 2 && Math.random() < 0.8) {
+        const cand = pool.map((p, i) => i).filter(i => !usedPool.has(i));
+        if (cand.length) {
+          const pi = cand[Math.floor(Math.random() * cand.length)];
+          usedPool.add(pi); poolSlots++;
+          const p = pool[pi], pr = PB_COLORS[p.color];
+          map[idx] = { baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, expr: slotExpr[idx], ears: p.ears,
+            params: { ...DAIFUKU_AI_VARIANTS[idx].params, ...pbLookParams(p) }, poolName: pbSanitizeName(p.name) || 'ななし大福' };
+          placed = true;
+        }
+      }
+      if (!placed) {
+        const keys = Object.keys(PB_COLORS).filter(k => !usedColors.has(k));
+        const ck = keys[Math.floor(Math.random() * keys.length)]; usedColors.add(ck);
+        const pr = PB_COLORS[ck];
+        const st = Math.floor(Math.random() * 3);
+        map[idx] = { baseColor: pr.base, shellRoot: pr.root, shellTip: pr.tip, expr: slotExpr[idx],
+          ears: earBag[Math.floor(Math.random() * earBag.length)],
+          params: { ...DAIFUKU_AI_VARIANTS[idx].params, headWidth: PB_HEAD_W[st], headRoundness: PB_HEAD_R[st], torsoWidth: PB_TORSO_W[Math.floor(Math.random() * 3)] } };
+      }
+    }
+    buildDaifukuAI(map);
+    for (const idx of [1, 2, 3]) {
+      const r = GameEngine.racers[idx];
+      if (r) { r.name = map[idx].poolName || slotNames[idx]; if (r.visual) r.visual.isExternalModel = false; }
+    }
+    tryAttachDaifuku();
+  }
+
+  // レース終了後にフラグを立て、次のレース開始（カウントダウン）かタイトルでライバルを引き直す
+  // （リプレイ再生中に姿が変わらないように、FINISHEDの間は差し替えない）
+  let pbRerollPending = false, pbLastState = '';
+  function pbStateWatcher() {
+    if (typeof GameEngine === 'undefined' || !GameEngine.state) return;
+    const st = GameEngine.state;
+    if (st === 'FINISHED' && pbLastState !== 'FINISHED') pbRerollPending = true;
+    if ((st === 'COUNTDOWN' || st === 'TITLE') && pbRerollPending) {
+      pbRerollPending = false;
+      try { randomizeAI(); } catch (e) { console.error('AI reroll failed:', e); }
+    }
+    pbLastState = st;
+  }
+
+  function pbSegBtn(act, v, label, selected) {
+    return '<button data-act="' + act + '" data-v="' + v + '" class="px-3 py-1.5 rounded-full text-xs font-bold transition ' +
+      (selected ? 'bg-cyan-300 text-slate-900' : 'bg-white/10 text-slate-100 hover:bg-white/20') + '">' + label + '</button>';
+  }
+
+  function renderPbPanel() {
+    const body = document.getElementById('pb-panel-body');
+    if (!body) return;
+    const c = loadCustom();
+    const pool = loadPool();
+    let h = '';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">なまえ（コードに載るよ）</div>';
+    h += '<input id="pb-name" type="text" maxlength="12" value="' + c.name + '" placeholder="ななし大福" class="w-full mb-3 px-3 py-2 rounded-xl bg-white/10 text-sm font-bold text-white placeholder:text-slate-400 outline-none" />';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">いろ</div><div class="flex flex-wrap gap-2 mb-3">';
+    for (const k of Object.keys(PB_COLORS)) {
+      const p = PB_COLORS[k];
+      h += '<button data-act="color" data-v="' + k + '" class="flex flex-col items-center gap-1"><span class="w-9 h-9 rounded-full border-2 ' +
+        (c.color === k ? 'border-cyan-300 scale-110' : 'border-white/30') + '" style="background:' + p.css + '"></span>' +
+        '<span class="text-[10px] font-bold ' + (c.color === k ? 'text-cyan-200' : 'text-slate-300') + '">' + p.label + '</span></button>';
+    }
+    h += '</div>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">あたまの大きさ</div><div class="flex gap-2 mb-3">' +
+      pbSegBtn('head', 0, 'ちいさめ', c.head === 0) + pbSegBtn('head', 1, 'ふつう', c.head === 1) + pbSegBtn('head', 2, 'おおきめ', c.head === 2) + '</div>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">からだの幅</div><div class="flex gap-2 mb-3">' +
+      pbSegBtn('torso', 0, 'ほそめ', c.torso === 0) + pbSegBtn('torso', 1, 'ふつう', c.torso === 1) + pbSegBtn('torso', 2, 'ふっくら', c.torso === 2) + '</div>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">みみ</div><div class="flex flex-wrap gap-2 mb-3">' +
+      Object.keys(PB_EARS).map(k => pbSegBtn('ears', k, PB_EARS[k], c.ears === k)).join('') + '</div>';
+    h += '<div class="text-[11px] text-slate-400 mb-4">※ 表情はレース中のアクションで変わるので、ここでは決めないよ</div>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">じぶんのコード（他の人に渡せるよ）</div>';
+    h += '<div class="flex gap-2 mb-2"><button data-act="export" class="px-3 py-1.5 rounded-full text-xs font-bold bg-amber-300 text-slate-900">コードを出す</button>' +
+      '<button data-act="copy" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white/10 text-slate-100">コピー</button></div>';
+    h += '<textarea id="pb-export" readonly rows="3" class="w-full mb-3 px-3 py-2 rounded-xl bg-black/30 text-[11px] text-cyan-100 outline-none" placeholder="ここにコードが出るよ"></textarea>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">もらったコードを取り込む（ライバルに来てくれるよ）</div>';
+    h += '<textarea id="pb-import" rows="3" class="w-full mb-2 px-3 py-2 rounded-xl bg-black/30 text-[11px] text-cyan-100 outline-none" placeholder="コードをここに貼ってね"></textarea>';
+    h += '<button data-act="import" class="px-3 py-1.5 rounded-full text-xs font-bold bg-pink-400 text-slate-900 mb-2">取り込む</button>';
+    h += '<div id="pb-msg" class="text-xs font-bold text-emerald-300 mb-3"></div>';
+    h += '<div class="mb-1 text-xs font-bold text-slate-300">来てくれたキャラ（' + pool.length + '）</div>';
+    if (!pool.length) h += '<div class="text-[11px] text-slate-400">まだいないよ。コードを取り込むと増えていくよ。</div>';
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      h += '<div class="flex items-center gap-2 mb-1.5"><span class="w-4 h-4 rounded-full border border-white/40" style="background:' + PB_COLORS[p.color].css + '"></span>' +
+        '<span class="text-sm font-bold">' + (pbSanitizeName(p.name) || 'ななし大福') + '</span>' +
+        '<span class="text-[11px] text-slate-400">' + PB_COLORS[p.color].label + ' / ' + PB_EARS[p.ears] + '</span>' +
+        '<button data-act="pool-del" data-v="' + i + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200">✕</button></div>';
+    }
+    body.innerHTML = h;
+    const nameInput = document.getElementById('pb-name');
+    if (nameInput) nameInput.addEventListener('change', () => {
+      const cur = loadCustom(); cur.name = pbSanitizeName(nameInput.value); pbSave(PB_CUSTOM_KEY, cur);
+    });
+  }
+
+  function buildCustomUI() {
+    const startBtn = document.getElementById('btn-start');
+    if (startBtn && !document.getElementById('btn-custom')) {
+      const b = document.createElement('button');
+      b.id = 'btn-custom';
+      b.className = 'glass-panel hover:bg-indigo-800/80 rounded-full px-5 py-2 text-sm font-bold text-amber-200 transition';
+      b.textContent = '🎨 カスタマイズ';
+      b.addEventListener('click', () => {
+        renderPbPanel();
+        document.getElementById('pb-modal').classList.remove('hidden');
+      });
+      startBtn.after(b);
+    }
+    if (!document.getElementById('pb-modal')) {
+      const m = document.createElement('div');
+      m.id = 'pb-modal';
+      m.className = 'hidden fixed inset-0 z-50 flex items-center justify-center p-4';
+      m.style.background = 'rgba(8,8,28,0.74)';
+      m.innerHTML = '<div class="glass-panel rounded-3xl p-5 w-full max-w-md max-h-[86vh] overflow-y-auto text-slate-100">' +
+        '<div class="flex items-center justify-between mb-3"><div class="font-arcade font-black text-lg">🎨 カスタマイズ</div>' +
+        '<button id="pb-close" class="px-3 py-1 rounded-full bg-white/10 text-sm font-bold">✕ 閉じる</button></div>' +
+        '<div id="pb-panel-body"></div></div>';
+      document.body.appendChild(m);
+      m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); });
+      document.getElementById('pb-close').addEventListener('click', () => m.classList.add('hidden'));
+      m.querySelector('#pb-panel-body').parentElement.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-act]');
+        if (!btn) return;
+        const act = btn.dataset.act, v = btn.dataset.v;
+        const msg = (t) => { const el = document.getElementById('pb-msg'); if (el) el.textContent = t; };
+        if (act === 'color' || act === 'ears') {
+          const c = loadCustom(); c[act] = v; pbSave(PB_CUSTOM_KEY, c); applyPlayerCustom(); renderPbPanel();
+        } else if (act === 'head' || act === 'torso') {
+          const c = loadCustom(); c[act] = parseInt(v, 10); pbSave(PB_CUSTOM_KEY, c); applyPlayerCustom(); renderPbPanel();
+        } else if (act === 'export') {
+          const c = loadCustom();
+          document.getElementById('pb-export').value = JSON.stringify({ pb: 1, name: c.name, color: c.color, head: c.head, torso: c.torso, ears: c.ears });
+          msg('コードを出したよ');
+        } else if (act === 'copy') {
+          const ta = document.getElementById('pb-export');
+          if (ta && ta.value) { ta.select(); try { navigator.clipboard.writeText(ta.value); } catch (e2) { document.execCommand('copy'); } msg('コピーしたよ'); }
+        } else if (act === 'import') {
+          const ta = document.getElementById('pb-import');
+          try {
+            const o = JSON.parse((ta.value || '').trim());
+            if (!pbValidLook(o)) { msg('コードの形がちがうみたい'); return; }
+            const entry = { name: pbSanitizeName(o.name), color: o.color, head: o.head, torso: o.torso, ears: o.ears };
+            const pool = loadPool();
+            const key = JSON.stringify(entry);
+            if (pool.some(p => JSON.stringify(p) === key)) { msg('そのキャラはもう来てくれてるよ'); return; }
+            if (pool.length >= 20) { msg('いっぱいだよ（20人まで）'); return; }
+            pool.push(entry); pbSave(PB_POOL_KEY, pool);
+            pbRerollPending = true;
+            renderPbPanel();
+            msg('「' + (entry.name || 'ななし大福') + '」が来てくれた！ 次のレースからライバルに登場するかも');
+          } catch (e3) { msg('コードが読み取れなかった…'); }
+        } else if (act === 'pool-del') {
+          const pool = loadPool(); pool.splice(parseInt(v, 10), 1); pbSave(PB_POOL_KEY, pool); pbRerollPending = true; renderPbPanel();
+        }
+      });
+    }
+  }
+
+  function initCustomSystem() {
+    buildCustomUI();
+    applyPlayerCustom();
+    randomizeAI();
+    setInterval(pbStateWatcher, 250);
+  }
+
   function initDaifukuAvatar() {
     const furImg = document.getElementById('daifuku-fur-img');
     const exprImg = document.getElementById('daifuku-expr-nofur-img');
@@ -5486,6 +5770,7 @@ function createMotionUniforms() {
         buildDaifukuAI();
         daifukuReady = true;
         tryAttachDaifuku();
+        try { initCustomSystem(); } catch (e) { console.error('Custom system init failed:', e); }
       } catch (e) {
         console.error('Daifuku avatar build failed:', e);
       }

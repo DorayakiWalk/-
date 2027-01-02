@@ -2880,7 +2880,8 @@
         up: false,
         down: false,
         jumpPressed: false,
-        bashPressed: false
+        bashPressed: false,
+        bashDir: null
       },
 
       // UI要素キャッシュ
@@ -3155,6 +3156,7 @@
         this.confettiTimer = 0;
         this.input.jumpPressed = false;
         this.input.bashPressed = false;
+        this.input.bashDir = null;
 
         this.racers.forEach(r => {
           r.x = r.laneX;
@@ -3500,6 +3502,7 @@
           let targetSpeedZ = BASE_RUN_SPEED;
           let wantJump = false;
           let wantBash = false;
+          let bashDir = null;
 
           if (r.isPlayer && !isFinishedPhase) {
             // プレイヤー操作（奥へオートラン＋前後速度調整）
@@ -3515,7 +3518,9 @@
             }
             if (this.input.bashPressed) {
               wantBash = true;
+              bashDir = this.input.bashDir || null;
               this.input.bashPressed = false;
+              this.input.bashDir = null;
             }
           } else {
             // ライバルAI制御
@@ -3553,10 +3558,16 @@
             if (wantBash && r.bashCooldown <= 0) {
               r.bashCooldown = 2.6;
               r.bashActiveTimer = 0.35;
-              r.vz = Math.max(r.vz + 12, 31);
+              if (bashDir) {
+                // 方向アタック: スワイプした方向へ体当たり（画面左=+X / 前=+Z）
+                r.vx = bashDir.x * 24;
+                r.vz = r.vz * 0.4 + bashDir.z * 24;
+              } else {
+                r.vz = Math.max(r.vz + 12, 31);
+                r.vx += moveX * 6;
+              }
               // 空中アタック: 落下中でも小さく跳ね上がるので、コース外へ落ちかけても立て直せる（救済）
               if (!r.grounded) r.vy = Math.max(r.vy, 5.2);
-              r.vx += moveX * 6;
               if (r.isPlayer) {
                 SoundEngine.playBash();
                 r.statBash++;
@@ -7072,7 +7083,7 @@ function createMotionUniforms() {
   });
 
   // ================= スワイプ＆タップ操作 =================
-  // スワイプ左右: 移動（指の変位方向に倒している間） / スワイプ上: 体当たり / タップ: ジャンプ（本人の指示で入替）
+  // スワイプ左右: 移動（倒している間） / フリック: その方向へ体当たり / タップ: ジャンプ
   (function setupGestureControls() {
     const attach = () => {
       const cv = GameEngine.renderer && GameEngine.renderer.domElement;
@@ -7096,13 +7107,24 @@ function createMotionUniforms() {
         if (dx < -DEAD) { if (!ownL) { GameEngine.input.left = true; ownL = true; } if (ownR) { GameEngine.input.right = false; ownR = false; } }
         else if (dx > DEAD) { if (!ownR) { GameEngine.input.right = true; ownR = true; } if (ownL) { GameEngine.input.left = false; ownL = false; } }
         else clearOwn();
-        if (!jumped && dy < -46) { GameEngine.input.bashPressed = true; jumped = true; }
+        // 素早いフリックは離す前にその方向へ体当たり（方向はフリックのベクトル）
+        if (!jumped && performance.now() - st < 240 && Math.hypot(dx, dy) > 54) {
+          const len = Math.hypot(dx, dy) || 1;
+          GameEngine.input.bashDir = { x: -dx / len, z: -dy / len };
+          GameEngine.input.bashPressed = true;
+          jumped = true;
+        }
       });
       const end = (e) => {
         if (e.pointerId !== pid) return;
         const dx = e.clientX - sx, dy = e.clientY - sy;
         if (Math.hypot(dx, dy) < 14) GameEngine.input.jumpPressed = true; // タップ（ほぼ動かずに離す）= ジャンプ
-        else if (!jumped && dy < -60) GameEngine.input.bashPressed = true; // 上スワイプ取りこぼし防止
+        else if (!jumped && performance.now() - st <= 380 && Math.hypot(dx, dy) >= 44) {
+          // ゆっくりめのフリックは離した瞬間にその方向へ体当たり
+          const len = Math.hypot(dx, dy) || 1;
+          GameEngine.input.bashDir = { x: -dx / len, z: -dy / len };
+          GameEngine.input.bashPressed = true;
+        }
         pid = null;
         clearOwn();
       };
@@ -7113,7 +7135,7 @@ function createMotionUniforms() {
       if (chips.length) {
         const chip = document.createElement('span');
         chip.className = 'glass-panel rounded-full px-3 py-1 text-cyan-200';
-        chip.textContent = 'スワイプ: 移動 / 上: 体当たり / タップ: ジャンプ';
+        chip.textContent = 'フリック: その方向へ体当たり / タップ: ジャンプ';
         chips[chips.length - 1].after(chip);
       }
     };

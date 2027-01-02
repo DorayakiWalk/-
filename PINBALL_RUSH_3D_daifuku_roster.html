@@ -223,6 +223,21 @@
   </style>
 </head>
 <body class="text-white overflow-hidden">
+  <style>
+    @keyframes pbBounce { 0%,100% { transform: translateY(0) scale(1.06,0.94); } 30% { transform: translateY(-26px) scale(0.96,1.05); } 55% { transform: translateY(0) scale(1.08,0.92); } 70% { transform: translateY(-9px) scale(0.99,1.02); } }
+    @keyframes pbBarSlide { 0% { transform: translateX(-110%); } 100% { transform: translateX(320%); } }
+    @keyframes pbDots { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+  </style>
+  <div id="pb-loading" style="position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 32%, #2b3a67 0%, #131a3d 55%, #0a0e26 100%);transition:opacity .45s ease;">
+    <div style="animation:pbBounce 1.15s ease-in-out infinite;width:84px;height:84px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #ffffff 0%, #fdf3e3 55%, #f3dfba 100%);box-shadow:0 14px 30px rgba(0,0,0,.45);position:relative;">
+      <div style="position:absolute;left:26px;top:36px;width:8px;height:11px;border-radius:50%;background:#3a2e2a;"></div>
+      <div style="position:absolute;right:26px;top:36px;width:8px;height:11px;border-radius:50%;background:#3a2e2a;"></div>
+      <div style="position:absolute;left:50%;top:50px;width:18px;height:10px;margin-left:-9px;border-bottom:3px solid #3a2e2a;border-radius:0 0 20px 20px;"></div>
+    </div>
+    <div style="margin-top:26px;font-weight:900;letter-spacing:.18em;font-size:15px;color:#ffe9a8;">PINBALL RUSH 3D</div>
+    <div style="margin-top:6px;font-size:12px;font-weight:700;color:#cbd5e1;">よみこみ中<span style="animation:pbDots 1.2s ease-in-out infinite;">…</span></div>
+    <div style="margin-top:16px;width:180px;height:5px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden;"><div style="width:34%;height:100%;border-radius:99px;background:linear-gradient(90deg,#ffd76a,#ff9ecf);animation:pbBarSlide 1.25s ease-in-out infinite;"></div></div>
+  </div>
 
   <!-- 3Dキャンバス描画領域 -->
   <div id="game-container"></div>
@@ -7287,6 +7302,27 @@ function createMotionUniforms() {
     { label: '♣', coins: 300, w: 3, fg: '#4ade80' },
     { label: '♪', coins: 300, w: 3, fg: '#38bdf8' }
   ];
+  // ローディング画面: エンジンとコースの準備ができたら消す（14秒の保険つき）
+  (function setupLoadingScreen() {
+    const hide = () => {
+      const el = document.getElementById('pb-loading');
+      if (!el || el.dataset.done) return;
+      el.dataset.done = '1';
+      el.style.opacity = '0';
+      el.style.pointerEvents = 'none';
+      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 650);
+    };
+    setTimeout(hide, 14000);
+    const iv = setInterval(() => {
+      try {
+        if (typeof GameEngine !== 'undefined' && GameEngine.course && GameEngine.camera && GameEngine.renderer) {
+          clearInterval(iv);
+          requestAnimationFrame(() => requestAnimationFrame(hide));
+        }
+      } catch (e) {}
+    }, 150);
+  })();
+
   const PB_ROULETTE_Z = 447;
   const pbRoulette = { group: null, stage: null, drums: [], spinning: false, played: false, holding: false, raf: 0, pathMesh: null };
 
@@ -8530,6 +8566,67 @@ function createMotionUniforms() {
       (selected ? 'bg-cyan-300 text-slate-900' : 'bg-white/10 text-slate-100 hover:bg-white/20') + '">' + label + '</button>';
   }
 
+  // ===== みんなのキャラ庫（オンライン共有） =====
+  const PB_LIB_API = 'https://pinball-chars.tirojapan.workers.dev';
+  let pbLibCache = null, pbLibOpen = false, pbLibBusy = false;
+  function pbLibPartsText(e) {
+    return PB_COLORS[e.color].label + ' / ' + PB_EARS[pbEarsOf(e)] + (pbHairOf(e) !== 'none' ? ' / ' + PB_HAIR[pbHairOf(e)] : '') + (pbGlassesOf(e) !== 'none' ? ' / ' + PB_GLASSES[pbGlassesOf(e)] : '');
+  }
+  function pbRenderLibList() {
+    const box = document.getElementById('pb-lib');
+    if (!box) return;
+    if (!pbLibCache) { box.innerHTML = '<div class="text-[11px] text-slate-400">読み込み中…</div>'; return; }
+    if (!pbLibCache.length) { box.innerHTML = '<div class="text-[11px] text-slate-400">まだ誰も公開してないよ。最初の1体を公開してみてね。</div>'; return; }
+    const roster = loadRoster();
+    let h = '';
+    for (const ch of pbLibCache) {
+      const already = roster.list.some(e => e.srcId === ch.id);
+      const prof = pbValidProfile(ch.profile) && ch.profile.races > 0 ? '（' + ch.profile.races + 'レース学習済み）' : '（未学習）';
+      h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl bg-white/5">' +
+        '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + PB_COLORS[ch.color].css + '"></span>' +
+        '<span class="text-sm font-bold">' + pbSanitizeName(ch.name) + '</span>' +
+        '<span class="text-[11px] text-slate-400">' + pbLibPartsText(ch) + prof + (ch.author ? ' / ' + pbSanitizeName(ch.author) + '作' : '') + '</span>' +
+        (already ? '<span class="ml-auto text-[11px] font-black text-emerald-300 shrink-0">登録済み</span>'
+                 : '<button data-act="lib-add" data-v="' + ch.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-300 text-slate-900 shrink-0">登録する</button>') +
+        '</div>';
+    }
+    box.innerHTML = h;
+  }
+  function pbLibFetch() {
+    pbLibOpen = true;
+    pbLibCache = null;
+    pbRenderLibList();
+    fetch(PB_LIB_API + '/chars').then(r => r.json()).then(j => {
+      pbLibCache = (j && Array.isArray(j.chars)) ? j.chars.filter(ch => ch && pbValidLook(ch)) : [];
+      pbRenderLibList();
+    }).catch(() => {
+      pbLibCache = [];
+      const box = document.getElementById('pb-lib');
+      if (box) box.innerHTML = '<div class="text-[11px] text-rose-300">キャラ庫につながらなかった…通信環境を確認してもう一度開いてね</div>';
+    });
+  }
+  function pbLibPublish(msg) {
+    if (pbLibBusy) return;
+    const sel = rosterSelected();
+    const c = loadCustom();
+    const src = sel || { name: c.name, color: c.color, head: c.head, torso: c.torso, ears: c.ears, hair: pbHairOf(c), glasses: pbGlassesOf(c), profile: pbValidProfile(c.profile) ? c.profile : null };
+    const authorInput = document.getElementById('pb-author');
+    const author = pbSanitizeName(authorInput ? authorInput.value : (pbLoad('pb-author-v1', '') || ''));
+    pbSave('pb-author-v1', author);
+    const payload = { name: pbSanitizeName(src.name) || 'ななし大福', author, color: src.color, head: src.head, torso: src.torso, ears: pbEarsOf(src), hair: pbHairOf(src), glasses: pbGlassesOf(src), profile: pbValidProfile(src.profile) ? src.profile : null };
+    pbLibBusy = true;
+    msg('キャラ庫へ公開中…');
+    fetch(PB_LIB_API + '/chars', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(async r => {
+        pbLibBusy = false;
+        if (r.status === 429) { msg('少し待ってからもう一度押してね'); return; }
+        const j = await r.json().catch(() => null);
+        if (r.ok && j && j.char) { msg('「' + payload.name + '」をキャラ庫に公開したよ！'); if (pbLibOpen) pbLibFetch(); }
+        else msg('公開できなかった…');
+      })
+      .catch(() => { pbLibBusy = false; msg('キャラ庫につながらなかった…'); });
+  }
+
   function renderPbPanel() {
     const body = document.getElementById('pb-panel-body');
     if (!body) return;
@@ -8568,16 +8665,25 @@ function createMotionUniforms() {
       h += '<div class="flex items-center gap-2 mb-1.5 px-2 py-1.5 rounded-xl ' + (isSel ? 'bg-cyan-500/20 border border-cyan-300' : 'bg-white/5') + '">' +
         '<span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:' + PB_COLORS[e.color].css + '"></span>' +
         '<span class="text-sm font-bold">' + (pbSanitizeName(e.name) || 'ななし大福') + '</span>' +
-        '<span class="text-[11px] text-slate-400">' + PB_COLORS[e.color].label + ' / ' + PB_EARS[e.ears] + (pbHairOf(e) !== 'none' ? ' / ' + PB_HAIR[pbHairOf(e)] : '') + (pbGlassesOf(e) !== 'none' ? ' / ' + PB_GLASSES[pbGlassesOf(e)] : '') + prof + '</span>' +
+        '<span class="text-[11px] text-slate-400">' + PB_COLORS[e.color].label + ' / ' + PB_EARS[e.ears] + (pbHairOf(e) !== 'none' ? ' / ' + PB_HAIR[pbHairOf(e)] : '') + (pbGlassesOf(e) !== 'none' ? ' / ' + PB_GLASSES[pbGlassesOf(e)] : '') + prof + (e.author ? ' / ' + pbSanitizeName(e.author) + '作' : '') + '</span>' +
         (isSel ? '<span class="ml-auto text-[11px] font-black text-cyan-200">自分</span>'
                : '<button data-act="roster-select" data-v="' + e.id + '" class="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-300 text-slate-900">自分にする</button>') +
         '<button data-act="roster-del" data-v="' + e.id + '" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-200">✕</button></div>';
     }
+    h += '<div class="mt-4 mb-1 text-xs font-bold text-slate-300">🌐 みんなのキャラ庫</div>';
+    h += '<div class="text-[11px] text-slate-400 mb-2">みんなが公開したキャラを取り込めるよ。取り込んだキャラは、その人のプレイの癖を受け継いで分身が走るよ。</div>';
+    h += '<input id="pb-author" type="text" maxlength="12" value="' + pbSanitizeName(pbLoad('pb-author-v1', '')) + '" placeholder="投稿者名（任意）" class="w-full mb-2 px-3 py-2 rounded-xl bg-white/10 text-sm font-bold text-white placeholder:text-slate-400 outline-none" />';
+    h += '<div class="flex gap-2 mb-2"><button data-act="lib-open" class="flex-1 py-2 rounded-2xl text-sm font-black bg-cyan-400 text-slate-900">キャラ庫を見る</button>' +
+      '<button data-act="lib-publish" class="flex-1 py-2 rounded-2xl text-sm font-black bg-rose-300 text-slate-900">今のキャラを公開</button></div>';
+    h += '<div id="pb-lib"></div>';
     body.innerHTML = h;
     const nameInput = document.getElementById('pb-name');
     if (nameInput) nameInput.addEventListener('change', () => {
       const cur = loadCustom(); cur.name = pbSanitizeName(nameInput.value); saveCustom(cur);
     });
+    const authorInput = document.getElementById('pb-author');
+    if (authorInput) authorInput.addEventListener('change', () => { pbSave('pb-author-v1', pbSanitizeName(authorInput.value)); });
+    if (pbLibOpen) pbRenderLibList();
   }
 
   function buildCustomUI() {
@@ -8673,6 +8779,21 @@ function createMotionUniforms() {
           saveRoster(roster);
           applyAssignment();
           renderPbPanel();
+        } else if (act === 'lib-open') {
+          pbLibFetch();
+        } else if (act === 'lib-publish') {
+          pbLibPublish(msg);
+        } else if (act === 'lib-add') {
+          const ch = (pbLibCache || []).find(x => x.id === v);
+          if (!ch) return;
+          const roster = loadRoster();
+          if (roster.list.some(e => e.srcId === ch.id)) { msg('もう登録してあるよ'); return; }
+          if (roster.list.length >= PB_ROSTER_MAX) { msg('キャラがいっぱいだよ（' + PB_ROSTER_MAX + '体まで）'); return; }
+          roster.list.push({ id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 999), name: pbSanitizeName(ch.name) || 'ななし大福', color: ch.color, head: ch.head, torso: ch.torso, ears: pbEarsOf(ch), hair: pbHairOf(ch), glasses: pbGlassesOf(ch), profile: pbValidProfile(ch.profile) ? ch.profile : null, srcId: ch.id, author: pbSanitizeName(ch.author || '') });
+          saveRoster(roster);
+          applyAssignment();
+          renderPbPanel();
+          msg('「' + pbSanitizeName(ch.name) + '」を取り込んだよ！');
         }
       });
     }

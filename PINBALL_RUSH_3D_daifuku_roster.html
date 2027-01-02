@@ -6243,6 +6243,41 @@ function createMotionUniforms() {
   const DAIFUKU_USE_GAME_LIGHT = true;
   let pbFurTexShared = null;
   let pbStrandTexBase = null;
+  let pbKinakoTexBase = null;
+  function makeKinakoTexture() {
+    const S = 256;
+    const cv = document.createElement('canvas');
+    cv.width = S; cv.height = S;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, S, S);
+    let seed = 777001;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    // 短い毛＋粉の粒（きな粉をまぶした質感）
+    for (let i = 0; i < 7000; i++) {
+      const x = rnd() * S, y = rnd() * S;
+      const ln = 3 + rnd() * 6;
+      const g = 80 + Math.floor(rnd() * 150);
+      ctx.strokeStyle = 'rgb(' + g + ',' + g + ',' + g + ')';
+      ctx.lineWidth = 0.7 + rnd() * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rnd() - 0.5) * 2, y + ln);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 3200; i++) {
+      const x = rnd() * S, y = rnd() * S;
+      const r = 0.6 + rnd() * 1.7;
+      const g = 90 + Math.floor(rnd() * 160);
+      ctx.fillStyle = 'rgb(' + g + ',' + g + ',' + g + ')';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
   function buildDaifukuGroup(opts) {
     opts = opts || {};
     const U = opts.uniforms || motionU;
@@ -6356,10 +6391,10 @@ function createMotionUniforms() {
         return g;
       };
       const baseMat = new THREE.MeshStandardMaterial({
-        color: (opts.baseColor !== undefined ? opts.baseColor : 0xefe3c2), roughness: 0.94, metalness: 0.0,
+        color: (opts.baseColor !== undefined ? opts.baseColor : 0xefe3c2), roughness: opts.warabi ? 0.35 : 0.94, metalness: 0.0,
         emissive: 0x14100a,
         map: furTex, bumpMap: furTex, bumpScale: 0.15, side: THREE.DoubleSide,
-        transparent: !!opts.warabi, opacity: opts.warabi ? 0.55 : 1.0
+        transparent: !!opts.warabi, opacity: opts.warabi ? 0.5 : 1.0
       });
       patchMotionMaterial(baseMat, U);
       const baseMesh = new THREE.Mesh(buildBodyGeom(0), baseMat);
@@ -6374,13 +6409,18 @@ function createMotionUniforms() {
       const SHELL_TIP = new THREE.Color(opts.shellTip !== undefined ? opts.shellTip : 0xf3e8cc);
       let jseed = 987654321;
       const jrnd = () => { jseed = (jseed * 1103515245 + 12345) & 0x7fffffff; return jseed / 0x7fffffff; };
+      const kinakoMode = opts.hair === 'kinako';
+      const kinakoTexBase = kinakoMode ? (pbKinakoTexBase || (pbKinakoTexBase = makeKinakoTexture())) : null;
+      const KINAKO_ROOT = new THREE.Color(0xdcc491), KINAKO_TIP = new THREE.Color(0xf1e6c4);
       for (let i = 1; i <= SHELL_N; i++) {
         const t = i / SHELL_N;
-        const aTex = strandTexBase.clone();
+        const aTex = (kinakoMode ? kinakoTexBase : strandTexBase).clone();
         aTex.needsUpdate = true;
         aTex.offset.set(jrnd(), jrnd());
+        const shellCol = SHELL_ROOT.clone().lerp(SHELL_TIP, t);
+        if (kinakoMode) shellCol.lerp(KINAKO_ROOT.clone().lerp(KINAKO_TIP, t), 0.3 + 0.55 * t);
         const shellMat = new THREE.MeshStandardMaterial({
-          color: SHELL_ROOT.clone().lerp(SHELL_TIP, t),
+          color: shellCol,
           roughness: 0.95, metalness: 0.0, emissive: 0x16110a,
           map: furTex, alphaMap: aTex,
           alphaTest: 0.04 + Math.pow(t, 1.5) * 0.72,
@@ -6467,22 +6507,34 @@ function createMotionUniforms() {
     }
 
     // 髪・メガネ（カスタマイズ追加パーツ）
-    // わらび餅デザイン: 黒蜜キャップ＋垂れ（半透明ボディはbaseMat側、きな粉は毛色で再現）
-    if (opts.warabi) {
+    // きな粉黒蜜（髪の毛項目）: 黒蜜キャップ＋垂れ。ツヤと縁の波打ちで「とろみ」を出す
+    if (opts.hair === 'kinako') {
       let topY3 = -Infinity;
       for (const v of qmesh.verts) if (v.y > topY3) topY3 = v.y;
       let headHalf3 = 0.3;
       { let mx = 0; for (const v of qmesh.verts) if (v.y > topY3 - 0.45 && Math.abs(v.x) > mx) mx = Math.abs(v.x); if (mx > 0.05) headHalf3 = mx; }
-      const kuroMat = new THREE.MeshStandardMaterial({ color: 0x2e1a0c, roughness: 0.16, metalness: 0.05, emissive: 0x0d0602 });
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(headHalf3 * 1.05, 18, 10, 0, Math.PI * 2, 0, 1.25), kuroMat);
-      cap.scale.y = 0.66;
-      cap.position.y = topY3 - headHalf3 * 0.52;
+      const kuroMat = new THREE.MeshPhysicalMaterial({ color: 0x33190a, roughness: 0.08, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.15, emissive: 0x0d0602 });
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(headHalf3 * 1.08, 20, 12, 0, Math.PI * 2, 0, 1.5), kuroMat);
+      cap.scale.y = 0.62;
+      cap.rotation.x = 0.1;
+      cap.position.y = topY3 - headHalf3 * 0.64;
       group.add(cap);
-      [[-0.42, 1.7], [0.03, 2.2], [0.47, 1.5]].forEach(([fx, sy]) => {
-        const drip = new THREE.Mesh(new THREE.SphereGeometry(headHalf3 * 0.12, 8, 8), kuroMat);
-        drip.scale.set(0.8, sy, 0.55);
-        drip.position.set(fx * headHalf3, topY3 - headHalf3 * 0.88, headHalf3 * 0.84);
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + 0.3;
+        const rr = headHalf3 * (0.98 + (i % 3) * 0.05);
+        const blob = new THREE.Mesh(new THREE.SphereGeometry(headHalf3 * (0.1 + (i % 3) * 0.03), 8, 8), kuroMat);
+        blob.position.set(Math.sin(a) * rr, topY3 - headHalf3 * (0.6 + (i % 3) * 0.07), Math.cos(a) * rr * 0.96);
+        group.add(blob);
+      }
+      [[0, 0.88, 0.6], [-0.5, 0.74, 0.4], [0.52, 0.72, 0.44], [-0.88, 0.3, 0.3], [0.9, 0.28, 0.26]].forEach(([fx, fz, len]) => {
+        const w = headHalf3 * 0.13;
+        const drip = new THREE.Mesh(new THREE.SphereGeometry(w, 8, 10), kuroMat);
+        drip.scale.set(0.85, len * 3.4, 0.6);
+        drip.position.set(fx * headHalf3, topY3 - headHalf3 * (0.62 + len * 0.5), fz * headHalf3);
         group.add(drip);
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(w * 0.92, 8, 8), kuroMat);
+        tip.position.set(fx * headHalf3, topY3 - headHalf3 * (0.62 + len), fz * headHalf3);
+        group.add(tip);
       });
     }
     if ((opts.hair && opts.hair !== 'none') || (opts.glasses && opts.glasses !== 'none')) {
@@ -8575,11 +8627,11 @@ function createMotionUniforms() {
     budou:  { label: 'ぶどう', css: '#d9c2e8', base: 0xd9c2e8, root: 0x8a63b8, tip: 0xead9ff },
     soda:   { label: 'ソーダ', css: '#aedcf0', base: 0xaedcf0, root: 0x4a86c8, tip: 0xd3ecff },
     mikan:  { label: 'みかん', css: '#f5cf9a', base: 0xf5cf9a, root: 0xd98a2e, tip: 0xffe3b3 },
-    warabi: { label: 'わらび餅', css: '#e6cf9a', base: 0xf3e5c0, root: 0xc9ab63, tip: 0xead9ae }
+    warabi: { label: 'わらび餅', css: '#f3ecd9', base: 0xf7f2e4, root: 0xe9dfc8, tip: 0xfaf5e8 }
   };
   const PB_HEAD_W = [0.46, 0.50, 0.545], PB_HEAD_R = [1.50, 1.40, 1.31], PB_TORSO_W = [0.49, 0.54, 0.595];
   const PB_EARS = { none: 'なし', cat: 'ねこ耳', dog: 'いぬ耳' };
-  const PB_HAIR = { none: 'なし', twin: 'ツインテイル' };
+  const PB_HAIR = { none: 'なし', twin: 'ツインテイル', kinako: 'きな粉黒蜜' };
   const PB_GLASSES = { none: 'なし', round: '丸サングラス（ピンク）' };
   function pbHairOf(o) { return o && PB_HAIR[o.hair] !== undefined ? o.hair : 'none'; }
   function pbGlassesOf(o) { return o && PB_GLASSES[o.glasses] !== undefined ? o.glasses : 'none'; }
@@ -8995,9 +9047,9 @@ function createMotionUniforms() {
       pbSegBtn('head', 0, 'ちいさめ', c.head === 0) + pbSegBtn('head', 1, 'ふつう', c.head === 1) + pbSegBtn('head', 2, 'おおきめ', c.head === 2) + '</div>';
     h += '<div class="mb-1 text-xs font-bold text-slate-300">からだの幅</div><div class="flex gap-2 mb-3">' +
       pbSegBtn('torso', 0, 'ほそめ', c.torso === 0) + pbSegBtn('torso', 1, 'ふつう', c.torso === 1) + pbSegBtn('torso', 2, 'ふっくら', c.torso === 2) + '</div>';
-    const hgNow = pbHairOf(c) === 'twin' ? 'twin' : c.ears;
+    const hgNow = pbHairOf(c) !== 'none' ? pbHairOf(c) : c.ears;
     h += '<div class="mb-1 text-xs font-bold text-slate-300">みみ・かみ</div><div class="flex flex-wrap gap-2 mb-3">' +
-      ['none', 'cat', 'dog', 'twin'].map(k => pbSegBtn('headgear', k, k === 'twin' ? PB_HAIR.twin : PB_EARS[k], hgNow === k)).join('') + '</div>';
+      ['none', 'cat', 'dog', 'twin', 'kinako'].map(k => pbSegBtn('headgear', k, (k === 'twin' || k === 'kinako') ? PB_HAIR[k] : PB_EARS[k], hgNow === k)).join('') + '</div>';
     h += '<div class="mb-1 text-xs font-bold text-slate-300">メガネ</div><div class="flex flex-wrap gap-2 mb-3">' +
       Object.keys(PB_GLASSES).map(k => pbSegBtn('glasses', k, PB_GLASSES[k], pbGlassesOf(c) === k)).join('') + '</div>';
     h += '<div class="text-[11px] text-slate-400 mb-3">※ 表情はレース中のアクションで変わるので、ここでは決めないよ</div>';
@@ -9068,7 +9120,7 @@ function createMotionUniforms() {
         const msg = (t) => { const el = document.getElementById('pb-msg'); if (el) el.textContent = t; };
         if (act === 'headgear') {
           const c = loadCustom();
-          if (v === 'twin') { c.hair = 'twin'; c.ears = 'none'; }
+          if (v === 'twin' || v === 'kinako') { c.hair = v; c.ears = 'none'; }
           else { c.ears = v; c.hair = 'none'; }
           saveCustom(c);
           const roster = loadRoster();
